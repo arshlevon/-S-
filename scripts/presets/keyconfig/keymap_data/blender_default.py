@@ -824,6 +824,14 @@ def km_screen(params):
          {"properties": [("direction", 'NEXT')]}),
         ("screen.workspace_cycle", {"type": 'PAGE_UP', "value": 'PRESS', "ctrl": True},
          {"properties": [("direction", 'PREV')]}),
+        # Zen mode
+        ("screen.screen_full_area", {"type": 'TOUCH_FOUR_FINGER_TAP', "value": "PRESS"},
+         {"properties": [("use_hide_panels", True)]}),
+        # Edge swipe
+        ("screen.edge_swipe", {"type": 'TOUCH_EDGE_SWIPE_IN_LEFT', "value": "PRESS"},
+         {"properties": [("direction", 'IN_LEFT')]}),
+        ("screen.edge_swipe", {"type": 'TOUCH_EDGE_SWIPE_IN_RIGHT', "value": "PRESS"},
+         {"properties": [("direction", 'IN_RIGHT')]}),
         # Quad view
         ("screen.region_quadview", {"type": 'Q', "value": 'PRESS', "ctrl": True, "alt": True}, None),
         # Repeat last
@@ -838,6 +846,8 @@ def km_screen(params):
         # Undo
         ("ed.undo", {"type": 'Z', "value": 'PRESS', "ctrl": True, "repeat": True}, None),
         ("ed.redo", {"type": 'Z', "value": 'PRESS', "shift": True, "ctrl": True, "repeat": True}, None),
+        ("ed.undo", {"type": 'TOUCH_TWO_FINGER_TAP', "value": "PRESS"}, None),
+        ("ed.redo", {"type": 'TOUCH_THREE_FINGER_TAP', "value": "PRESS"}, None),
         # Render
         ("render.render", {"type": 'F12', "value": 'PRESS'},
          {"properties": [("use_viewport", True)]}),
@@ -1714,6 +1724,8 @@ def km_view3d(params):
         ("view3d.view_center_lock", {"type": 'HOME', "value": 'PRESS'}, None),
         ("view3d.view_all", {"type": 'HOME', "value": 'PRESS'},
          {"properties": [("center", False)]}),
+        # Touch navigation: a finger double tap frames the selection (or everything).
+        ("view3d.touch_frame", {"type": 'TOUCH_DOUBLE_TAP', "value": 'PRESS'}, None),
         ("view3d.view_all", {"type": 'HOME', "value": 'PRESS', "ctrl": True},
          {"properties": [("use_all_regions", True), ("center", False)]}),
         ("view3d.view_all", {"type": 'C', "value": 'PRESS', "shift": True},
@@ -2097,6 +2109,8 @@ def km_graph_editor(params):
         op_menu("GRAPH_MT_key_blending", {"type": 'D', "value": 'PRESS', "alt": True}),
         ("graph.previewrange_set", {"type": 'P', "value": 'PRESS', "ctrl": True, "alt": True}, None),
         ("graph.view_all", {"type": 'HOME', "value": 'PRESS'}, None),
+        # Touch navigation: a double tap on a native canvas's empty content frames everything.
+        ("graph.view_all", {"type": 'TOUCH_DOUBLE_TAP', "value": 'PRESS'}, None),
         ("graph.view_all", {"type": 'NDOF_BUTTON_FIT', "value": 'PRESS'}, None),
         ("graph.view_selected", {"type": 'NUMPAD_PERIOD', "value": 'PRESS'}, None),
         ("graph.view_selected", {"type": 'BUTTON4MOUSE', "value": 'PRESS'}, None),
@@ -2192,6 +2206,8 @@ def km_image(params):
 
     items.extend([
         ("image.view_all", {"type": 'HOME', "value": 'PRESS'}, None),
+        # Touch navigation: a finger double tap frames the selected UVs (or the image).
+        ("image.touch_frame", {"type": 'TOUCH_DOUBLE_TAP', "value": 'PRESS'}, None),
         ("image.view_all", {"type": 'HOME', "value": 'PRESS', "shift": True},
          {"properties": [("fit_view", True)]}),
         ("image.view_selected", {"type": 'NUMPAD_PERIOD', "value": 'PRESS'}, None),
@@ -2380,6 +2396,8 @@ def km_node_editor(params):
         ("node.preview_toggle", {"type": 'H', "value": 'PRESS', "shift": True}, None),
         ("node.hide_socket_toggle", {"type": 'H', "value": 'PRESS', "ctrl": True}, None),
         ("node.view_all", {"type": 'HOME', "value": 'PRESS'}, None),
+        # Touch navigation: a double tap on a native canvas's empty content frames everything.
+        ("node.view_all", {"type": 'TOUCH_DOUBLE_TAP', "value": 'PRESS'}, None),
         ("node.view_all", {"type": 'NDOF_BUTTON_FIT', "value": 'PRESS'}, None),
         ("node.view_selected", {"type": 'NUMPAD_PERIOD', "value": 'PRESS'}, None),
         ("node.view_selected", {"type": 'BUTTON4MOUSE', "value": 'PRESS'}, None),
@@ -2777,6 +2795,8 @@ def km_dopesheet(params):
          {"properties": [("flipped", True)]}),
         ("action.previewrange_set", {"type": 'P', "value": 'PRESS', "ctrl": True, "alt": True}, None),
         ("action.view_all", {"type": 'HOME', "value": 'PRESS'}, None),
+        # Touch navigation: a double tap on a native canvas's empty content frames everything.
+        ("action.view_all", {"type": 'TOUCH_DOUBLE_TAP', "value": 'PRESS'}, None),
         ("action.view_all", {"type": 'NDOF_BUTTON_FIT', "value": 'PRESS'}, None),
         ("action.view_selected", {"type": 'NUMPAD_PERIOD', "value": 'PRESS'}, None),
         ("action.view_selected", {"type": 'BUTTON4MOUSE', "value": 'PRESS'}, None),
@@ -2896,6 +2916,8 @@ def km_nla_editor(params):
          {"properties": [("tweak", True), ("mode", 'SUB')]}),
         ("nla.previewrange_set", {"type": 'P', "value": 'PRESS', "ctrl": True, "alt": True}, None),
         ("nla.view_all", {"type": 'HOME', "value": 'PRESS'}, None),
+        # Touch navigation: a double tap on a native canvas's empty content frames everything.
+        ("nla.view_all", {"type": 'TOUCH_DOUBLE_TAP', "value": 'PRESS'}, None),
         ("nla.view_all", {"type": 'NDOF_BUTTON_FIT', "value": 'PRESS'}, None),
         ("nla.view_selected", {"type": 'NUMPAD_PERIOD', "value": 'PRESS'}, None),
         ("nla.view_selected", {"type": 'BUTTON4MOUSE', "value": 'PRESS'}, None),
@@ -3240,6 +3262,8 @@ def km_sequencer(params):
         ("sequencer.meta_make", {"type": 'G', "value": 'PRESS', "ctrl": True}, None),
         ("sequencer.meta_separate", {"type": 'G', "value": 'PRESS', "ctrl": True, "alt": True}, None),
         ("sequencer.view_all", {"type": 'HOME', "value": 'PRESS'}, None),
+        # Touch navigation: a double tap on a native canvas's empty content frames everything.
+        ("sequencer.view_all", {"type": 'TOUCH_DOUBLE_TAP', "value": 'PRESS'}, None),
         ("sequencer.view_all", {"type": 'NDOF_BUTTON_FIT', "value": 'PRESS'}, None),
         ("sequencer.view_selected", {"type": 'NUMPAD_PERIOD', "value": 'PRESS'}, None),
         ("sequencer.view_selected", {"type": 'BUTTON4MOUSE', "value": 'PRESS'}, None),
@@ -3376,6 +3400,8 @@ def km_sequencer_preview(params):
         ("sequencer.view_selected", {"type": 'NUMPAD_PERIOD', "value": 'PRESS'}, None),
         ("sequencer.view_selected", {"type": 'BUTTON4MOUSE', "value": 'PRESS'}, None),
         ("sequencer.view_all_preview", {"type": 'HOME', "value": 'PRESS'}, None),
+        # Touch navigation: a double tap on a native canvas's empty content frames everything.
+        ("sequencer.view_all_preview", {"type": 'TOUCH_DOUBLE_TAP', "value": 'PRESS'}, None),
         ("sequencer.view_all_preview", {"type": 'NDOF_BUTTON_FIT', "value": 'PRESS'}, None),
         ("sequencer.view_ghost_border", {"type": 'O', "value": 'PRESS'}, None),
         *((
@@ -3629,6 +3655,8 @@ def km_clip_editor(params):
             ({"shift": True}, NUMPAD_ZOOM[1:], (2.0, 4.0, 8.0)),
         ) for key, ratio in zip(keys, ratios, strict=True)),
         ("clip.view_all", {"type": 'HOME', "value": 'PRESS'}, None),
+        # Touch navigation: a double tap on a native canvas's empty content frames everything.
+        ("clip.view_all", {"type": 'TOUCH_DOUBLE_TAP', "value": 'PRESS'}, None),
         ("clip.view_all", {"type": 'F', "value": 'PRESS'},
          {"properties": [("fit_view", True)]}),
         ("clip.view_selected", {"type": 'NUMPAD_PERIOD', "value": 'PRESS'}, None),
@@ -3740,6 +3768,8 @@ def km_clip_graph_editor(params):
         ("clip.graph_delete_knot", {"type": 'X', "value": 'PRESS', "shift": True}, None),
         ("clip.graph_delete_knot", {"type": 'DEL', "value": 'PRESS', "shift": True}, None),
         ("clip.graph_view_all", {"type": 'HOME', "value": 'PRESS'}, None),
+        # Touch navigation: a double tap on a native canvas's empty content frames everything.
+        ("clip.graph_view_all", {"type": 'TOUCH_DOUBLE_TAP', "value": 'PRESS'}, None),
         ("clip.graph_view_all", {"type": 'NDOF_BUTTON_FIT', "value": 'PRESS'}, None),
         ("clip.graph_center_current_frame", {"type": 'NUMPAD_0', "value": 'PRESS'}, None),
         ("wm.context_toggle", {"type": 'L', "value": 'PRESS'},
@@ -3782,6 +3812,8 @@ def km_clip_dopesheet_editor(_params):
         ("clip.dopesheet_select_channel", {"type": 'LEFTMOUSE', "value": 'PRESS'},
          {"properties": [("extend", True)]}),
         ("clip.dopesheet_view_all", {"type": 'HOME', "value": 'PRESS'}, None),
+        # Touch navigation: a double tap on a native canvas's empty content frames everything.
+        ("clip.dopesheet_view_all", {"type": 'TOUCH_DOUBLE_TAP', "value": 'PRESS'}, None),
         ("clip.dopesheet_view_all", {"type": 'NDOF_BUTTON_FIT', "value": 'PRESS'}, None),
         ("clip.delete_track", {"type": 'X', "value": 'PRESS'}, None),
     ])

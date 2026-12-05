@@ -27,7 +27,11 @@
 #elif defined(WIN32)
 #  include "GHOST_SystemWin32.hh"
 #elif defined(__APPLE__)
-#  include "GHOST_SystemCocoa.hh"
+#  if defined(WITH_APPLE_CROSSPLATFORM)
+#    include "GHOST_SystemIOS.hh"
+#  else
+#    include "GHOST_SystemCocoa.hh"
+#  endif
 #endif
 
 #include "CLG_log.h"
@@ -157,9 +161,14 @@ GHOST_TSuccess GHOST_ISystem::createSystem(bool verbose, [[maybe_unused]] bool b
     CLOG_INFO(&LOG, "Create Windows system");
     system_ = new GHOST_SystemWin32();
 #elif defined(__APPLE__)
+#  if defined(WITH_APPLE_CROSSPLATFORM)
+    backends_attempted.push_back({"IOS"});
+    system_ = new GHOST_SystemIOS();
+#  else
     backends_attempted.push_back({"COCOA"});
     CLOG_INFO(&LOG, "Create Cocoa system");
     system_ = new GHOST_SystemCocoa(background);
+#  endif
 #endif
 
     if (system_) {
@@ -268,6 +277,44 @@ GHOST_ISystem *GHOST_ISystem::getSystem()
 {
   return system_;
 }
+
+#if (WITH_APPLE_CROSSPLATFORM)
+static GHOST_ISystem::TouchRegionFlagsFn ghost_touch_region_flags_fn = nullptr;
+
+void GHOST_ISystem::setTouchRegionFlagsCallback(TouchRegionFlagsFn fn)
+{
+  ghost_touch_region_flags_fn = fn;
+}
+
+GHOST_ISystem::TouchRegionFlagsFn GHOST_ISystem::getTouchRegionFlagsCallback()
+{
+  return ghost_touch_region_flags_fn;
+}
+
+static GHOST_ISystem::IOSInputActionFn ghost_ios_input_action_fn = nullptr;
+
+void GHOST_ISystem::setIOSInputActionCallback(IOSInputActionFn fn)
+{
+  ghost_ios_input_action_fn = fn;
+}
+
+GHOST_ISystem::IOSInputActionFn GHOST_ISystem::getIOSInputActionCallback()
+{
+  return ghost_ios_input_action_fn;
+}
+
+static GHOST_ISystem::IOSCursorFn ghost_ios_cursor_fn = nullptr;
+
+void GHOST_ISystem::setIOSCursorCallback(IOSCursorFn fn)
+{
+  ghost_ios_cursor_fn = fn;
+}
+
+GHOST_ISystem::IOSCursorFn GHOST_ISystem::getIOSCursorCallback()
+{
+  return ghost_ios_cursor_fn;
+}
+#endif
 
 const char *GHOST_ISystem::getSystemBackend()
 {

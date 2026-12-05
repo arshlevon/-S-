@@ -122,6 +122,13 @@
 
 #include "DRW_engine.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+extern "C" void GHOST_iosLaunchMark(const char *stage);
+#  define IOS_LAUNCH_MARK(stage) GHOST_iosLaunchMark(stage)
+#else
+#  define IOS_LAUNCH_MARK(stage)
+#endif
+
 namespace blender {
 
 CLG_LOGREF_DECLARE_GLOBAL(WM_LOG_OPERATORS, "operator");
@@ -297,7 +304,9 @@ void WM_init(bContext *C, int argc, const char **argv)
   read_homefile_params.app_template_override = WM_init_state_app_template_get();
   read_homefile_params.is_first_time = true;
 
+  IOS_LAUNCH_MARK("startup file read starts");
   wm_homefile_read_ex(C, &read_homefile_params, nullptr, &params_file_read_post);
+  IOS_LAUNCH_MARK("startup file read");
 
   /* NOTE: leave `G_MAIN->filepath` set to an empty string since this
    * matches behavior after loading a new file. */
@@ -322,6 +331,7 @@ void WM_init(bContext *C, int argc, const char **argv)
       WM_exit(C, EXIT_FAILURE);
     }
 
+    IOS_LAUNCH_MARK("windows ready");
     GPU_render_begin();
 
 #ifdef WITH_INPUT_NDOF
@@ -340,13 +350,16 @@ void WM_init(bContext *C, int argc, const char **argv)
     GPU_render_end();
   }
 
+  IOS_LAUNCH_MARK("GPU and interface ready");
   bke::subdiv::init();
 
   ED_spacemacros_init();
 
 #ifdef WITH_PYTHON
   BPY_python_start(C, argc, argv);
+  IOS_LAUNCH_MARK("Python started");
   BPY_python_reset(C);
+  IOS_LAUNCH_MARK("Python startup scripts run");
 #else
   UNUSED_VARS(argc, argv);
 #endif
@@ -382,11 +395,13 @@ void WM_init(bContext *C, int argc, const char **argv)
   /* Load add-ons after key-maps have been initialized (but before the blend file has been read),
    * important to guarantee default key-maps have been declared & before post-read handlers run. */
   wm_init_scripts_extensions_once(C);
+  IOS_LAUNCH_MARK("add-ons and extensions loaded");
 
   WM_keyconfig_update_postpone_end();
   WM_keyconfig_update_on_startup(G_MAIN->wm.first());
 
   wm_homefile_read_post(C, params_file_read_post);
+  IOS_LAUNCH_MARK("WM_init done");
 }
 
 static bool wm_init_splash_show_on_startup_check()

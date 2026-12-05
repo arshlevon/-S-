@@ -39,6 +39,7 @@
 #include "bpy_capi_utils.hh"
 #include "bpy_intern_string.hh"
 #include "bpy_path.hh"
+#include "bpy_sharit_frame.hh"
 #include "bpy_props.hh"
 #include "bpy_rna.hh"
 
@@ -328,6 +329,9 @@ static _inittab bpy_internal_modules[] = {
     {"mathutils.kdtree", PyInit_mathutils_kdtree},
 #endif
     {"_bpy_path", BPyInit__bpy_path},
+#ifdef WITH_APPLE_CROSSPLATFORM
+    {"_sharit_frame", BPyInit__sharit_frame},
+#endif
     {"blf", BPyInit_blf},
     {"bl_math", BPyInit_bl_math},
     {"imbuf", BPyInit_imbuf},

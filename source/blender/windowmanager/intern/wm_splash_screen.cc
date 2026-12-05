@@ -38,6 +38,9 @@
 
 #include "ED_datafiles.h"
 #include "ED_screen.hh"
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_dialogs.hh" /* SHARiT (Touch): the splash as a native welcome sheet. */
+#endif
 
 #include "RNA_access.hh"
 
@@ -542,6 +545,14 @@ static wmOperatorStatus wm_splash_invoke(bContext *C,
                                          wmOperator * /*op*/,
                                          const wmEvent * /*event*/)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT (Touch): a native welcome sheet stands in for the splash (the same choices: the new
+   * file templates, recent files, Open, Recover Last Session), each run through Blender's own
+   * operators. False in every other interface: the splash below. */
+  if (ed::sharit::splash_native(C)) {
+    return OPERATOR_FINISHED;
+  }
+#endif
   ui::popup_block_invoke(C, wm_block_splash_create, nullptr, nullptr);
 
   return OPERATOR_FINISHED;
@@ -566,7 +577,7 @@ void WM_OT_splash(wmOperatorType *ot)
 static ui::Block *wm_block_about_create(bContext *C, ARegion *region, void * /*arg*/)
 {
   const uiStyle *style = ui::style_get_dpi();
-  const int dialog_width = style->widget.points * 42 * UI_SCALE_FAC;
+  const int dialog_width = style->widget.points * 52 * UI_SCALE_FAC;
 
   ui::Block *block = block_begin(C, region, "about", ui::EmbossType::Emboss);
 
@@ -583,7 +594,7 @@ static ui::Block *wm_block_about_create(bContext *C, ARegion *region, void * /*a
                                         0,
                                         style);
 
-/* Blender logo. */
+/* SHARiT logo (the icon replaces Blender's logo, a Blender Foundation trademark). */
 #ifndef WITH_HEADLESS
   constexpr bool show_color = false;
   const float size = 0.2f * dialog_width;
@@ -608,7 +619,7 @@ static ui::Block *wm_block_about_create(bContext *C, ARegion *region, void * /*a
 
   ui::Layout &col = layout.column(true);
 
-  uiItemL_ex(&col, IFACE_("Blender"), ICON_NONE, true, false);
+  uiItemL_ex(&col, IFACE_("SHARiT"), ICON_NONE, true, false);
 
   MenuType *mt = WM_menutype_find("WM_MT_splash_about", true);
   if (mt) {
@@ -631,9 +642,9 @@ static wmOperatorStatus wm_splash_about_invoke(bContext *C,
 
 void WM_OT_splash_about(wmOperatorType *ot)
 {
-  ot->name = "About Blender";
+  ot->name = "About SHARiT";
   ot->idname = "WM_OT_splash_about";
-  ot->description = "Open a window with information about Blender";
+  ot->description = "Open a window with information about SHARiT";
 
   ot->invoke = wm_splash_about_invoke;
   ot->poll = WM_operator_winactive;

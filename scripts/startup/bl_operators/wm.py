@@ -1082,11 +1082,61 @@ class WM_OT_url_open(Operator):
         version = bpy.app.version_string
         return "blender-" + version.replace(" ", "-").lower()
 
+    @staticmethod
+    def _open_in_uikit(url):
+        # SHARiT: on the iPad, Python reports "darwin", so `webbrowser` picks macOS's browser
+        # (`osascript`, a process the app may not start) and nothing opens. In a UIKit app the
+        # link goes to `-[UIApplication openURL:options:completionHandler:]` (Safari), as
+        # Python's own `webbrowser.IOSBrowser` does. False when this is not a UIKit app.
+        import ctypes
+        from ctypes import CFUNCTYPE, c_char_p, c_ulong, c_void_p
+        try:
+            lib = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
+        except OSError:
+            return False
+        lib.objc_getClass.restype = c_void_p
+        lib.objc_getClass.argtypes = [c_char_p]
+        lib.sel_registerName.restype = c_void_p
+        lib.sel_registerName.argtypes = [c_char_p]
+        app_class = lib.objc_getClass(b"UIApplication")
+        if not app_class:
+            return False
+        send = ctypes.cast(lib.objc_msgSend, c_void_p).value
+        get = CFUNCTYPE(c_void_p, c_void_p, c_void_p)(send)
+        app = get(app_class, lib.sel_registerName(b"sharedApplication"))
+        if not app:
+            return False
+        make_string = CFUNCTYPE(c_void_p, c_void_p, c_void_p, c_char_p, c_ulong)(send)
+        ns_string = make_string(lib.objc_getClass(b"NSString"),
+                                lib.sel_registerName(b"stringWithCString:encoding:"),
+                                url.encode("utf-8"), 4)  # NSUTF8StringEncoding
+        make_url = CFUNCTYPE(c_void_p, c_void_p, c_void_p, c_void_p)(send)
+        ns_url = make_url(lib.objc_getClass(b"NSURL"), lib.sel_registerName(b"URLWithString:"), ns_string)
+        if not ns_url:
+            return False
+        options = get(lib.objc_getClass(b"NSDictionary"), lib.sel_registerName(b"dictionary"))
+        open_url = CFUNCTYPE(None, c_void_p, c_void_p, c_void_p, c_void_p, c_void_p)(send)
+        open_url(app, lib.sel_registerName(b"openURL:options:completionHandler:"), ns_url, options, None)
+        return True
+
     def execute(self, _context):
         import webbrowser
         complete_url = self._add_utm_param_to_url(self.url, self._get_utm_source())
-        webbrowser.open(complete_url)
+        if not self._open_in_uikit(complete_url):
+            webbrowser.open(complete_url)
         return {'FINISHED'}
+
+
+# -=S=-'s project pages, used by the Help menu, the splash and About: the public repository
+# (named -S-, as GitHub allows no "=").
+SHARIT_PROJECT_URL = "https://github.com/arshlevon/-S-"
+SHARIT_SOURCE_URL = SHARIT_PROJECT_URL
+SHARIT_ISSUES_URL = SHARIT_PROJECT_URL + "/issues"
+
+# SHARiT's donation page (Preferences > Donate): the project's Stripe Payment Link, opened in
+# Safari by wm.url_open. The only place it is kept; while it is empty the Donate button is greyed
+# out.
+SHARIT_DONATE_URL = "https://buy.stripe.com/28E4gz2j55w1cJS1kn8k800"
 
 
 class WM_OT_url_open_preset(Operator):
@@ -1107,8 +1157,8 @@ class WM_OT_url_open_preset(Operator):
 
     @staticmethod
     def _url_from_bug():
-        from _bpy_internal.system_info.url_prefill_runtime import url_from_blender
-        return url_from_blender()
+        # SHARiT: bugs go to SHARiT's tracker, not Blender's (Blender's developers don't support this port).
+        return SHARIT_ISSUES_URL + "/new"
 
     @staticmethod
     def _url_from_release_notes():
@@ -1129,10 +1179,10 @@ class WM_OT_url_open_preset(Operator):
     preset_items = [
         # Dynamic URL's.
         (('BUG', iface_("Bug"),
-          tip_("Report a bug with pre-filled version information")),
+          tip_("Report a SHARiT bug")),
          _url_from_bug),
         (('RELEASE_NOTES', iface_("Release Notes"),
-          tip_("Read about what's new in this version of Blender")),
+          tip_("Read about what's new in the Blender version SHARiT is based on")),
          _url_from_release_notes),
         (('MANUAL', iface_("User Manual"),
           tip_("The reference manual for this version of Blender")),
@@ -1154,6 +1204,20 @@ class WM_OT_url_open_preset(Operator):
         (('EXTENSIONS', iface_("Extensions Platform"),
           tip_("Online directory of free and open source extensions")),
          "https://extensions.blender.org/"),
+
+        # SHARiT's own pages.
+        (('SHARIT', iface_("SHARiT Website"),
+          tip_("SHARiT's website")),
+         SHARIT_PROJECT_URL),
+        (('SHARIT_SOURCE', iface_("Source Code"),
+          tip_("SHARiT's complete source code, under the GNU GPL")),
+         SHARIT_SOURCE_URL),
+        (('GPL', iface_("License"),
+          tip_("The GNU General Public License, version 3")),
+         "https://www.gnu.org/licenses/gpl-3.0.html"),
+        (('THIRD_PARTY_LICENSES', iface_("Third-Party Licenses"),
+          tip_("Licenses of the libraries and fonts SHARiT includes (also in the app, under text/license)")),
+         SHARIT_SOURCE_URL + "/blob/main/release/license/license.md"),
     ]
 
     @staticmethod
@@ -3599,11 +3663,9 @@ class WM_MT_splash(Menu):
             # Links if no recent files.
             col2_title.label(text="Getting Started")
 
-            col2.operator("wm.url_open_preset", text="Manual", icon='URL').type = 'MANUAL'
-            col2.operator("wm.url_open", text="Support", icon='URL').url = "https://www.blender.org/support/"
-            col2.operator("wm.url_open", text="User Communities", icon='URL').url = "https://www.blender.org/community/"
-            col2.operator("wm.url_open", text="Get Involved", icon='URL').url = "https://www.blender.org/get-involved/"
-            col2.operator("wm.url_open_preset", text="Blender Website", icon='URL').type = 'BLENDER'
+            col2.operator("wm.url_open_preset", text="Blender Manual", icon='URL').type = 'MANUAL'
+            col2.operator("wm.url_open_preset", text="SHARiT Website", icon='URL').type = 'SHARIT'
+            col2.operator("wm.url_open_preset", text="Report a Bug", icon='URL').type = 'BUG'
 
         col_sep = layout.column()
         col_sep.separator()
@@ -3620,8 +3682,8 @@ class WM_MT_splash(Menu):
 
         col2 = split.column()
 
-        col2.operator("wm.url_open_preset", text="What's New", icon='URL').type = 'RELEASE_NOTES'
-        col2.operator("wm.url_open_preset", text="Donate to Blender", icon='FUND').type = 'FUND'
+        col2.operator("wm.url_open_preset", text="What's New in Blender", icon='URL').type = 'RELEASE_NOTES'
+        col2.operator("wm.url_open_preset", text="Source Code", icon='URL').type = 'SHARIT_SOURCE'
 
         layout.separator()
 
@@ -3643,7 +3705,7 @@ class WM_MT_splash_about(Menu):
 
         col = split.column(align=True)
         col.scale_y = 0.8
-        col.label(text=iface_("Version: {:s}").format(bpy.app.version_string), translate=False)
+        col.label(text=iface_("Based on Blender {:s}").format(bpy.app.version_string), translate=False)
         col.separator(factor=2.5)
         col.label(text=iface_("Date: {:s} {:s}").format(
             bpy.app.build_commit_date.decode("utf-8", "replace"),
@@ -3661,19 +3723,25 @@ class WM_MT_splash_about(Menu):
             col.label(text=iface_("Windowing Environment: {:s}").format(_ghost_backend()), translate=False)
         del _ghost_backend, ghost_backend
 
+        # The GPL's "Appropriate Legal Notices" (GPLv3 section 0 and 5): copyright, the license,
+        # no warranty, where to get the source, plus the notice that this is a modified version.
         col.separator(factor=2.0)
-        col.label(text="Blender is free software")
-        col.label(text="Licensed under the GNU General Public License")
+        col.label(text="Copyright © Blender Authors and SHARiT contributors", translate=False)
+        col.label(text="A modified version of Blender, adapted for iPad (2026)")
+        col.label(text="Free software under the GNU GPL, version 3 or later")
+        col.label(text="It comes with ABSOLUTELY NO WARRANTY")
+        col.label(text="Not affiliated with or endorsed by the Blender Foundation")
+        col.label(text="Blender is a registered trademark of the Blender Foundation")
 
         col = split.column(align=True)
         col.emboss = 'PULLDOWN_MENU'
-        col.operator("wm.url_open_preset", text="Donate", icon='FUND').type = 'FUND'
-        col.operator("wm.url_open_preset", text="What's New", icon='URL').type = 'RELEASE_NOTES'
+        col.operator("wm.url_open_preset", text="Source Code", icon='URL').type = 'SHARIT_SOURCE'
+        col.operator("wm.url_open_preset", text="License", icon='URL').type = 'GPL'
+        col.operator("wm.url_open_preset", text="Third-Party Licenses", icon='URL').type = 'THIRD_PARTY_LICENSES'
         col.separator(factor=2.0)
-        col.operator("wm.url_open_preset", text="Credits", icon='URL').type = 'CREDITS'
-        col.operator("wm.url_open", text="License", icon='URL').url = "https://www.blender.org/about/license/"
-        col.operator("wm.url_open", text="Blender Store", icon='URL').url = "https://store.blender.org"
-        col.operator("wm.url_open_preset", text="Blender Website", icon='URL').type = 'BLENDER'
+        col.operator("wm.url_open_preset", text="Blender Credits", icon='URL').type = 'CREDITS'
+        col.operator("wm.url_open_preset", text="What's New in Blender", icon='URL').type = 'RELEASE_NOTES'
+        col.operator("wm.url_open_preset", text="SHARiT Website", icon='URL').type = 'SHARIT'
 
 
 class WM_MT_region_toggle_pie(Menu):

@@ -84,10 +84,12 @@ if(WITH_GPU_SHADER_ASSERT)
   add_definitions(-DWITH_GPU_SHADER_ASSERT)
 endif()
 
-add_executable(shader_tool shader_tool.cc ${SRC})
-blender_target_include_dirs(shader_tool ${INC})
+if(NOT WITH_CROSSCOMPILED_TOOLS)
+  add_executable(shader_tool shader_tool.cc ${SRC})
+  blender_target_include_dirs(shader_tool ${INC})
 
-optimize_debug_target(shader_tool)
+  optimize_debug_target(shader_tool)
+endif()
 
 if(WITH_GTESTS)
   set(TEST_SRC
