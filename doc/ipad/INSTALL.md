@@ -23,8 +23,9 @@ sideloaded apps per device, and profiles that expire 7 days after they're made
 expired app does nothing; your files stay on the iPad. To keep it working, **refresh it** before the
 7 days are up (AltStore and SideStore can do this for you). Refreshing doesn't delete your work.
 
-Once the project's paid Apple developer account is verified, we'll move the beta to TestFlight and
-the 7-day refresh goes away.
+The project's Apple developer account is now verified, and the beta is moving to TestFlight. Once
+the TestFlight beta opens, installing takes a tap and the 7-day refresh goes away; this guide will
+link to it.
 
 ## Option A: AltStore Classic (recommended)
 
