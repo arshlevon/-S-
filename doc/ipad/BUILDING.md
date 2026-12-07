@@ -13,8 +13,8 @@ first build takes over an hour on an M-series Mac) and large (about 26 GB of bui
 - **CMake 4.x** (the beta used 4.4.5), from [cmake.org](https://cmake.org/download/) or Homebrew.
 - **Git** and **Git LFS**.
 - About **60 GB** of free disk space (source, libraries and build files).
-- An Apple ID. A free one works, but the app it signs stops opening after 7 days (see
-  [INSTALL.md](INSTALL.md#the-7-day-limit)).
+- An Apple ID. A free one works; with a paid Apple Developer account the app's signing lasts a
+  year.
 - An iPad on iPadOS 16 or later, connected by cable, with Developer Mode on.
 
 ## 1. Get the source
@@ -94,7 +94,7 @@ xcrun devicectl list devices
 xcrun devicectl device install app --device <your-iPad-id> ../build_ios/bin/Release/Blender.app
 ```
 
-With a free Apple ID, repeat steps 4 and 5 every 7 days.
+When the app's signing expires, repeat steps 4 and 5.
 
 ## Making an .ipa for others
 

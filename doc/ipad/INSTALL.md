@@ -15,17 +15,10 @@ A free Apple ID is enough.
   it. AltStore and SideStore install it from the iPad's Files app, so save a copy there too
   (AirDrop, iCloud Drive or a cable).
 
-## The 7-day limit
-
-Apps signed with a free Apple ID stop opening after **7 days**. Apple's own rules: up to 3
-sideloaded apps per device, and profiles that expire 7 days after they're made
-([Apple](https://developer.apple.com/help/account/basics/about-your-developer-account)). Opening an
-expired app does nothing; your files stay on the iPad. To keep it working, **refresh it** before the
-7 days are up (AltStore and SideStore can do this for you). Refreshing doesn't delete your work.
+## TestFlight is coming
 
 The project's Apple developer account is now verified, and the beta is moving to TestFlight. Once
-the TestFlight beta opens, installing takes a tap and the 7-day refresh goes away; this guide will
-link to it.
+the TestFlight beta opens, installing takes a tap; this guide will link to it.
 
 ## Option A: AltStore Classic (recommended)
 
@@ -106,7 +99,7 @@ iPadOS asks for Developer Mode before it opens sideloaded apps
 ## If something goes wrong
 
 - **"Untrusted Developer"**: trust your Apple ID in Settings > General > VPN & Device Management.
-- **The app won't open after a week**: it expired. Refresh it in AltStore or SideStore (or sideload
+- **The app won't open any more**: its signing expired. Refresh it in AltStore or SideStore (or sideload
   it again); your files are kept.
 - **"Maximum number of apps"**: free Apple IDs can have 3 sideloaded apps at once. Remove one, or
   deactivate it in AltStore.
