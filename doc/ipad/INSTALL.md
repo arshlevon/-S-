@@ -1,7 +1,7 @@
 # Installing -=S=- on your iPad (beta)
 
--=S=- is not on the App Store yet. During the beta you install it yourself ("sideloading"), signed
-with **your own Apple ID**. A free Apple ID is enough.
+You install -=S=- yourself by sideloading it onto your iPad, signed with **your own Apple ID**.
+A free Apple ID is enough.
 
 ## Before you start
 
