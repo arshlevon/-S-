@@ -46,9 +46,9 @@ Known in beta 1:
 
 - The app still shows its old name, "SHARiT", in a few places (the Home Screen, menus, About). The
   next build shows the new name.
-- With a free Apple ID the app has to be refreshed every 7 days (see
-  [INSTALL.md](doc/ipad/INSTALL.md#the-7-day-limit)). TestFlight comes once the project's developer
-  account is verified.
+- The project's Apple developer account is now verified and a TestFlight beta is being set up. Until
+  it opens, an install signed with a free Apple ID has to be refreshed every 7 days (see
+  [INSTALL.md](doc/ipad/INSTALL.md#the-7-day-limit)).
 - A hardware keyboard reaches text fields only; full keyboard and mouse support comes later.
 
 ## Install
