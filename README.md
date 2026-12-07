@@ -12,6 +12,7 @@
 <p align="center">
   <a href="https://github.com/arshlevon/-S-/releases/latest"><b>Download the beta</b></a> ·
   <a href="doc/ipad/INSTALL.md"><b>How to install</b></a> ·
+  <a href="doc/ipad/DIFFERENCES.md"><b>What's different from Blender</b></a> ·
   <a href="https://github.com/arshlevon/-S-/issues"><b>Report a bug</b></a> ·
   <a href="doc/ipad/BUILDING.md">Build from source</a> ·
   <a href="https://buy.stripe.com/28E4gz2j55w1cJS1kn8k800">Donate</a>
@@ -35,6 +36,13 @@ the Apple Pencil:
 - **Desktop** style is still there: Blender's own interface, as on a computer.
 
 The name is the orange S mark; written as text it is `-=S=-` (said "S").
+
+## What's different from Blender, and what's next
+
+Everything -=S=- changes compared with desktop Blender 5.3 (the Touch interface, the Pencil and
+gestures, sculpting on the GPU, files, USD and sound), what works differently or isn't available
+on the iPad yet, and the roadmap of what's planned, is in
+**[What's different from Blender](doc/ipad/DIFFERENCES.md)**.
 
 ## Beta status
 
