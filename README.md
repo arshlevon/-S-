@@ -15,7 +15,7 @@
   <a href="doc/ipad/DIFFERENCES.md"><b>What's different from Blender</b></a> ·
   <a href="https://github.com/arshlevon/-S-/issues"><b>Report a bug</b></a> ·
   <a href="doc/ipad/BUILDING.md">Build from source</a> ·
-  <a href="https://buy.stripe.com/28E4gz2j55w1cJS1kn8k800">Donate</a>
+  <a href="https://buy.stripe.com/28E4gz2j55w1cJS1kn8k800">Buy Me Coffee</a>
 </p>
 
 ---
