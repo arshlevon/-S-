@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>Blender 5.3 on the iPad, with a touch interface.</b><br>
-  An unofficial port, free and open source. <b>Public beta.</b>
+  An unofficial, open-source port. <b>Public beta.</b>
 </p>
 
 <p align="center">
@@ -22,7 +22,7 @@
 
 ## What it is
 
--=S=- is [Blender](https://www.blender.org) 5.3, the free 3D creation suite, running natively on
+-=S=- is [Blender](https://www.blender.org) 5.3, the open-source 3D creation suite, running natively on
 the iPad with Metal. It keeps Blender's own tools and file format (`.blend` files move freely
 between your iPad and Blender on a computer) and adds a **Touch** interface made for fingers and
 the Apple Pencil:
@@ -93,5 +93,5 @@ itself goes to the [Blender Foundation and Blender's contributors](https://www.b
 
 ## Support
 
--=S=- is free. If it helps your work, you can
+-=S=- is open source and free to download. If it helps your work, you can
 [support its development](https://buy.stripe.com/28E4gz2j55w1cJS1kn8k800).
