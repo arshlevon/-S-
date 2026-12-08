@@ -33,6 +33,7 @@
 #include <vector>
 
 #include "BLI_listbase.hh"
+#include "BLI_sharit_dev_switch.hh"
 
 #include "BLT_translation.hh"
 
@@ -60,16 +61,13 @@
 #include "sharit_door.hh"
 #include "sharit_internal.hh"
 
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
-
 namespace blender::ed::sharit {
 
 /** The question being asked: where the operator asked it, and Blender's answer path. Taken (so
  * emptied) by whichever path answers first: the callback runs once. */
 struct Pending {
-  wmWindow *win = nullptr;
-  ScrArea *area = nullptr;
-  ARegion *region = nullptr;
+  /** Where the operator asked, by name (F2): found again when the answer runs. */
+  keys::Place place;
   std::function<void(bContext *C, bool ok)> done;
   /** A question with buttons of its own (#alert_native): the button's id, -1 when it was closed
    * without one. Used in place of `done`. */
@@ -111,49 +109,12 @@ static void views_close()
   }
 }
 
-/** `area` and `region` are still the window manager's (not freed by a file load, a layout
- * change or an interface switch since the operator asked). */
-static bool place_alive(bContext *C, const wmWindow *win, const ScrArea *area, const ARegion *region)
-{
-  wmWindowManager *wm = CTX_wm_manager(C);
-  if (wm == nullptr) {
-    return false;
-  }
-  for (wmWindow &w : wm->windows) {
-    if (&w != win) {
-      continue;
-    }
-    if (area == nullptr) {
-      return true;
-    }
-    const bScreen *screen = WM_window_get_active_screen(&w);
-    if (screen == nullptr) {
-      return false;
-    }
-    for (const ScrArea &a : screen->areabase) {
-      if (&a != area) {
-        continue;
-      }
-      if (region == nullptr) {
-        return true;
-      }
-      for (const ARegion &r : a.regionbase) {
-        if (&r == region) {
-          return true;
-        }
-      }
-      return false;
-    }
-    return false;
-  }
-  return false;
-}
-
 /** In Blender's main loop: the answer, where the operator asked; cancel when that place is
  * gone. */
 static void pending_run(bContext *C, const Pending &p, const bool ok, const int id)
 {
-  if (!place_alive(C, p.win, p.area, p.region)) {
+  const std::optional<keys::PlaceFound> found = p.place.resolve(C);
+  if (!found) {
     if (p.done_button) {
       p.done_button(C, -1);
     }
@@ -162,7 +123,7 @@ static void pending_run(bContext *C, const Pending &p, const bool ok, const int 
     }
     return;
   }
-  in_region_context(C, p.win, p.area, p.region, [&]() {
+  in_region_context(C, found->win, found->area, found->region, [&]() {
     if (p.done_button) {
       p.done_button(C, ok ? id : -1);
     }
@@ -295,7 +256,7 @@ static bool ask_native(bContext *C,
   /* Touch only; never without a window to ask in (background, a script without one); one
    * question at a time; and the checks' off switch (`Documents/confirm_native_off_<n>`). */
   if (!frame_active() || G.background || win == nullptr || g_pending || g_window != nil ||
-      GPU_ios_dev_switch("confirm_native_off_"))
+      SHARIT_DEV_SWITCH("confirm_native_off_"))
   {
     return false;
   }
@@ -305,7 +266,7 @@ static bool ask_native(bContext *C,
     return false;
   }
   watch_once();
-  g_pending = Pending{win, CTX_wm_area(C), CTX_wm_region(C), std::move(done)};
+  g_pending = Pending{keys::Place::of(win, CTX_wm_area(C), CTX_wm_region(C)), std::move(done)};
 
   NSString *ns_title = [NSString stringWithUTF8String:title ? title : ""] ?: @"";
   const bool has_message = message && message[0];
@@ -413,7 +374,7 @@ bool alert_native(bContext *C,
   /* As the confirmations: Touch only, a window to ask in, one question at a time, and the
    * checks' off switch. */
   if (!frame_active() || G.background || win == nullptr || g_pending || g_window != nil ||
-      buttons.empty() || GPU_ios_dev_switch("confirm_native_off_"))
+      buttons.empty() || SHARIT_DEV_SWITCH("confirm_native_off_"))
   {
     return false;
   }
@@ -422,7 +383,7 @@ bool alert_native(bContext *C,
     return false;
   }
   watch_once();
-  Pending pending{win, nullptr, nullptr, nullptr};
+  Pending pending{keys::Place::of(win, nullptr, nullptr), nullptr};
   pending.done_button = std::move(done);
   g_pending = std::move(pending);
   g_is_sheet = false;

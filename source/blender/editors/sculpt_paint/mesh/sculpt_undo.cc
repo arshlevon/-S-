@@ -96,7 +96,7 @@
 #endif
 
 #ifdef WITH_APPLE_CROSSPLATFORM
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
+#include "BLI_sharit_dev_switch.hh"
 #endif
 
 namespace blender {
@@ -466,7 +466,7 @@ struct PositionUndoStorage : NonMovable {
     if (sharit_raw_step) {
       sharit_raw_step->start_delayed_compression();
     }
-    if (!this->multires_undo && !GPU_ios_dev_switch("undo_raw_off_") &&
+    if (!this->multires_undo && !SHARIT_DEV_SWITCH("undo_raw_off_") &&
         std::all_of(this->nodes_to_compress.begin(),
                     this->nodes_to_compress.end(),
                     [](const std::unique_ptr<Node> &node) {
@@ -737,7 +737,7 @@ static void restore_position_mesh(Object &object,
   /* SHARiT: a step not compressed yet swaps with its nodes' own arrays, and stays as it is. */
   if (undo_data.compress_delayed && !ss.deform_modifiers_active && !shape_key_data) {
     restore_position_mesh_raw(undo_data, positions, modified_verts);
-    if (GPU_ios_dev_switch("undo_time_log_")) {
+    if (SHARIT_DEV_SWITCH("undo_time_log_")) {
       bke::pbvh::sculpt_debug_log("dense undo: raw step (no compression wait, no decompress)");
     }
     return;
@@ -750,7 +750,7 @@ static void restore_position_mesh(Object &object,
 #endif
 
 #ifdef WITH_APPLE_CROSSPLATFORM
-  const double tw0 = GPU_ios_dev_switch("undo_time_log_") ? BLI_time_now_seconds() : 0.0;
+  const double tw0 = SHARIT_DEV_SWITCH("undo_time_log_") ? BLI_time_now_seconds() : 0.0;
   /* A recompression from the last undo or redo still running is stopped, not waited for: its
    * nodes still raw are taken as they are below. */
   undo_data.stop_deferred_compression();
@@ -769,7 +769,7 @@ static void restore_position_mesh(Object &object,
 #ifdef WITH_APPLE_CROSSPLATFORM
   /* SHARiT (section A): the swapped-out positions are compressed in the background, after the
    * undo or redo returns (the same bytes, later). Off switch `undo_defer_off_`. */
-  const bool defer = !GPU_ios_dev_switch("undo_defer_off_");
+  const bool defer = !SHARIT_DEV_SWITCH("undo_defer_off_");
   if (defer && undo_data.deferred_positions.size() != nodes_num) {
     undo_data.deferred_positions.reinitialize(nodes_num);
   }
@@ -1383,7 +1383,7 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
         const Mesh &mesh = *id_cast<const Mesh *>(object.data);
 #ifdef WITH_APPLE_CROSSPLATFORM
         /* SHARiT (development, `undo_time_log_`): where a dense undo or redo spends its time. */
-        const bool time_log = GPU_ios_dev_switch("undo_time_log_");
+        const bool time_log = SHARIT_DEV_SWITCH("undo_time_log_");
         const double t0 = time_log ? BLI_time_now_seconds() : 0.0;
 #endif
         Array<bool> modified_verts(mesh.verts_num, false);
@@ -1408,7 +1408,7 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
         /* SHARiT: the first restore knows the nodes the step pushed (their own vertices are the
          * ones restored), so its scan reads only each node's shared vertices. */
         const Map<int, sharit_bounds::KeptBounds> *pushed =
-            use_step_bounds && !cached_changed && !GPU_ios_dev_switch("undo_scan_full_") ?
+            use_step_bounds && !cached_changed && !SHARIT_DEV_SWITCH("undo_scan_full_") ?
                 sharit_bounds::pushed_nodes(*step_data.sharit_bounds, pbvh) :
                 nullptr;
         if (pushed &&
@@ -1510,7 +1510,7 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
         mesh.runtime->corner_normals_cache.tag_dirty();
       }
 #ifdef WITH_APPLE_CROSSPLATFORM
-      const bool time_log_end = GPU_ios_dev_switch("undo_time_log_");
+      const bool time_log_end = SHARIT_DEV_SWITCH("undo_time_log_");
       const double tb0 = time_log_end ? BLI_time_now_seconds() : 0.0;
 #endif
       pbvh.update_bounds(*depsgraph, object);
@@ -2700,6 +2700,8 @@ static void step_decode(
   /* SHARiT: no queued GPU dab still writing what the step restores. */
   gpu_sculpt::grids_queue_drain(true);
   gpu_sculpt::mesh_queue_drain(true);
+  /* -=S=-: nor a frame still being drawn from the positions the step puts back (12-07). */
+  bke::pbvh::direct_draw_wait();
 #endif
 
   Depsgraph *depsgraph = CTX_data_ensure_evaluated_depsgraph(C);

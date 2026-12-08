@@ -35,22 +35,12 @@ set(SRC
   sharit_number_pad.mm
   sharit_panel_builtin.cc
   sharit_panel_desc.cc
-  sharit_bench.mm
-  sharit_dev_bench.mm
   sharit_outliner.mm
   sharit_sculpt_rail.hh
   sharit_sculpt_rail.mm
-  sharit_panel_check.mm
-  sharit_panels_check.mm
   sharit_popups.mm
   sharit_screen_frame.cc
-  sharit_style_check.cc
   sharit_touch_layout.mm
-  sharit_workspace_check.mm
-  sharit_dock_check.mm
-  sharit_outliner_check.mm
-  sharit_popups_check.mm
-  sharit_touch_layout_check.mm
   sharit_door.mm
   sharit_keys.cc
   sharit_field_trace.mm
@@ -62,6 +52,8 @@ set(SRC
   sharit_view_text.mm
   sharit_info_sheet.mm
   sharit_settings_sheet.mm
+  sharit_preferences.mm
+  sharit_gamepad_status.mm
   sharit_search_list.mm
   sharit_files.mm
   sharit_header.mm
@@ -153,9 +145,30 @@ if(WITH_SHARIT_APPLE_PAY)
   list(APPEND LIB "-framework PassKit")
 endif()
 
+# F6 (on or out): the test bench and the self-tests, in bench builds only (WITH_SHARIT_BENCH,
+# the root CMakeLists). The iPad app gets their entry points as no-ops (`sharit_bench_off.mm`).
+if(WITH_SHARIT_BENCH OR NOT WITH_APPLE_CROSSPLATFORM)
+  list(APPEND SRC
+    sharit_bench.mm
+    sharit_dev_bench.mm
+    sharit_dock_check.mm
+    sharit_outliner_check.mm
+    sharit_panel_check.mm
+    sharit_panels_check.mm
+    sharit_popups_check.mm
+    sharit_style_check.cc
+    sharit_touch_layout_check.mm
+    sharit_workspace_check.mm
+  )
+else()
+  list(APPEND SRC
+    sharit_bench_off.mm
+  )
+endif()
+
 blender_add_lib(bf_editor_sharit "${SRC}" "${INC}" "${INC_SYS}" "${LIB}")
 
-set_source_files_properties(sharit_door.mm sharit_field_trace.mm sharit_asset_shelf.mm sharit_bench.mm sharit_dev_bench.mm sharit_number_pad.mm sharit_panel_check.mm sharit_panels.mm sharit_curve_bind.mm sharit_outliner.mm sharit_popups.mm sharit_touch_layout.mm sharit_workspace_check.mm sharit_dock_check.mm sharit_outliner_check.mm sharit_panels_check.mm sharit_popups_check.mm sharit_touch_layout_check.mm sharit_header.mm sharit_dialogs.mm sharit_welcome.mm sharit_info_sheet.mm sharit_settings_sheet.mm sharit_search_list.mm sharit_files.mm sharit_view_text.mm sharit_drag_feedback.mm PROPERTIES COMPILE_FLAGS
+set_source_files_properties(sharit_door.mm sharit_bench_off.mm sharit_field_trace.mm sharit_asset_shelf.mm sharit_bench.mm sharit_dev_bench.mm sharit_number_pad.mm sharit_panel_check.mm sharit_panels.mm sharit_curve_bind.mm sharit_outliner.mm sharit_popups.mm sharit_touch_layout.mm sharit_workspace_check.mm sharit_dock_check.mm sharit_outliner_check.mm sharit_panels_check.mm sharit_popups_check.mm sharit_touch_layout_check.mm sharit_header.mm sharit_dialogs.mm sharit_welcome.mm sharit_info_sheet.mm sharit_settings_sheet.mm sharit_preferences.mm sharit_gamepad_status.mm sharit_search_list.mm sharit_files.mm sharit_view_text.mm sharit_drag_feedback.mm PROPERTIES COMPILE_FLAGS
   "-fobjc-arc -Wno-unguarded-availability-new -Wno-unguarded-availability")
 
 # RNA_prototypes.hh dna_type_offsets.h

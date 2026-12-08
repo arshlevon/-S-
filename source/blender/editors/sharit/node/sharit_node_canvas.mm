@@ -59,13 +59,13 @@
 #include "WM_types.hh"
 
 #include "../../space_node/node_intern.hh" /* The context path. */
+#include "BLI_sharit_dev_switch.hh"
 #include "../sharit_door.hh"
 #include "../sharit_editor_canvas.hh"
 #include "../sharit_internal.hh" /* next_turn. */
 #include "sharit_node_intern.hh"
 #include "sharit_node_layout.hh"
 
-extern "C" bool GPU_ios_dev_switch(const char *name);
 
 namespace blender::ed::sharit {
 
@@ -76,8 +76,7 @@ static void log_native_state(ARegion &region, int kind);
  * no side effects). */
 static bool native_wanted(const SpaceNode &snode)
 {
-  return snode.edittree != nullptr && !GPU_ios_dev_switch("sharit_nodes_off_") &&
-         U.interface_style.style == USER_INTERFACE_STYLE_TOUCH && frame_active();
+  return snode.edittree != nullptr && U.interface_style.style == USER_INTERFACE_STYLE_TOUCH && frame_active();
 }
 
 bool node_region_native(const bContext *C, const ARegion *region)
@@ -92,9 +91,8 @@ bool node_region_native(const bContext *C, const ARegion *region)
   /* Touch only (the shared host takes any region it is given: the style is each editor's to
    * check, as the Image Editor does): on by default there (the rule for Touch:
    * order: Touch shows the native node editors without any development file, as it shows the
-   * native Image and Movie Clip editors); Classic Desktop and SHARiT draw Blender's own. The
-   * development file `sharit_nodes_off_<ms>` turns it off, for comparison. When it goes off (that
-   * file, or the style leaves Touch), the region's canvas host is removed once (`native` false),
+   * native Image and Movie Clip editors); Classic Desktop and SHARiT draw Blender's own. When it
+   * goes off (the style leaves Touch), the region's canvas host is removed once (`native` false),
    * Blender draws the region again, and the log says so. */
   /* An editor with no tree is Blender's own (its empty canvas, New in its header). A tree that
    * goes (Undo of New, the modifier removed, unlinked) takes the canvas with it below: until 11-30
@@ -124,7 +122,7 @@ bool node_region_native(const bContext *C, const ARegion *region)
  * never ended or drawn; the region's `blocklist_free_inactive` frees them within two redraws). */
 static void dev_log_draw(const ARegion &region)
 {
-  if (!GPU_ios_dev_switch("sharit_nodes_log_")) {
+  if (!SHARIT_DEV_SWITCH("sharit_nodes_log_")) {
     return;
   }
   static int draw_count = 0;
@@ -389,7 +387,7 @@ static void p3_layout(const bContext *C, ARegion *region)
   /* The lines over the nodes (timings, named attributes) that Blender's layout pass has just
    * collected: the native layout pads the frames by them and the drawer shows them. */
   node::node_extra_info_update(*snode, *snode->edittree);
-  const bool check = GPU_ios_dev_switch("sharit_nodes_layoutcheck_");
+  const bool check = SHARIT_DEV_SWITCH("sharit_nodes_layoutcheck_");
   const bool native = node::node_part_on("layout_native");
   if (!native) {
     node::layout_last_bodies_set(nullptr, {});
@@ -797,7 +795,7 @@ bool node_place_added(bContext &C, bNode &node)
 
 bool node_region_draw(const bContext *C, ARegion *region)
 {
-  const bool timing = GPU_ios_dev_switch("sharit_nodes_timing_");
+  const bool timing = SHARIT_DEV_SWITCH("sharit_nodes_timing_");
   const double start = timing ? BLI_time_now_seconds() : 0.0;
   dev_log_draw(*region);
   p3_layout(C, region);
@@ -810,7 +808,7 @@ bool node_region_draw(const bContext *C, ARegion *region)
   const bool native = canvas::region_draw(*C, *region, true, make_client);
   if (native) {
     node::tools_ensure(*region);
-    if (GPU_ios_dev_switch("sharit_nodes_selfcheck_")) {
+    if (SHARIT_DEV_SWITCH("sharit_nodes_selfcheck_")) {
       node::self_check(*const_cast<bContext *>(C), *region);
     }
   }

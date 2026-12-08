@@ -40,24 +40,52 @@ def rows(b):
     return out
 
 
+# Over the 3D view, as F3 there opens it (its menus, Add's and the rest, are the 3D view's).
+SEARCH = ("_w = bpy.context.window\n"
+          "_a = max((a for a in _w.screen.areas if a.type == 'VIEW_3D'), key=lambda a: a.width * a.height)\n"
+          "_r = [r for r in _a.regions if r.type == 'WINDOW'][0]\n"
+          "with bpy.context.temp_override(window=_w, area=_a, region=_r):\n"
+          "    bpy.ops.wm.search_menu('INVOKE_DEFAULT')\n")
+
+
 def open_search(b):
-    b.tap(b.one(text="Search", cls="SKButton"))
+    """Blender's menu search, opened as its key (F3) opens it: Touch's right column has no Search
+    button since 12-06 (the user: "the search bar is unnecessary")."""
+    b.py(SEARCH)
     b.wait_for(cls="SHSearchListView")
     b.wait_until(lambda: len(rows(b)) >= 4, timeout=4.0, what="the search's results")
     return rows(b)
 
 
+LOCK = "result = bpy.context.scene.tool_settings.lock_object_mode"
+
+
+RECENT = "result = bpy.context.preferences.use_recent_searches"
+
+
 def test_a_tap_on_a_search_result_runs_that_result(b):
+    # Blender's recent searches first off: what earlier runs picked (kept across launches) put
+    # Camera itself first (12-07), and the rows this test needs then depend on them.
+    recent = b.py(RECENT)
+    b.py("bpy.context.preferences.use_recent_searches = False")
+    try:
+        _tap_a_result(b)
+    finally:
+        b.py("bpy.context.preferences.use_recent_searches = %r" % recent)
+
+
+def _tap_a_result(b):
     found = open_search(b)
-    # A row that is not the first (the one Blender has active; its recent searches come first).
-    wanted = [row for row in found[1:] if row[1] in ("Camera", "Armature")]
-    assert wanted, [name for _, name in found]
-    row, name = wanted[-1]
-    b.tap(row)
+    # A row that is not the first (the one Blender has active): the Add menu's Camera, which the
+    # list (sorted by the menus' paths, the app menu "-=S=-" first since 12-05) shows a little
+    # way down: scrolled to, as a person does.
+    assert found[0][1] != "Camera", [name for _, name in found]
+    label = b.scroll_to(b.one(cls="SHSearchListView"), tries=20, text="Camera", cls="UILabel")
+    b.tap(label)
     b.wait_gone(cls="SHSearchListView")
     time.sleep(1.0)  # (Blender's next turns: what it ran is there by now.)
-    assert b.py(OBJECTS) == sorted(["Cube", name]), "a tap on %s (the first row was %s) gave %r (ran %s)" % (
-        name, found[0][1], b.py(OBJECTS), b.py(LAST_OPERATOR))
+    assert b.py(OBJECTS) == sorted(["Cube", "Camera"]), "a tap on Camera (the first row was %s) gave %r (ran %s)" % (
+        found[0][1], b.py(OBJECTS), b.py(LAST_OPERATOR))
 
 
 def test_a_tap_on_a_result_of_typed_text_runs_that_result(b):
@@ -160,3 +188,51 @@ def test_a_tap_outside_the_node_editors_add_sheet_adds_nothing(b):
         b.wait_gone(cls="UITableView")
         time.sleep(0.6)
         assert b.py(gn.NODES) == before, b.py(gn.NODES)
+
+
+def test_nothing_of_blenders_search_shows_behind_the_native_list(b):
+    """The user, 12-06 (Menu Search in Touch): behind the native list, Blender's own search box
+    was drawn too, its rows ("-=S=- ▸ About -=S=-", ...) on the viewport: "it looks like an error
+    ... get rid of that". Blender's refresh of its popup and of its search box evaluates their
+    `visible` again from the region's flags (`ED_region_floating_init`), so only a hidden flag
+    keeps them unseen.
+
+    Seen as a person sees it: the window's picture outside the native list (and its shadow) is
+    the same as before the search opened, with letters typed (each keystroke refreshes Blender's
+    box)."""
+    shown_before = {(v.cls, tuple(round(x) for x in v.frame)) for v in b.views()
+                    if v.visible[2] > 0}
+    before = b.picture("search_behind_before")
+    open_search(b)
+    keys(b, "s")
+    keys(b, "e")
+    time.sleep(1.0)
+    after = b.picture("search_behind_after")
+    # Native views that came with the search (the list, its shadow, the text entry's key bar):
+    # left out. What remains is Blender's drawing.
+    margin = 48.0
+    native = [v.frame for v in b.views() if v.visible[2] > 0 and
+              (v.cls, tuple(round(x) for x in v.frame)) not in shown_before and
+              v.frame[2] < 2000 and v.frame[3] < 1400]
+    s = before[0] / (b.screen[2] or before[0] / b.scale)
+    outs = [(x - margin, y - margin, x + w + margin, y + h + margin) for x, y, w, h in native]
+    differ = total = 0
+    for y in range(0, min(before[1], after[1]), 8):
+        for x in range(0, min(before[0], after[0]), 8):
+            px, py = x / s, y / s
+            if any(o[0] <= px <= o[2] and o[1] <= py <= o[3] for o in outs):
+                continue
+            a, c = b.picture_rgb(before, x, y), b.picture_rgb(after, x, y)
+            total += 1
+            if max(abs(a[i] - c[i]) for i in range(3)) > 24:
+                differ += 1
+    share = differ / float(max(total, 1))
+    # (A list of Blender's rows covered several percent of the window; the native list's own
+    # dimming, if any, would change everything evenly: neither.)
+    assert share < 0.01, "%.1f%% of the window outside the native views changed (%s)" % (
+        share * 100.0, b.last_picture)
+    # A tap outside closes the list, and Blender's search with it.
+    b.tap(b.view3d_point(0.3, 0.8))
+    b.wait_gone(cls="SHSearchListView")
+    b.wait_until(lambda: not [x for x in b.blender_ui() if not x.get("area")], timeout=4.0,
+                 what="Blender's search closed with the list")

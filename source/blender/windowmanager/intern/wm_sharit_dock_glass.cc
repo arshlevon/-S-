@@ -60,7 +60,7 @@
 #  include "wm_draw.hh"
 #  include "wm_sharit_dock_glass.hh"
 
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
+#  include "BLI_sharit_dev_switch.hh"
 
 namespace blender {
 
@@ -327,7 +327,7 @@ static bool dock_draw_rounded(ScrArea *area, ARegion *region, const int2 win_siz
   float radii[4];
   ed::sharit::frame_area_corner_radii(area, radii);
   GPU_shader_uniform_4fv(shader, "radii", radii);
-  GPU_shader_uniform_1f(shader, "solid", GPU_ios_dev_switch("touch_round_solid_") ? 0.6f : 0.0f);
+  GPU_shader_uniform_1f(shader, "solid", SHARIT_DEV_SWITCH("touch_round_solid_") ? 0.6f : 0.0f);
   GPU_texture_bind(texture, GPU_shader_get_sampler_binding(shader, "image"));
   gpu::Batch *quad = GPU_batch_preset_quad();
   GPU_batch_set_shader(quad, shader);
@@ -412,7 +412,7 @@ static void dock_draw_region(
     }
     /* Development (`touch_round_log_`): what was drawn how, every few seconds, to find why the
      * drawer's corners stayed square on the iPad. */
-    if (GPU_ios_dev_switch("touch_round_log_")) {
+    if (SHARIT_DEV_SWITCH("touch_round_log_")) {
       static double last = 0.0;
       static int lines = 0;
       const double now = BLI_time_now_seconds();
@@ -491,7 +491,7 @@ static void dock_draw_region(
 
 static bool dock_glass_on()
 {
-  return ed::sharit::frame_active() && !GPU_ios_dev_switch("touch_glass_off_");
+  return ed::sharit::frame_active() && !SHARIT_DEV_SWITCH("touch_glass_off_");
 }
 
 /** One of the dock's regions is Blender's own drawing (a native tab needs no backdrop here). */
@@ -550,7 +550,7 @@ bool wm_sharit_dock_glass_draw(wmWindow *win, bScreen *screen)
     }
     for (ARegion &region : area->regionbase) {
       if (!region.runtime->visible || region.overlap) {
-        if (GPU_ios_dev_switch("touch_round_log_") && region.runtime->visible) {
+        if (SHARIT_DEV_SWITCH("touch_round_log_") && region.runtime->visible) {
           static double last_skipped = 0.0;
           const double now = BLI_time_now_seconds();
           if (now - last_skipped > 0.3) {

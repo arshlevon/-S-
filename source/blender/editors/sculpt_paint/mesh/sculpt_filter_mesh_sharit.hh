@@ -66,5 +66,46 @@ bool smooth_translations_mesh(const Depsgraph &depsgraph,
                               Cache &cache,
                               MutableSpan<float3> translations);
 
+/**
+ * Development (`sculpt_verify_`, called by the GPU Sharpen step): #calc_sharpen_filter's Mesh case
+ * computed again with every position read from `before` (the positions before the step; stock reads
+ * neighbors other threads are moving), compared bit for bit with the mesh's positions now. Writes
+ * "sharpen gpu vs cpu (mesh): N of M vertices differ, max X" to `sculpt_verify.log`.
+ */
+void sharpen_verify_mesh(const Object &object,
+                         const Cache &cache,
+                         float strength,
+                         const IndexMask &node_mask,
+                         Span<float3> before);
+
+/**
+ * Development (`sculpt_verify_`, called by the GPU Surface Smooth step): #calc_surface_smooth_filter's
+ * Mesh case computed again from `before` (the positions before the step) and `laplacian_before`
+ * (the filter cache's Laplacian displacements before it), compared bit for bit with the mesh's
+ * positions and the cache's displacements now. Writes "surface smooth gpu vs cpu (mesh): N of M
+ * vertices differ, max X, laplacian L differ" to `sculpt_verify.log`.
+ */
+void surface_smooth_verify_mesh(const Object &object,
+                                const Cache &cache,
+                                float strength,
+                                const IndexMask &node_mask,
+                                Span<float3> before,
+                                Span<float3> laplacian_before);
+
+/**
+ * Development (`sculpt_verify_`, called by the GPU Relax / Relax Face Sets step): the step's
+ * translations by stock's #smooth::calc_relaxed_translations_faces from `before` and `normals` (the
+ * positions and normals before the step), with #calc_relax_filter's (#calc_relax_face_sets_filter's)
+ * factors, compared bit for bit with the mesh's positions now. Writes "relax gpu vs cpu (mesh): N of
+ * M vertices differ, max X" to `sculpt_verify.log`.
+ */
+void relax_verify_mesh(const Object &object,
+                       float strength,
+                       const IndexMask &node_mask,
+                       Span<float3> before,
+                       Span<float3> normals,
+                       bool face_sets_filter,
+                       bool relax_face_sets);
+
 }  // namespace sharit
 }  // namespace blender::ed::sculpt_paint::filter

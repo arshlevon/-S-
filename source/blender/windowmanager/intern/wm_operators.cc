@@ -2544,9 +2544,9 @@ static wmOperatorStatus wm_exit_blender_invoke(bContext *C,
 
 static void WM_OT_quit_blender(wmOperatorType *ot)
 {
-  ot->name = "Quit SHARiT";
+  ot->name = "Quit -=S=-";
   ot->idname = "WM_OT_quit_blender";
-  ot->description = "Quit SHARiT";
+  ot->description = "Quit -=S=-";
 
   ot->invoke = wm_exit_blender_invoke;
   ot->exec = wm_exit_blender_exec;

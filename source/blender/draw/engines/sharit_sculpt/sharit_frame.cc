@@ -222,6 +222,19 @@ PaintCursorDrawFn paint_cursor_draw_get()
   return g_paint_cursor_draw;
 }
 
+/* Before the frame's pass (set by the window manager). */
+static PaintCursorDrawFn g_pre_pass_draw = nullptr;
+
+void pre_pass_draw_set(const PaintCursorDrawFn fn)
+{
+  g_pre_pass_draw = fn;
+}
+
+PaintCursorDrawFn pre_pass_draw_get()
+{
+  return g_pre_pass_draw;
+}
+
 /* The region SHARiT's frame draws. */
 static const ARegion *g_region = nullptr;
 

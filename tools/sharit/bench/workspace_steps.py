@@ -76,7 +76,9 @@ def editors_list(b):
     b.wait_at_rest(cls=MENU_ROW)
     sections, heading = {}, None
     for row in sorted(b.find(cls=MENU_ROW, refresh=False), key=lambda v: v.frame[1]):
-        if row.text in EDITORS_HEADINGS:
+        # (12-07: "Any Editor: General", "Any Editor: Animation"...: Blender's editor types for
+        # the drawer, under Blender's own groups' names.)
+        if row.text in EDITORS_HEADINGS or (row.text or "").startswith("Any Editor"):
             heading = row.text
             sections[heading] = []
         elif heading is not None:

@@ -67,13 +67,13 @@
 
 #include "UI_resources.hh"
 
+#include "BLI_sharit_dev_switch.hh"
 #include "../sharit_editor_canvas.hh"
 #include "../sharit_internal.hh" /* documents_dir. */
 #include "../../space_node/node_intern.hh" /* NODE_DY, NODE_SOCKSIZE, NODE_LINK_RESOL, the link bezier points. */
 #include "sharit_node_intern.hh"
 #include "sharit_node_layout.hh"
 
-extern "C" bool GPU_ios_dev_switch(const char *name);
 
 namespace blender::ed::sharit::node {
 
@@ -338,20 +338,16 @@ class NodeDrawer final : public canvas::ContentDrawer {
    * color management on while it shows (`draw_nodespace_back_pix`), and the nodes lie over it in
    * the overlay. So the canvas asks for the two targets only while the backdrop is to show (they
    * cost 12 bytes a pixel). Since C3 (2026-11-25) every tree is drawn on them by default (see
-   * `wants_viewport`); `sharit_nodes_plain_` gives the plain target back for comparisons.
+   * `wants_viewport`).
    */
   bool wants_viewport(const bContext &C) override
   {
     /* C3 (2026-11-25): the viewport targets for every tree, as Blender's node region is a viewport
      * region (the viewport's plain-target probe: a translucent add-on rectangle over the ground came
      * out 141 on the plain target where Blender's reads 188, display-value blending against the
-     * viewport overlay's). The plain target only with `sharit_nodes_plain_` (comparisons, and the
-     * way back); the backdrop needs the targets in either case. */
-    const SpaceNode *snode = CTX_wm_space_node(&C);
-    if (snode != nullptr && node_backdrop_shows(*snode)) {
-      return true;
-    }
-    return !GPU_ios_dev_switch("sharit_nodes_plain_");
+     * viewport overlay's). (Its switch back to the plain target is gone with F6, 12-05.) */
+    UNUSED_VARS(C);
+    return true;
   }
 
   bool draw_viewport(const bContext &C,
@@ -431,7 +427,7 @@ class NodeDrawer final : public canvas::ContentDrawer {
     }
     /* Development (`sharit_nodes_log_`): the gizmos drawn, their type and unpadded box (region
      * pixels), in Documents/run/sharit_backdrop_gizmos.txt when they change. */
-    if (GPU_ios_dev_switch("sharit_nodes_log_")) {
+    if (SHARIT_DEV_SWITCH("sharit_nodes_log_")) {
       std::string text;
       for (const int64_t i : visible.index_range()) {
         const rctf &bx = boxes[i];
@@ -952,7 +948,7 @@ class NodeDrawer final : public canvas::ContentDrawer {
     }
     /* Development (`sharit_nodes_log_`): a line whenever the backdrop's size or place changes
      * ("backdrop 1920x1080 at 210.0,96.5 zoom 1.00"). */
-    if (GPU_ios_dev_switch("sharit_nodes_log_")) {
+    if (SHARIT_DEV_SWITCH("sharit_nodes_log_")) {
       char line[160];
       snprintf(line, sizeof(line), "backdrop %dx%d at %.1f,%.1f zoom %.2f", size.x, size.y, x, y, snode.zoom);
       static std::string last_line;

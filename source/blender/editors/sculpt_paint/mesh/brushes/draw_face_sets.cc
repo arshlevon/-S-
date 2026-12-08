@@ -35,6 +35,7 @@
 #  include "BLI_string.hh"
 
 #  include "editors/sculpt_paint/mesh/sculpt_gpu.hh"
+#  include "editors/sculpt_paint/mesh/sculpt_gpu_mesh.hh"
 #endif
 
 namespace blender::ed::sculpt_paint::brushes {
@@ -133,6 +134,7 @@ static void calc_faces(const Depsgraph &depsgraph,
 }
 
 static void do_draw_face_sets_brush_mesh(const Depsgraph &depsgraph,
+                                         const Sculpt &sd,
                                          Object &object,
                                          const Brush &brush,
                                          const IndexMask &node_mask)
@@ -145,6 +147,23 @@ static void do_draw_face_sets_brush_mesh(const Depsgraph &depsgraph,
 
   bke::SpanAttributeWriter<int> face_sets = face_set::ensure_face_sets_mesh(
       *id_cast<Mesh *>(object.data));
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: on the GPU when it can take the dab. */
+  if (gpu_sculpt::mesh_face_set_brush(depsgraph,
+                                      sd,
+                                      object,
+                                      brush,
+                                      ss.cache->bstrength,
+                                      ss.cache->paint_face_set,
+                                      face_sets.span,
+                                      node_mask))
+  {
+    pbvh.tag_face_sets_changed(node_mask);
+    face_sets.finish();
+    return;
+  }
+#endif
 
   threading::EnumerableThreadSpecific<MeshLocalData> all_tls;
   MutableSpan<bke::pbvh::MeshNode> nodes = pbvh.nodes<bke::pbvh::MeshNode>();
@@ -411,7 +430,7 @@ void do_draw_face_sets_brush(const Depsgraph &depsgraph,
 
   switch (bke::object::pbvh_get(object)->type()) {
     case bke::pbvh::Type::Mesh:
-      do_draw_face_sets_brush_mesh(depsgraph, object, brush, node_mask);
+      do_draw_face_sets_brush_mesh(depsgraph, sd, object, brush, node_mask);
       break;
     case bke::pbvh::Type::Grids:
       do_draw_face_sets_brush_grids(depsgraph, sd, object, brush, node_mask);

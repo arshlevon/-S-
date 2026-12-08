@@ -26,6 +26,12 @@ MTLVertexFormat gpu_vertex_format_to_metal(VertAttrType vert_format);
  * Returns the milliseconds waited, or -1 if nothing was in flight.
  */
 double mtl_wait_for_committed_work();
+/**
+ * -=S=-: the same, only while some buffer wraps host memory (#MTLVertBuf::wrap_host_memory): for
+ * a caller about to write that memory in place, so no frame still being drawn reads a mix of the
+ * old and the new (-1: nothing wrapped, or nothing in flight).
+ */
+double mtl_wait_for_work_reading_host_memory();
 MTLVertexFormat gpu_type_to_metal_vertex_format(shader::Type type);
 
 class MTLVertBuf : public VertBuf {

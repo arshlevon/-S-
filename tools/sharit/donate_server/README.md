@@ -44,13 +44,16 @@ Check it with Stripe's **test** key first (`sk_test_...`) and a test card in App
 sandbox. `node --test tools/sharit/donate_server/` runs the handler's own tests (no network,
 no key).
 
-## 5. Fill in the two values
+## 5. Fill in the three values
 
 In `source/blender/editors/sharit/sharit_apple_pay_config.hh`:
-- `SHARIT_APPLE_PAY_MERCHANT_ID`: the merchant ID from step 2;
-- `SHARIT_APPLE_PAY_SERVER_URL`: the handler's https address from step 4.
+- `k_merchant_id`: the merchant ID from step 2;
+- `k_server_url`: the handler's https address from step 4;
+- `k_payee`: set it to your Stripe statement descriptor (Stripe Dashboard > Settings > Public
+  details). The Apple Pay sheet says "Donation to" this name, and it is what the person sees on
+  their card statement.
 
-While either is empty the Apple Pay button stays hidden, even with the option on. The amounts
+While any of the three is empty the Apple Pay button stays hidden, even with the option on. The amounts
 offered (presets and the custom amount's range, US dollars) are in the same file.
 
 ## 6. Add the entitlement

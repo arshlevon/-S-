@@ -62,7 +62,8 @@ say (a report, a running job: the layout's capsules); a modal operator's header 
   X-ray, shading) is built in code. Other editors' headers (Image Editor, Movie Clip editor,
   node editors...) are *described headers* (`sharit_header.mm`, `sharit_header_builtin.cc`):
   panel sets whose sections are glass groups;
-- the puck (`SKPuck`: Shift, Ctrl and Alt keys for a finger, and the Quick Menu), the asset shelf
+- the puck (`SKPuck`: Shift, Ctrl and Alt keys for a finger, and the Quick Menu; `SKPuckControls`:
+  an on-screen stick and L1/L2, merged into the controller state every reader gets), the asset shelf
   (`sharit_asset_shelf.mm`) and the status capsules.
 
 `region_visible_rect_calc` gives Blender the part of the main editor the native controls leave

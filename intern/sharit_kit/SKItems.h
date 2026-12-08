@@ -69,4 +69,15 @@ typedef UIImage *_Nullable (^SKIconProvider)(NSString *name, CGFloat point_size)
 
 @end
 
+/** What VoiceOver should say for words written another way on screen: each key, where it
+ * appears in a text, is said as its value (the app sets its name: "-=S=-" is said "S"). Empty by
+ * default. */
+@interface SKSpokenNames : NSObject
+@property(class, nonatomic, copy) NSDictionary<NSString *, NSString *> *names;
+@end
+
+/** `text` as VoiceOver should say it (#SKSpokenNames); nil stays nil. Every accessibility label
+ * the kit takes from a shown title goes through it. */
+FOUNDATION_EXPORT NSString *_Nullable SKSpoken(NSString *_Nullable text);
+
 NS_ASSUME_NONNULL_END

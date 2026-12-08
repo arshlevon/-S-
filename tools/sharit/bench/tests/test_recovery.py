@@ -27,6 +27,15 @@ def _prompt_state(b):
         return f.read().strip()
 
 
+def _answer_not_now(b):
+    """The prompt answered with the app's own "Not Now"."""
+    report = os.path.join(b.run, "recovery_not_now.txt")
+    b._remove(report)
+    b._write(os.path.join(b.docs, "recovery_not_now_request"), "not now")
+    b._wait_file(report, 10.0, "the answer to the prompt")   # (before asking for its state:
+    time.sleep(0.2)                                           # both use the one request file)
+
+
 ACTIVE_TOOL = (
     "_a = [a for a in bpy.context.window.screen.areas if a.type == 'VIEW_3D'][0]\n"
     "with bpy.context.temp_override(area=_a):\n"
@@ -48,29 +57,34 @@ def test_nothing_under_the_prompt_takes_a_touch_until_it_is_answered(b):
         b.launch(keep_recovery=True)
         b.wait_until(lambda: _prompt_state(b) == "dialog showing", timeout=20.0,
                      what="the recovery prompt")
-        b.reset()
+        # (Without opening the tool column: since the column starts folded at every launch
+        # (5b1079d4c6b), opening it is a tap on its Tools button, which the prompt rightly covers.)
+        b.reset(tools=False)
         assert _prompt_state(b) == "dialog showing", "the prompt went without an answer"
         # Under the prompt: neither the 3D view nor a native button acts.
         b.py("bpy.ops.object.select_all(action='DESELECT')")
         b.touch([(0, 1, "b") + b.world_point((0, 0, 0)), (70, 1, "e") + b.world_point((0, 0, 0))])
         assert b.py(SELECTED) == [], "the 3D view took a touch under the prompt"
-        move = [v for v in b.views() if v.get("id") == "builtin.move"][0]
-        x, y = move.center
+        # (The native button there: the folded column's Tools button. It would open the column.)
+        x, y = b.one(ident="tools-toggle").center
         b.touch([(0, 1, "b", x, y), (70, 1, "e", x, y)])
         time.sleep(0.3)
-        assert b.py(ACTIVE_TOOL) == "builtin.select_box", "a native button acted under the prompt"
+        assert not b.find(ident="builtin.move"), "a native button acted under the prompt"
         # Answered (the app's own "Not Now", as the button's: macOS draws the button itself on
         # the Mac, out of a touch's reach): everything takes touches again.
-        report = os.path.join(b.run, "recovery_not_now.txt")
-        b._remove(report)
-        b._write(os.path.join(b.docs, "recovery_not_now_request"), "not now")
-        b._wait_file(report, 10.0, "the answer to the prompt")   # (before asking for its state:
-        time.sleep(0.2)                                           # both use the one request file)
+        _answer_not_now(b)
         assert _prompt_state(b) == "no dialog"
         b.tap(b.world_point((0, 0, 0)))
         assert b.py(SELECTED) == ["Cube"]
+        b.reset()  # (The tool column opened by its Tools button, as a person opens it.)
         b.tap(b.one(ident="builtin.move"))
         assert b.py(ACTIVE_TOOL) == "builtin.move"
     finally:
+        # A prompt still up (the test failed under it) would cover every later test's touches.
+        try:
+            if _prompt_state(b) == "dialog showing":
+                _answer_not_now(b)
+        except Exception:
+            pass
         for name in ("recovery.blend", "recovery.txt", "earlier.blend", "earlier.txt", "later.txt"):
             b._remove(os.path.join(folder, name))

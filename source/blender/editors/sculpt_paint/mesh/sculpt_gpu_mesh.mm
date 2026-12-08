@@ -65,14 +65,17 @@
 #include "editors/sculpt_paint/mesh/mesh_brush_common.hh"
 #include "editors/sculpt_paint/mesh/sculpt_automask.hh"
 #include "editors/sculpt_paint/mesh/sculpt_filter.hh"
+#include "editors/sculpt_paint/mesh/sculpt_filter_mesh_sharit.hh"
 #include "editors/sculpt_paint/mesh/sculpt_intern.hh"
 #include "editors/sculpt_paint/mesh/sculpt_smooth.hh"
 
 #include "sculpt_gpu_mesh.hh"
 #include "sculpt_gpu_texture.hh"
 #include "sculpt_gpu_texture_msl.hh"
+#include "sculpt_gpu_pose.hh"
+#include "sculpt_pose.hh"
 
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
+#include "BLI_sharit_dev_switch.hh"
 
 namespace blender::bke::pbvh {
 /** Defined in `pbvh.cc` (#update_normals_mesh). */
@@ -162,10 +165,35 @@ struct Params {
   float kv_denom;
   /* Elastic Deform (#mesh_elastic_deform_brush): #KelvinletParams::f, for the scale and twist. */
   float kv_f;
+  /* Pose (#mesh_pose_brush): the IK chain's segments (matrices in buffer 21, weights 22-29). */
+  int pose_segments;
   /* Tube (projected) falloff: the distance measured in the plane through the location across
    * `tube_normal` (the stroke's view normal). */
   int tube;
   float tube_normal[3];
+  /* Mesh Filter Sharpen (#calc_sharpen_filter): the filter cache's smooth ratio and intensify
+   * detail strength. */
+  float sharpen_ratio;
+  float sharpen_intensify;
+  /* Mesh Filter Surface Smooth (#calc_surface_smooth_filter): its averages fall back to the vertex's
+   * own value without neighbors (#neighbor_data_average_mesh_check_loose); the brush's to 0. */
+  int ss_check_loose;
+  /* Draw Face Sets (#mesh_face_set_brush): the stroke's face set. */
+  int face_set_id;
+  /* Mesh Filter Relax / Relax Face Sets (#calc_relax_filter, #calc_relax_face_sets_filter): the face
+   * sets filter on (Relax Face Sets), which way (#filter_verts_with_unique_face_sets_mesh's `unique`),
+   * and whether the mesh has face sets (none: every vertex counts as having a unique one). */
+  int relax_filter_face_sets;
+  int relax_face_sets;
+  int use_face_sets;
+  /* Draw Vector Displacement (#mesh_vdm_brush, mode 7 of the offset pass): the texture's color is the
+   * move, not a factor; #calc_vertex_displacement's strength, per-axis 1 / size squared, the inverse
+   * brush matrix's 3x3 part (rows of `mat[i][j]`, j-th column = row j here) and the mirror flip. */
+  int vdm;
+  float vdm_strength;
+  float vdm_size_inv[3];
+  float vdm_mat[9];
+  int vdm_flip;
 };
 
 /** One node's vertices for a dab, matches the kernels' `uint4`: where its vertices start in the
@@ -256,6 +284,9 @@ constexpr int64_t GPU_MIN_VERTS_QUEUED = 50000;
  * (~0.3 ms, two thirds of it waiting) cost more than the CPU's work. Smooth, whose iterations run
  * back to back (#mesh_filter_batch), keeps #GPU_MIN_VERTS. Provisional: to be measured. */
 constexpr int64_t GPU_MIN_VERTS_FILTER = 400000;
+/** Mesh Filter Sharpen and Surface Smooth (each vertex walks its neighbors twice; 11-20 CPU,
+ * Sharpen: 393k 6.2 ms, 1.57M 18.9). A first guess, to set from a device run. */
+constexpr int64_t GPU_MIN_VERTS_FILTER_NEIGHBORS = 300000;
 
 /**
  * The development switches, read once per stroke at its first step (#begin_call): looking one up
@@ -290,6 +321,23 @@ struct Switches {
   bool no_texture = false;
   /** `gpu_dense_noelastic_`: Elastic Deform on the CPU (#mesh_elastic_deform_brush). */
   bool no_elastic = false;
+  /** `gpu_dense_nopose_`: the Pose brush on the CPU (#mesh_pose_brush). */
+  bool no_pose = false;
+  /** `gpu_dense_nosharpen_`: Mesh Filter Sharpen on the CPU (#mesh_filter). */
+  bool no_sharpen = false;
+  /** `gpu_dense_noenhance_`: Mesh Filter Enhance Details on the CPU (#mesh_filter); the Enhance
+   * Details brush too (#mesh_enhance_details_brush). */
+  bool no_enhance = false;
+  /** `gpu_dense_novdm_`: Draw Vector Displacement on the CPU (#mesh_vdm_brush). */
+  bool no_vdm = false;
+  /** `gpu_dense_nofilterrelax_`: Mesh Filter Relax and Relax Face Sets on the CPU (#mesh_filter). */
+  bool no_filter_relax = false;
+  /** `gpu_dense_nofacesets_`: Draw Face Sets on the CPU (#mesh_face_set_brush). */
+  bool no_face_sets = false;
+  /** `gpu_dense_nofiltersurf_`: Mesh Filter Surface Smooth on the CPU (#mesh_filter). */
+  bool no_filter_surface = false;
+  /** `gpu_dense_nosmoothmask_`: Smooth Mask on the CPU (#mesh_smooth_mask_brush). */
+  bool no_smooth_mask = false;
   /** Topology relax on the GPU (`gpu_dense_norelax_` "on": on the CPU). At full strength it
    * amplifies differences in the normals it reads, so it needs the GPU normals exact (they are, with
    * `precise::` square roots and divisions and no fused multiply-adds). */
@@ -312,25 +360,33 @@ void read_switches()
 {
   /* `gpu_dense_cpu_`: dense meshes only (for CPU baselines without touching the checker's
    * `gpu_sculpt_off_` files). */
-  g_switches.off = GPU_ios_dev_switch("gpu_sculpt_off_") || GPU_ios_dev_switch("gpu_dense_cpu_") ||
+  g_switches.off = SHARIT_DEV_SWITCH("gpu_sculpt_off_") || SHARIT_DEV_SWITCH("gpu_dense_cpu_") ||
                    /* Only for the flip test's check that switch suffixes compare as numbers. */
-                   GPU_ios_dev_switch("gpu_dense_order_");
-  g_switches.any = GPU_ios_dev_switch("gpu_dense_any_");
-  g_switches.log = GPU_ios_dev_switch("gpu_dense_log_");
-  g_switches.verify = GPU_ios_dev_switch("sculpt_verify_");
-  g_switches.boundary = !GPU_ios_dev_switch("gpu_dense_noboundary_");
-  g_switches.no_normals = GPU_ios_dev_switch("gpu_dense_nonormals_");
-  g_switches.no_area = GPU_ios_dev_switch("gpu_dense_noarea_");
-  g_switches.unshare = GPU_ios_dev_switch("gpu_dense_unshare_");
-  g_switches.fixed_seed = GPU_ios_dev_switch("gpu_dense_fixed_seed_");
-  g_switches.no_texture = GPU_ios_dev_switch("gpu_dense_notex_");
-  g_switches.no_elastic = GPU_ios_dev_switch("gpu_dense_noelastic_");
-  g_switches.relax = !GPU_ios_dev_switch("gpu_dense_norelax_");
-  g_switches.queue_off = GPU_ios_dev_switch("gpu_dense_queue_off_");
-  g_switches.queue_any = GPU_ios_dev_switch("gpu_dense_queue_any_");
-  g_switches.fused_off = GPU_ios_dev_switch("gpu_dense_fused_off_");
-  g_switches.fused_tight = GPU_ios_dev_switch("gpu_dense_fused_tight_");
-  g_switches.no_tube = GPU_ios_dev_switch("gpu_dense_notube_");
+                   SHARIT_DEV_SWITCH("gpu_dense_order_");
+  g_switches.any = SHARIT_DEV_SWITCH("gpu_dense_any_");
+  g_switches.log = SHARIT_DEV_SWITCH("gpu_dense_log_");
+  g_switches.verify = SHARIT_DEV_SWITCH("sculpt_verify_");
+  g_switches.boundary = !SHARIT_DEV_SWITCH("gpu_dense_noboundary_");
+  g_switches.no_normals = SHARIT_DEV_SWITCH("gpu_dense_nonormals_");
+  g_switches.no_area = SHARIT_DEV_SWITCH("gpu_dense_noarea_");
+  g_switches.unshare = SHARIT_DEV_SWITCH("gpu_dense_unshare_");
+  g_switches.fixed_seed = SHARIT_DEV_SWITCH("gpu_dense_fixed_seed_");
+  g_switches.no_texture = SHARIT_DEV_SWITCH("gpu_dense_notex_");
+  g_switches.no_elastic = SHARIT_DEV_SWITCH("gpu_dense_noelastic_");
+  g_switches.no_pose = SHARIT_DEV_SWITCH("gpu_dense_nopose_");
+  g_switches.no_sharpen = SHARIT_DEV_SWITCH("gpu_dense_nosharpen_");
+  g_switches.no_smooth_mask = SHARIT_DEV_SWITCH("gpu_dense_nosmoothmask_");
+  g_switches.no_filter_surface = SHARIT_DEV_SWITCH("gpu_dense_nofiltersurf_");
+  g_switches.no_enhance = SHARIT_DEV_SWITCH("gpu_dense_noenhance_");
+  g_switches.no_face_sets = SHARIT_DEV_SWITCH("gpu_dense_nofacesets_");
+  g_switches.no_filter_relax = SHARIT_DEV_SWITCH("gpu_dense_nofilterrelax_");
+  g_switches.no_vdm = SHARIT_DEV_SWITCH("gpu_dense_novdm_");
+  g_switches.relax = !SHARIT_DEV_SWITCH("gpu_dense_norelax_");
+  g_switches.queue_off = SHARIT_DEV_SWITCH("gpu_dense_queue_off_");
+  g_switches.queue_any = SHARIT_DEV_SWITCH("gpu_dense_queue_any_");
+  g_switches.fused_off = SHARIT_DEV_SWITCH("gpu_dense_fused_off_");
+  g_switches.fused_tight = SHARIT_DEV_SWITCH("gpu_dense_fused_tight_");
+  g_switches.no_tube = SHARIT_DEV_SWITCH("gpu_dense_notube_");
 }
 
 /** The smallest fused dab worth the GPU, by brush. */
@@ -360,6 +416,9 @@ int64_t mask_verts_num(const Span<bke::pbvh::MeshNode> nodes, const IndexMask &n
   node_mask.foreach_index([&](const int i) { verts += nodes[i].verts().size(); });
   return verts;
 }
+
+/** The Pose kernel (defined with #mesh_pose_brush), appended after #POSE_GPU_MSL. */
+extern const char *pose_kernel_source;
 
 const char *kernel_source = R"MSL(
 #include <metal_stdlib>
@@ -436,10 +495,35 @@ struct Params {
   float kv_denom;
   /* Elastic Deform (#mesh_elastic_deform_brush): #KelvinletParams::f, for the scale and twist. */
   float kv_f;
+  /* Pose (#mesh_pose_brush): the IK chain's segments (matrices in buffer 21, weights 22-29). */
+  int pose_segments;
   /* Tube (projected) falloff: the distance measured in the plane through the location across
    * `tube_normal` (the stroke's view normal). */
   int tube;
   float tube_normal[3];
+  /* Mesh Filter Sharpen (#calc_sharpen_filter): the filter cache's smooth ratio and intensify
+   * detail strength. */
+  float sharpen_ratio;
+  float sharpen_intensify;
+  /* Mesh Filter Surface Smooth (#calc_surface_smooth_filter): its averages fall back to the vertex's
+   * own value without neighbors (#neighbor_data_average_mesh_check_loose); the brush's to 0. */
+  int ss_check_loose;
+  /* Draw Face Sets (#mesh_face_set_brush): the stroke's face set. */
+  int face_set_id;
+  /* Mesh Filter Relax / Relax Face Sets (#calc_relax_filter, #calc_relax_face_sets_filter): the face
+   * sets filter on (Relax Face Sets), which way (#filter_verts_with_unique_face_sets_mesh's `unique`),
+   * and whether the mesh has face sets (none: every vertex counts as having a unique one). */
+  int relax_filter_face_sets;
+  int relax_face_sets;
+  int use_face_sets;
+  /* Draw Vector Displacement (#mesh_vdm_brush, mode 7 of the offset pass): the texture's color is the
+   * move, not a factor; #calc_vertex_displacement's strength, per-axis 1 / size squared, the inverse
+   * brush matrix's 3x3 part (rows of `mat[i][j]`, j-th column = row j here) and the mirror flip. */
+  int vdm;
+  float vdm_strength;
+  float vdm_size_inv[3];
+  float vdm_mat[9];
+  int vdm_flip;
 };
 
 /* As #BKE_brush_calc_curve_factors, for a vertex inside the radius. */
@@ -532,8 +616,9 @@ static float brush_factor(constant Params &p, const float3 position, const uint 
   if (p.use_automask != 0) {
     factor *= automask[vert];
   }
-  /* #calc_brush_texture_factors (skips factors of 0). */
-  if (p.tex.enabled != 0 && factor != 0.0f) {
+  /* #calc_brush_texture_factors (skips factors of 0). Not for the vector displacement brush (its
+   * texture gives the move). */
+  if (p.tex.enabled != 0 && p.vdm == 0 && factor != 0.0f) {
     factor *= sculpt_texture_value(p.tex, tex_pixels, position);
   }
   return factor;
@@ -551,6 +636,7 @@ kernel void mesh_offset(device float *positions [[buffer(0)]],
                         device const uchar *hide_vert [[buffer(8)]],
                         device const float *automask [[buffer(17)]],
                         device const uchar *tex_pixels [[buffer(18)]],
+                        device const float *detail_directions [[buffer(19)]],
                         uint group [[threadgroup_position_in_grid]],
                         uint local [[thread_position_in_threadgroup]],
                         uint threads [[threads_per_threadgroup]])
@@ -601,6 +687,41 @@ kernel void mesh_offset(device float *positions [[buffer(0)]],
                                     position.z + p.plane[2] * -side);
       translation = closest - position;
       translation = translation * (factor * p.strength);
+    }
+    else if (p.mode == 7) {
+      /* Draw Vector Displacement (`draw_vector_displacement.cc`, #calc_faces): the texture's color
+       * by the factor, then #calc_vertex_displacement. */
+      float3 t = sculpt_texture_rgb_area(p.tex, tex_pixels, position) * factor;
+      t = t * p.vdm_strength;
+      if (p.vdm_strength < 0.0f) {
+        t.x *= -1.0f;
+        t.y *= -1.0f;
+      }
+      t.x *= p.vdm_size_inv[0];
+      t.y *= p.vdm_size_inv[1];
+      t.z *= p.vdm_size_inv[2];
+      /* #mul_mat3_m4_v3. */
+      const float x = t.x;
+      const float y = t.y;
+      t = float3(x * p.vdm_mat[0] + y * p.vdm_mat[3] + p.vdm_mat[6] * t.z,
+                 x * p.vdm_mat[1] + y * p.vdm_mat[4] + p.vdm_mat[7] * t.z,
+                 x * p.vdm_mat[2] + y * p.vdm_mat[5] + p.vdm_mat[8] * t.z);
+      /* #symmetry_flip. */
+      if ((p.vdm_flip & 1) != 0) {
+        t.x = -t.x;
+      }
+      if ((p.vdm_flip & 2) != 0) {
+        t.y = -t.y;
+      }
+      if ((p.vdm_flip & 4) != 0) {
+        t.z = -t.z;
+      }
+      translation = t;
+    }
+    else if (p.mode == 6) {
+      /* Enhance Details (`enhance_details.cc`, #calc_faces): the stroke's detail direction by the
+       * factor times the strength. */
+      translation = load3(detail_directions, vert) * (factor * p.strength);
     }
     else {
       translation = offset * factor;
@@ -1863,6 +1984,246 @@ kernel void mesh_mask(device const float *positions [[buffer(0)]],
   }
 }
 
+/* #bke::attribute_math::mix_indices of `values` (one float per vertex) over the vertex's neighbors as
+ * #calc_vert_neighbors lists them (#neighbor_average_counted's order); 0 without neighbors. */
+static float neighbor_average_scalar(const uint vert, device const float *values,
+                                     device const int *face_offsets,
+                                     device const int *corner_verts,
+                                     device const int *vert_face_offsets,
+                                     device const int *vert_faces, device const uchar *hide_poly,
+                                     const int use_hide_poly)
+{
+  const int first = vert_face_offsets[vert];
+  const int last = vert_face_offsets[vert + 1];
+  int listed[MAX_LISTED_NEIGHBORS];
+  int count = 0;
+  bool overflow = false;
+  for (int i = first; i < last && !overflow; i++) {
+    const int face = vert_faces[i];
+    if (use_hide_poly && hide_poly[face] != 0) {
+      continue;
+    }
+    const int2 n = adjacent_verts(face, int(vert), face_offsets, corner_verts);
+    for (int s = 0; s < 2; s++) {
+      const int neighbor = s == 0 ? n.x : n.y;
+      bool found = false;
+      for (int k = count - 1; k >= 0; k--) {
+        if (listed[k] == neighbor) {
+          found = true;
+          break;
+        }
+      }
+      if (found) {
+        continue;
+      }
+      if (count == MAX_LISTED_NEIGHBORS) {
+        overflow = true;
+        break;
+      }
+      listed[count++] = neighbor;
+    }
+  }
+  if (!overflow) {
+    /* (`math::rcp` of 0 is inf; with no neighbors the loop adds nothing: 0.) */
+    const float weight = precise::divide(1.0f, float(count));
+    float accum = 0.0f;
+    for (int k = 0; k < count; k++) {
+      accum += values[listed[k]] * weight;
+    }
+    return accum;
+  }
+  count = 0;
+  for (int i = first; i < last; i++) {
+    const int face = vert_faces[i];
+    if (use_hide_poly && hide_poly[face] != 0) {
+      continue;
+    }
+    const int2 n = adjacent_verts(face, int(vert), face_offsets, corner_verts);
+    if (!neighbor_seen(n.x, int(vert), first, i, face_offsets, corner_verts, vert_faces, hide_poly,
+                       use_hide_poly))
+    {
+      count++;
+    }
+    if (n.y != n.x && !neighbor_seen(n.y, int(vert), first, i, face_offsets, corner_verts,
+                                     vert_faces, hide_poly, use_hide_poly))
+    {
+      count++;
+    }
+  }
+  const float weight = precise::divide(1.0f, float(count));
+  float accum = 0.0f;
+  for (int i = first; i < last; i++) {
+    const int face = vert_faces[i];
+    if (use_hide_poly && hide_poly[face] != 0) {
+      continue;
+    }
+    const int2 n = adjacent_verts(face, int(vert), face_offsets, corner_verts);
+    if (!neighbor_seen(n.x, int(vert), first, i, face_offsets, corner_verts, vert_faces, hide_poly,
+                       use_hide_poly))
+    {
+      accum += values[n.x] * weight;
+    }
+    if (n.y != n.x && !neighbor_seen(n.y, int(vert), first, i, face_offsets, corner_verts,
+                                     vert_faces, hide_poly, use_hide_poly))
+    {
+      accum += values[n.y] * weight;
+    }
+  }
+  return accum;
+}
+
+/* Smooth Mask, one iteration's first half (`smooth_mask.cc`, #do_smooth_brush_mesh): each vertex's
+ * neighbors' average mask (#smooth::neighbor_data_average_mesh), into `averages` (by vertex). */
+kernel void mesh_smooth_mask_average(device const float *masks [[buffer(2)]],
+                                     device const uint4 *tasks [[buffer(3)]],
+                                     constant Params &p [[buffer(4)]],
+                                     device float *averages [[buffer(6)]],
+                                     device const int *node_verts [[buffer(7)]],
+                                     device const int *face_offsets [[buffer(9)]],
+                                     device const int *corner_verts [[buffer(10)]],
+                                     device const int *vert_face_offsets [[buffer(11)]],
+                                     device const int *vert_faces [[buffer(12)]],
+                                     device const uchar *hide_poly [[buffer(13)]],
+                                     uint group [[threadgroup_position_in_grid]],
+                                     uint local [[thread_position_in_threadgroup]],
+                                     uint threads [[threads_per_threadgroup]])
+{
+  const uint4 task = tasks[group];
+  for (uint i = local; i < task.y; i += threads) {
+    const uint vert = uint(node_verts[task.x + i]);
+    averages[vert] = neighbor_average_scalar(vert, masks, face_offsets, corner_verts,
+                                             vert_face_offsets, vert_faces, hide_poly,
+                                             p.use_hide_poly);
+  }
+}
+
+/* Smooth Mask, the second half (#apply_masks_faces): the factor (hide, front face, falloff,
+ * auto-masking) times the iteration's strength; the mask toward the average by it
+ * (#mask::mix_new_masks), clamped (#mask::clamp_mask), every vertex. (No texture: on the CPU.) */
+kernel void mesh_smooth_mask_apply(device const float *positions [[buffer(0)]],
+                                   device const float *normals [[buffer(1)]],
+                                   device float *masks [[buffer(2)]],
+                                   device const uint4 *tasks [[buffer(3)]],
+                                   constant Params &p [[buffer(4)]],
+                                   constant float *lut [[buffer(5)]],
+                                   device const float *averages [[buffer(6)]],
+                                   device const int *node_verts [[buffer(7)]],
+                                   device const uchar *hide_vert [[buffer(8)]],
+                                   device const float *automask [[buffer(17)]],
+                                   device const uchar *tex_pixels [[buffer(18)]],
+                                   uint group [[threadgroup_position_in_grid]],
+                                   uint local [[thread_position_in_threadgroup]],
+                                   uint threads [[threads_per_threadgroup]])
+{
+  const uint4 task = tasks[group];
+  for (uint i = local; i < task.y; i += threads) {
+    const uint vert = uint(node_verts[task.x + i]);
+    /* `p.use_mask` is 0 here: #fill_factor_from_hide. */
+    float factor = brush_factor(p, load3(positions, vert), vert, normals, masks, hide_vert, lut,
+                                automask, tex_pixels);
+    factor *= p.strength;
+    float mask = masks[vert];
+    mask += (averages[vert] - mask) * factor;
+    masks[vert] = clamp(mask, 0.0f, 1.0f);
+  }
+}
+
+/* #bke::mesh::face_center_calc. */
+static float3 face_center(const int start, const int size, device const float *positions,
+                          device const int *corner_verts)
+{
+  if (size == 3) {
+    const float3 a = load3(positions, uint(corner_verts[start]));
+    const float3 b = load3(positions, uint(corner_verts[start + 1]));
+    const float3 c = load3(positions, uint(corner_verts[start + 2]));
+    return float3(precise::divide(a.x + b.x + c.x, 3.0f),
+                  precise::divide(a.y + b.y + c.y, 3.0f),
+                  precise::divide(a.z + b.z + c.z, 3.0f));
+  }
+  if (size == 4) {
+    const float3 a = load3(positions, uint(corner_verts[start]));
+    const float3 b = load3(positions, uint(corner_verts[start + 1]));
+    const float3 c = load3(positions, uint(corner_verts[start + 2]));
+    const float3 d = load3(positions, uint(corner_verts[start + 3]));
+    return float3(precise::divide(a.x + b.x + c.x + d.x, 4.0f),
+                  precise::divide(a.y + b.y + c.y + d.y, 4.0f),
+                  precise::divide(a.z + b.z + c.z + d.z, 4.0f));
+  }
+  const float w = precise::divide(1.0f, float(size));
+  float3 center = float3(0.0f);
+  for (int i = 0; i < size; i++) {
+    center += load3(positions, uint(corner_verts[start + i])) * w;
+  }
+  return center;
+}
+
+/* Draw Face Sets (`draw_face_sets.cc`, #calc_faces): per face of the dab's nodes (tasks: start in
+ * `node_faces`, count), the factor from the face's hide and mean mask
+ * (#face_set::fill_factor_from_hide_and_mask), the falloff at its center, times the strength; the
+ * stroke's face set where it is over #face_set::FACE_SET_MIN_FADE. (Front face, auto-masking and
+ * textures: on the CPU.) */
+kernel void mesh_face_set(device const float *positions [[buffer(0)]],
+                          device const float *masks [[buffer(2)]],
+                          device const uint4 *tasks [[buffer(3)]],
+                          constant Params &p [[buffer(4)]],
+                          constant float *lut [[buffer(5)]],
+                          device int *face_sets [[buffer(6)]],
+                          device const int *node_faces [[buffer(7)]],
+                          device const uchar *hide_poly [[buffer(8)]],
+                          device const int *face_offsets [[buffer(9)]],
+                          device const int *corner_verts [[buffer(10)]],
+                          uint group [[threadgroup_position_in_grid]],
+                          uint local [[thread_position_in_threadgroup]],
+                          uint threads [[threads_per_threadgroup]])
+{
+  const uint4 task = tasks[group];
+  for (uint i = local; i < task.y; i += threads) {
+    const int face = node_faces[task.x + i];
+    const int start = face_offsets[face];
+    const int size = face_offsets[face + 1] - start;
+    float factor = 1.0f;
+    if (p.use_mask) {
+      const float inv_size = precise::divide(1.0f, float(size));
+      float sum = 0.0f;
+      for (int c = 0; c < size; c++) {
+        sum += masks[corner_verts[start + c]];
+      }
+      factor = 1.0f - sum * inv_size;
+    }
+    if (p.use_hide_poly && hide_poly[face] != 0) {
+      factor = 0.0f;
+    }
+    const float3 center = face_center(start, size, positions, corner_verts);
+    /* As #brush_factor from the distance on. */
+    const float3 location = float3(p.location[0], p.location[1], p.location[2]);
+    float distance = brush_distance(p, location, center);
+    const float radius = p.radius;
+    if (distance >= radius) {
+      continue;
+    }
+    if (p.hardness != 0.0f) {
+      const float threshold = p.hardness * radius;
+      if (p.hardness == 1.0f) {
+        distance = distance < threshold ? 0.0f : radius;
+      }
+      else {
+        const float radius_inv = 1.0f / radius;
+        const float hardness_inv_rcp = 1.0f / (1.0f - p.hardness);
+        distance = distance < threshold ? 0.0f :
+                                          (distance * radius_inv - p.hardness) * hardness_inv_rcp * radius;
+      }
+    }
+    if (distance >= radius || factor == 0.0f) {
+      continue;
+    }
+    factor *= curve_factor(p.curve_preset, distance, radius, lut, p.lut_size);
+    factor *= p.strength;
+    if (factor > 0.05f) {
+      face_sets[face] = p.face_set_id;
+    }
+  }
+}
+
 /* A node's mask flags (#node_update_mask_mesh: all its vertices): fully masked (all 1), fully
  * unmasked (all <= 0), 2 values a node. */
 kernel void mesh_mask_flags(device const float *masks [[buffer(2)]],
@@ -1941,6 +2302,7 @@ kernel void mesh_filter(device float *positions [[buffer(0)]],
                         device const uchar *hide_vert [[buffer(8)]],
                         device const float *orig_positions [[buffer(9)]],
                         device const float *orig_normals [[buffer(10)]],
+                        device const float *detail_directions [[buffer(15)]],
                         uint group [[threadgroup_position_in_grid]],
                         uint local [[thread_position_in_threadgroup]],
                         uint threads [[threads_per_threadgroup]])
@@ -1971,6 +2333,11 @@ kernel void mesh_filter(device float *positions [[buffer(0)]],
                         hash_int_2d(as_type<uint>(position.z), uint(p.random_seed));
       factor *= (float(hash) * (1.0f / 4294967296.0f) - 0.5f);
       translation = load3(orig_normals, slot) * factor;
+    }
+    else if (p.mode == 4) {
+      /* Enhance Details (#calc_enhance_details_filter): the filter cache's detail direction by the
+       * factor (the strength is -|strength|). */
+      translation = load3(detail_directions, vert) * factor;
     }
     else {
       const float3 base = p.mode == 0 ? load3(orig_normals, slot) : load3(orig_positions, slot);
@@ -2023,6 +2390,137 @@ kernel void mesh_filter_smooth(device const float *positions [[buffer(0)]],
       else {
         translation = (average - position) * factor;
       }
+    }
+    moves[vert * 3] = translation.x;
+    moves[vert * 3 + 1] = translation.y;
+    moves[vert * 3 + 2] = translation.z;
+  }
+}
+
+/* The sum over the vertex's neighbors, in #calc_vert_neighbors' order, of (the neighbor's
+ * position - `position`) * its sharpen factor (#calc_sharpen_filter's `disp_sharpen`). */
+static float3 sharpen_neighbor_sum(const uint vert, const float3 position,
+                                   device const float *positions,
+                                   device const float *sharpen_factors,
+                                   device const int *face_offsets, device const int *corner_verts,
+                                   device const int *vert_face_offsets,
+                                   device const int *vert_faces, device const uchar *hide_poly,
+                                   const int use_hide_poly)
+{
+  const int first = vert_face_offsets[vert];
+  const int last = vert_face_offsets[vert + 1];
+  int listed[MAX_LISTED_NEIGHBORS];
+  int count = 0;
+  bool overflow = false;
+  for (int i = first; i < last && !overflow; i++) {
+    const int face = vert_faces[i];
+    if (use_hide_poly && hide_poly[face] != 0) {
+      continue;
+    }
+    const int2 n = adjacent_verts(face, int(vert), face_offsets, corner_verts);
+    for (int s = 0; s < 2; s++) {
+      const int neighbor = s == 0 ? n.x : n.y;
+      bool found = false;
+      for (int k = count - 1; k >= 0; k--) {
+        if (listed[k] == neighbor) {
+          found = true;
+          break;
+        }
+      }
+      if (found) {
+        continue;
+      }
+      if (count == MAX_LISTED_NEIGHBORS) {
+        overflow = true;
+        break;
+      }
+      listed[count++] = neighbor;
+    }
+  }
+  float3 sum = float3(0.0f);
+  if (!overflow) {
+    for (int k = 0; k < count; k++) {
+      float3 disp = load3(positions, uint(listed[k])) - position;
+      disp *= sharpen_factors[listed[k]];
+      sum += disp;
+    }
+    return sum;
+  }
+  /* Many neighbors: walk the faces again (no list), in the same order. */
+  for (int i = first; i < last; i++) {
+    const int face = vert_faces[i];
+    if (use_hide_poly && hide_poly[face] != 0) {
+      continue;
+    }
+    const int2 n = adjacent_verts(face, int(vert), face_offsets, corner_verts);
+    if (!neighbor_seen(n.x, int(vert), first, i, face_offsets, corner_verts, vert_faces, hide_poly,
+                       use_hide_poly))
+    {
+      float3 disp = load3(positions, uint(n.x)) - position;
+      disp *= sharpen_factors[n.x];
+      sum += disp;
+    }
+    if (n.y != n.x && !neighbor_seen(n.y, int(vert), first, i, face_offsets, corner_verts,
+                                     vert_faces, hide_poly, use_hide_poly))
+    {
+      float3 disp = load3(positions, uint(n.y)) - position;
+      disp *= sharpen_factors[n.y];
+      sum += disp;
+    }
+  }
+  return sum;
+}
+
+/* Mesh Filter Sharpen (#calc_sharpen_filter): the factor from hide and mask times the strength,
+ * clamped to 0..0.5; the move: the neighbors' displacements by their sharpen factors, by 1 less
+ * the vertex's own, plus the move toward the neighbors' average by the smooth ratio and the
+ * factor squared, plus the detail direction by the intensify strength; into `moves`. */
+kernel void mesh_filter_sharpen(device const float *positions [[buffer(0)]],
+                                device const float *masks [[buffer(2)]],
+                                device const uint4 *tasks [[buffer(3)]],
+                                constant Params &p [[buffer(4)]],
+                                device float *moves [[buffer(6)]],
+                                device const int *node_verts [[buffer(7)]],
+                                device const uchar *hide_vert [[buffer(8)]],
+                                device const int *face_offsets [[buffer(9)]],
+                                device const int *corner_verts [[buffer(10)]],
+                                device const int *vert_face_offsets [[buffer(11)]],
+                                device const int *vert_faces [[buffer(12)]],
+                                device const uchar *hide_poly [[buffer(13)]],
+                                device const float *sharpen_factors [[buffer(14)]],
+                                device const float *detail_directions [[buffer(15)]],
+                                uint group [[threadgroup_position_in_grid]],
+                                uint local [[thread_position_in_threadgroup]],
+                                uint threads [[threads_per_threadgroup]])
+{
+  const uint4 task = tasks[group];
+  for (uint i = local; i < task.y; i += threads) {
+    const uint vert = uint(node_verts[task.x + i]);
+    float factor = hide_mask_factor(p, vert, masks, hide_vert);
+    factor *= p.strength;
+    /* #clamp_factors (std::clamp). */
+    factor = factor < 0.0f ? 0.0f : (factor > 0.5f ? 0.5f : factor);
+    float3 translation = float3(0.0f);
+    if (factor != 0.0f) {
+      const float3 position = load3(positions, vert);
+      const float own = sharpen_factors[vert];
+      float3 disp_sharpen = sharpen_neighbor_sum(vert, position, positions, sharpen_factors,
+                                                 face_offsets, corner_verts, vert_face_offsets,
+                                                 vert_faces, hide_poly, p.use_hide_poly);
+      disp_sharpen *= (1.0f - own);
+      translation = disp_sharpen;
+      /* #calc_sharpen_detail_translations. */
+      const float3 smooth_position = neighbor_average(vert, position, positions, face_offsets,
+                                                      corner_verts, vert_face_offsets,
+                                                      vert_faces, hide_poly, p.use_hide_poly);
+      float3 disp_avg = smooth_position - position;
+      disp_avg = disp_avg * p.sharpen_ratio * (own * own);
+      translation += disp_avg;
+      if (p.sharpen_intensify > 0.0f) {
+        const float3 detail_strength = load3(detail_directions, vert);
+        translation += detail_strength * -p.sharpen_intensify * own;
+      }
+      translation = translation * factor;
     }
     moves[vert * 3] = translation.x;
     moves[vert * 3 + 1] = translation.y;
@@ -2472,6 +2970,192 @@ kernel void mesh_surface_smooth_factors(device const float *positions [[buffer(0
   }
 }
 
+/* Mesh Filter Surface Smooth's factors (#calc_surface_smooth_filter): from hide and mask, times the
+ * strength, clamped to 0..1, into `factors` (by vertex). */
+kernel void mesh_filter_surface_smooth_factors(device const float *masks [[buffer(2)]],
+                                               device const uint4 *tasks [[buffer(3)]],
+                                               constant Params &p [[buffer(4)]],
+                                               device const int *node_verts [[buffer(7)]],
+                                               device const uchar *hide_vert [[buffer(8)]],
+                                               device float *factors [[buffer(21)]],
+                                               uint group [[threadgroup_position_in_grid]],
+                                               uint local [[thread_position_in_threadgroup]],
+                                               uint threads [[threads_per_threadgroup]])
+{
+  const uint4 task = tasks[group];
+  for (uint i = local; i < task.y; i += threads) {
+    const uint vert = uint(node_verts[task.x + i]);
+    float factor = hide_mask_factor(p, vert, masks, hide_vert);
+    factor *= p.strength;
+    /* #clamp_factors (std::clamp). */
+    factors[vert] = factor < 0.0f ? 0.0f : (factor > 1.0f ? 1.0f : factor);
+  }
+}
+
+/* #face_set::vert_has_unique_face_set (all the vertex's faces, hidden ones too). */
+static bool vert_unique_face_set(const int vert, constant Params &p,
+                                 device const int *vert_face_offsets, device const int *vert_faces,
+                                 device const int *face_sets)
+{
+  if (p.use_face_sets == 0) {
+    return true;
+  }
+  int face_set = -1;
+  bool first = true;
+  for (int i = vert_face_offsets[vert]; i < vert_face_offsets[vert + 1]; i++) {
+    const int fs = face_sets[vert_faces[i]];
+    if (first) {
+      face_set = fs;
+      first = false;
+    }
+    else if (fs != face_set) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/* Whether #calc_relaxed_translations_faces keeps `neighbor` (with `filter_boundary_face_sets`, only
+ * neighbors without a unique face set). */
+static bool relax_keeps(const int neighbor, constant Params &p,
+                        device const int *vert_face_offsets, device const int *vert_faces,
+                        device const int *face_sets)
+{
+  return p.relax_filter_face_sets == 0 || p.relax_face_sets == 0 ||
+         !vert_unique_face_set(neighbor, p, vert_face_offsets, vert_faces, face_sets);
+}
+
+/* Mesh Filter Relax and Relax Face Sets, one step (#calc_relax_filter, #calc_relax_face_sets_filter,
+ * vertices not on a mesh boundary: the host leaves steps with any to the CPU): the factor from
+ * `factors` (hide, mask, strength, clamped), for Relax Face Sets zeroed by
+ * #filter_verts_with_unique_face_sets_mesh; then #calc_relaxed_translations_faces: corner vertices
+ * (2 neighbors or fewer) stay, the neighbors kept (Relax Face Sets, filtering: those without a
+ * unique face set) averaged, the move to the closest point on the vertex's plane, by the factor;
+ * into `moves`. */
+kernel void mesh_filter_relax(device const float *positions [[buffer(0)]],
+                              device const float *normals [[buffer(1)]],
+                              device const uint4 *tasks [[buffer(3)]],
+                              constant Params &p [[buffer(4)]],
+                              device float *moves [[buffer(6)]],
+                              device const int *node_verts [[buffer(7)]],
+                              NEIGHBOR_BUFFERS,
+                              device const int *face_sets [[buffer(20)]],
+                              device const float *factors [[buffer(21)]],
+                              uint group [[threadgroup_position_in_grid]],
+                              uint local [[thread_position_in_threadgroup]],
+                              uint threads [[threads_per_threadgroup]])
+{
+  const uint4 task = tasks[group];
+  for (uint i = local; i < task.y; i += threads) {
+    const uint vert = uint(node_verts[task.x + i]);
+    float factor = factors[vert];
+    if (p.relax_filter_face_sets != 0 &&
+        (p.relax_face_sets != 0) ==
+            vert_unique_face_set(int(vert), p, vert_face_offsets, vert_faces, face_sets))
+    {
+      factor = 0.0f;
+    }
+    float3 translation = float3(0.0f);
+    if (factor != 0.0f) {
+      /* #vert_neighbors_get_mesh's list (#neighbor_average_counted's order). */
+      const int first = vert_face_offsets[vert];
+      const int last = vert_face_offsets[vert + 1];
+      int listed[MAX_LISTED_NEIGHBORS];
+      int count = 0;
+      bool overflow = false;
+      for (int f = first; f < last && !overflow; f++) {
+        const int face = vert_faces[f];
+        if (p.use_hide_poly && hide_poly[face] != 0) {
+          continue;
+        }
+        const int2 n = adjacent_verts(face, int(vert), face_offsets, corner_verts);
+        for (int s = 0; s < 2; s++) {
+          const int neighbor = s == 0 ? n.x : n.y;
+          bool found = false;
+          for (int k = count - 1; k >= 0; k--) {
+            if (listed[k] == neighbor) {
+              found = true;
+              break;
+            }
+          }
+          if (found) {
+            continue;
+          }
+          if (count == MAX_LISTED_NEIGHBORS) {
+            overflow = true;
+            break;
+          }
+          listed[count++] = neighbor;
+        }
+      }
+      int total = 0, kept = 0;
+      float3 smoothed = float3(0.0f);
+      if (!overflow) {
+        total = count;
+        for (int k = 0; k < count; k++) {
+          kept += relax_keeps(listed[k], p, vert_face_offsets, vert_faces, face_sets) ? 1 : 0;
+        }
+        if (total > 2 && kept > 0) {
+          const float weight = precise::divide(1.0f, float(kept));
+          for (int k = 0; k < count; k++) {
+            if (relax_keeps(listed[k], p, vert_face_offsets, vert_faces, face_sets)) {
+              smoothed += load3(positions, uint(listed[k])) * weight;
+            }
+          }
+        }
+      }
+      else {
+        /* Many neighbors: walk the faces again (no list), in the same order. */
+        for (int pass = 0; pass < 2; pass++) {
+          const float weight = pass == 1 ? precise::divide(1.0f, float(kept)) : 0.0f;
+          for (int f = first; f < last; f++) {
+            const int face = vert_faces[f];
+            if (p.use_hide_poly && hide_poly[face] != 0) {
+              continue;
+            }
+            const int2 n = adjacent_verts(face, int(vert), face_offsets, corner_verts);
+            for (int s = 0; s < 2; s++) {
+              const int neighbor = s == 0 ? n.x : n.y;
+              if ((s == 1 && n.y == n.x) ||
+                  neighbor_seen(neighbor, int(vert), first, f, face_offsets, corner_verts,
+                                vert_faces, hide_poly, p.use_hide_poly))
+              {
+                continue;
+              }
+              const bool keep = relax_keeps(neighbor, p, vert_face_offsets, vert_faces, face_sets);
+              if (pass == 0) {
+                total++;
+                kept += keep ? 1 : 0;
+              }
+              else if (keep) {
+                smoothed += load3(positions, uint(neighbor)) * weight;
+              }
+            }
+          }
+          if (pass == 0 && !(total > 2 && kept > 0)) {
+            break;
+          }
+        }
+      }
+      if (total > 2 && kept > 0) {
+        const float3 position = load3(positions, vert);
+        const float3 n = load3(normals, vert);
+        /* #translation_to_plane: #plane_from_point_normal_v3, #closest_to_plane_v3. */
+        const float plane_w = -(n.x * position.x + n.y * position.y + n.z * position.z);
+        const float len_sq = n.x * n.x + n.y * n.y + n.z * n.z;
+        const float side = (smoothed.x * n.x + smoothed.y * n.y + smoothed.z * n.z) + plane_w;
+        const float f = precise::divide(-side, len_sq);
+        const float3 closest = float3(smoothed.x + n.x * f, smoothed.y + n.y * f,
+                                      smoothed.z + n.z * f);
+        translation = (closest - position) * factor;
+      }
+    }
+    moves[vert * 3] = translation.x;
+    moves[vert * 3 + 1] = translation.y;
+    moves[vert * 3 + 2] = translation.z;
+  }
+}
+
 /* Surface Smooth, an iteration's first step (#smooth::surface_smooth_laplacian_step): the
  * vertex's Laplacian displacement (into the stroke's array, by vertex) and its move to the
  * neighbors' average (into `moves`), by its factor. */
@@ -2494,8 +3178,11 @@ kernel void mesh_surface_smooth_laplacian(device const float *positions [[buffer
     const uint slot = task.w + i;
     const float3 position = load3(positions, vert);
     int count = 0;
-    /* #neighbor_data_average_mesh: 0 without neighbors (#mix_indices). */
-    const float3 average = neighbor_average_counted(vert, float3(0.0f), positions, face_offsets,
+    /* #neighbor_data_average_mesh: 0 without neighbors (#mix_indices); the filter's
+     * #neighbor_data_average_mesh_check_loose: the position. */
+    const float3 average = neighbor_average_counted(vert, p.ss_check_loose != 0 ? position :
+                                                                                float3(0.0f),
+                                                    positions, face_offsets,
                                                     corner_verts, vert_face_offsets, vert_faces,
                                                     hide_poly, p.use_hide_poly, count);
     const float3 weighted_o = load3(orig_positions, slot) * p.ss_alpha;
@@ -2529,7 +3216,10 @@ kernel void mesh_surface_smooth_displace(device const uint4 *tasks [[buffer(3)]]
   for (uint i = local; i < task.y; i += threads) {
     const uint vert = uint(node_verts[task.x + i]);
     int count = 0;
-    const float3 average = neighbor_average_counted(vert, float3(0.0f), laplacian, face_offsets,
+    const float3 average = neighbor_average_counted(vert, p.ss_check_loose != 0 ?
+                                                              load3(laplacian, vert) :
+                                                              float3(0.0f),
+                                                    laplacian, face_offsets,
                                                     corner_verts, vert_face_offsets, vert_faces,
                                                     hide_poly, p.use_hide_poly, count);
     float3 b_current_vert = average * (1.0f - p.ss_beta);
@@ -2573,6 +3263,8 @@ struct Shared {
   id<MTLComputePipelineState> clay_strips_pipeline = nil;
   id<MTLComputePipelineState> plane_pipeline = nil;
   id<MTLComputePipelineState> orig_offset_pipeline = nil;
+  /** Pose (`mesh_pose`, after #POSE_GPU_MSL); nil: Pose stays on the CPU, the rest unaffected. */
+  id<MTLComputePipelineState> pose_pipeline = nil;
   id<MTLComputePipelineState> area_pipeline = nil;
   id<MTLComputePipelineState> crease_pipeline = nil;
   id<MTLComputePipelineState> layer_pipeline = nil;
@@ -2584,6 +3276,17 @@ struct Shared {
   id<MTLComputePipelineState> mask_flags_pipeline = nil;
   id<MTLComputePipelineState> filter_pipeline = nil;
   id<MTLComputePipelineState> filter_smooth_pipeline = nil;
+  /** Smooth Mask (not required: without them the brush stays on the CPU). */
+  id<MTLComputePipelineState> smooth_mask_average_pipeline = nil;
+  id<MTLComputePipelineState> smooth_mask_apply_pipeline = nil;
+  /** Mesh Filter Relax / Relax Face Sets (not required: without it they stay on the CPU). */
+  id<MTLComputePipelineState> filter_relax_pipeline = nil;
+  /** Draw Face Sets (not required: without it the brush stays on the CPU). */
+  id<MTLComputePipelineState> face_set_pipeline = nil;
+  /** Mesh Filter Surface Smooth's factors (not required: without it the filter stays on the CPU). */
+  id<MTLComputePipelineState> filter_surface_smooth_factors_pipeline = nil;
+  /** Mesh Filter Sharpen (not required: without it the filter stays on the CPU). */
+  id<MTLComputePipelineState> filter_sharpen_pipeline = nil;
   id<MTLComputePipelineState> relax_pipeline = nil;
   id<MTLComputePipelineState> surface_smooth_factors_pipeline = nil;
   id<MTLComputePipelineState> surface_smooth_laplacian_pipeline = nil;
@@ -2609,7 +3312,7 @@ struct Shared {
   double call_start = 0.0;
   /** Small per-call buffers (task lists, bounds, sums), kept and grown: making new ones costs
    * tens of microseconds a call. Calls hold the mutex and wait for the GPU, so one set serves. */
-  id<MTLBuffer> pool[8] = {nil, nil, nil, nil, nil, nil, nil, nil};
+  id<MTLBuffer> pool[9] = {nil, nil, nil, nil, nil, nil, nil, nil, nil};
   /** Deferred completion (#mesh_set_deferred): the last brush dab's GPU work, committed, and what
    * is left to do when it is done (#finish_dab). */
   bool deferred = false;
@@ -2741,7 +3444,9 @@ bool shared_ensure(Shared &s)
     options.fastMathEnabled = NO;
   }
   NSError *error = nil;
-  id<MTLLibrary> library = [s.device newLibraryWithSource:[@(texture_msl) stringByAppendingString:@(kernel_source)]
+  id<MTLLibrary> library = [s.device newLibraryWithSource:[[[@(texture_msl) stringByAppendingString:@(kernel_source)]
+                                                             stringByAppendingString:@(POSE_GPU_MSL)]
+                                                             stringByAppendingString:@(pose_kernel_source)]
                                                   options:options
                                                     error:&error];
   if (library == nil) {
@@ -2769,6 +3474,7 @@ bool shared_ensure(Shared &s)
   s.clay_strips_pipeline = pipeline(@"mesh_clay_strips");
   s.plane_pipeline = pipeline(@"mesh_plane");
   s.orig_offset_pipeline = pipeline(@"mesh_orig_offset");
+  s.pose_pipeline = pipeline(@"mesh_pose");
   s.area_pipeline = pipeline(@"mesh_area");
   s.crease_pipeline = pipeline(@"mesh_crease");
   s.layer_pipeline = pipeline(@"mesh_layer");
@@ -2780,6 +3486,12 @@ bool shared_ensure(Shared &s)
   s.mask_flags_pipeline = pipeline(@"mesh_mask_flags");
   s.filter_pipeline = pipeline(@"mesh_filter");
   s.filter_smooth_pipeline = pipeline(@"mesh_filter_smooth");
+  s.filter_sharpen_pipeline = pipeline(@"mesh_filter_sharpen");
+  s.filter_surface_smooth_factors_pipeline = pipeline(@"mesh_filter_surface_smooth_factors");
+  s.face_set_pipeline = pipeline(@"mesh_face_set");
+  s.filter_relax_pipeline = pipeline(@"mesh_filter_relax");
+  s.smooth_mask_average_pipeline = pipeline(@"mesh_smooth_mask_average");
+  s.smooth_mask_apply_pipeline = pipeline(@"mesh_smooth_mask_apply");
   s.relax_pipeline = pipeline(@"mesh_relax");
   s.surface_smooth_factors_pipeline = pipeline(@"mesh_surface_smooth_factors");
   s.surface_smooth_laplacian_pipeline = pipeline(@"mesh_surface_smooth_laplacian");
@@ -3460,6 +4172,11 @@ enum class Pass {
   Relax,
   /** Surface Smooth (`DabExtra::iterations`, `DabExtra::laplacian`). */
   SurfaceSmooth,
+  /** The Pose brush (`DabExtra::pose_matrices`, `DabExtra::pose_weights`; kernel `mesh_pose`). */
+  Pose,
+  /** Smooth Mask (`smooth_mask.cc`): writes the mask (`displacement` holds it), its iterations'
+   * strengths in `strengths`. */
+  SmoothMask,
 };
 
 /* -------------------------------------------------------------------- */
@@ -3839,6 +4556,14 @@ struct DabExtra {
   int iterations = 0;
   /** A fused plane dab (#mesh_plane_fused_dab). */
   struct FusedDab *fused = nullptr;
+  /** Pose: the segments' matrices (#PoseGpuSegments::matrices) and each segment's weights, by
+   * vertex. */
+  Span<float> pose_matrices;
+  Span<Span<float>> pose_weights;
+  /** Enhance Details (mode 6 of the offset pass): the stroke's detail directions, by vertex. */
+  Span<float3> detail_directions;
+  /** Draw Vector Displacement (mode 7 of the offset pass; for its switch). */
+  bool vdm = false;
 };
 
 /**
@@ -3934,7 +4659,13 @@ bool mesh_dab(const Depsgraph &depsgraph,
      * a brush may skip a stroke's first steps (topology relax does). */
     id_cast<Mesh *>(object.data)->vert_positions_for_write();
   }
-  if (node_mask.is_empty() || g_switches.off || (pass == Pass::Relax && !g_switches.relax)) {
+  /* (The per-brush switches here, after #note_stroke has read them at the stroke's first step.) */
+  if (node_mask.is_empty() || g_switches.off || (pass == Pass::Relax && !g_switches.relax) ||
+      (pass == Pass::SmoothMask && g_switches.no_smooth_mask) ||
+      (!extra.detail_directions.is_empty() && g_switches.no_enhance) ||
+      (extra.vdm && g_switches.no_vdm) ||
+      (pass == Pass::Pose && g_switches.no_pose))
+  {
     return false;
   }
   const StrokeCache &cache = *ss.cache;
@@ -4020,7 +4751,7 @@ bool mesh_dab(const Depsgraph &depsgraph,
   /* As the CPU path: positions not shared with other meshes (#PositionDeformData), and with no
    * deforming modifiers the evaluated positions are the mesh's own. */
   MutableSpan<float3> positions;
-  if (pass == Pass::Mask) {
+  if (ELEM(pass, Pass::Mask, Pass::SmoothMask)) {
     /* Only read (the Mask brush doesn't move vertices): not taken for writing, which could copy
      * them. */
     const Span<float3> eval = bke::pbvh::vert_positions_eval(depsgraph, object);
@@ -4167,7 +4898,7 @@ bool mesh_dab(const Depsgraph &depsgraph,
     }
     id<MTLBuffer> normals_buffer = normals.is_empty() ? positions_buffer :
                                                         wrap(s, normals, normals_offset);
-    id<MTLBuffer> mask_buffer = pass == Pass::Mask ?
+    id<MTLBuffer> mask_buffer = ELEM(pass, Pass::Mask, Pass::SmoothMask) ?
                                     (displacement.size() == positions.size() ?
                                          wrap(s, displacement.as_span(), mask_offset) :
                                          nil) :
@@ -4205,7 +4936,7 @@ bool mesh_dab(const Depsgraph &depsgraph,
     params.front_face = front_face ? 1 : 0;
     params.curve_preset = brush.curve_distance_falloff_preset;
     /* The Mask brush's factor leaves the mask out (#fill_factor_from_hide). */
-    params.use_mask = (use_mask && pass != Pass::Mask) ? 1 : 0;
+    params.use_mask = (use_mask && !ELEM(pass, Pass::Mask, Pass::SmoothMask)) ? 1 : 0;
     params.use_hide_vert = use_hide_vert ? 1 : 0;
     params.lut_size = CURVE_LUT_SIZE;
     params.strength = 1.0f;
@@ -4431,6 +5162,16 @@ bool mesh_dab(const Depsgraph &depsgraph,
       else {
         [encoder setBytes:&params length:sizeof(params) atIndex:4];
       }
+      /* Enhance Details' detail directions (read in its mode only). */
+      size_t details_offset = 0;
+      id<MTLBuffer> details_buffer = extra.detail_directions.size() == positions.size() ?
+                                         wrap(s, extra.detail_directions, details_offset) :
+                                         positions_buffer;
+      if (details_buffer == nil) {
+        [encoder endEncoding];
+        return false;
+      }
+      [encoder setBuffer:details_buffer offset:details_offset atIndex:19];
       [encoder setComputePipelineState:pipeline];
       [encoder dispatchThreadgroups:groups
               threadsPerThreadgroup:MTLSizeMake(group_threads(pipeline), 1, 1)];
@@ -4441,7 +5182,7 @@ bool mesh_dab(const Depsgraph &depsgraph,
       [encoder dispatchThreadgroups:groups
               threadsPerThreadgroup:MTLSizeMake(group_threads(s.mask_pipeline), 1, 1)];
     }
-    else if (ELEM(pass, Pass::OrigOffset, Pass::Layer)) {
+    else if (ELEM(pass, Pass::OrigOffset, Pass::Layer, Pass::Pose)) {
       Array<bool> has_orig(task_nodes.size());
       if (!ensure_orig(s, object, nodes, task_nodes, has_orig) ||
           has_orig.as_span().contains(false))
@@ -4450,7 +5191,38 @@ bool mesh_dab(const Depsgraph &depsgraph,
         return false;
       }
       id<MTLComputePipelineState> pipeline = pass == Pass::Layer ? s.layer_pipeline :
+                                             pass == Pass::Pose  ? s.pose_pipeline :
                                                                    s.orig_offset_pipeline;
+      if (pass == Pass::Pose) {
+        /* The segments' matrices, and each segment's weights (unused slots: the first's). */
+        const int segments = params.pose_segments;
+        if (pipeline == nil || segments < 1 || segments > POSE_GPU_MAX_SEGMENTS ||
+            extra.pose_weights.size() != segments ||
+            extra.pose_matrices.size() != size_t(segments) * 8 * 48)
+        {
+          [encoder endEncoding];
+          return false;
+        }
+        id<MTLBuffer> matrices_buffer = pool_upload(
+            s, 8, extra.pose_matrices.data(), extra.pose_matrices.size_in_bytes());
+        if (matrices_buffer == nil) {
+          [encoder endEncoding];
+          return false;
+        }
+        [encoder setBuffer:matrices_buffer offset:0 atIndex:21];
+        for (int k = 0; k < POSE_GPU_MAX_SEGMENTS; k++) {
+          const Span<float> weights = extra.pose_weights[std::min(k, segments - 1)];
+          size_t weights_offset = 0;
+          id<MTLBuffer> weights_buffer = weights.size() == positions.size() ?
+                                             wrap(s, weights, weights_offset) :
+                                             nil;
+          if (weights_buffer == nil) {
+            [encoder endEncoding];
+            return false;
+          }
+          [encoder setBuffer:weights_buffer offset:weights_offset atIndex:22 + k];
+        }
+      }
       if (pass == Pass::Layer) {
         size_t displacement_offset = 0;
         id<MTLBuffer> displacement_buffer = displacement.size() == positions.size() ?
@@ -4526,6 +5298,29 @@ bool mesh_dab(const Depsgraph &depsgraph,
       [encoder setBuffer:positions_buffer offset:positions_offset atIndex:16];
       const MTLSize smooth_threads = MTLSizeMake(group_threads(s.smooth_pipeline), 1, 1);
       const MTLSize apply_threads = MTLSizeMake(group_threads(s.apply_pipeline), 1, 1);
+      if (pass == Pass::SmoothMask) {
+        /* Per iteration (each, as on the CPU, also one of strength 0): every average from the masks
+         * before it, then applied (a serial encoder: each dispatch sees the last one's writes). */
+        if (s.smooth_mask_average_pipeline == nil || s.smooth_mask_apply_pipeline == nil ||
+            params.tex.enabled != 0)
+        {
+          [encoder endEncoding];
+          return false;
+        }
+        for (const float strength : strengths) {
+          params.strength = strength;
+          [encoder setBytes:&params length:sizeof(params) atIndex:4];
+          [encoder setComputePipelineState:s.smooth_mask_average_pipeline];
+          [encoder dispatchThreadgroups:groups
+                  threadsPerThreadgroup:MTLSizeMake(
+                                            group_threads(s.smooth_mask_average_pipeline), 1, 1)];
+          [encoder setComputePipelineState:s.smooth_mask_apply_pipeline];
+          [encoder dispatchThreadgroups:groups
+                  threadsPerThreadgroup:MTLSizeMake(group_threads(s.smooth_mask_apply_pipeline),
+                                                    1,
+                                                    1)];
+        }
+      }
       if (pass == Pass::Slide) {
         /* All moves from the positions before the dab (the CPU reads neighbors other threads are
          * moving: stock Blender's race), then applied. */
@@ -4827,8 +5622,9 @@ bool mesh_dab(const Depsgraph &depsgraph,
     }
 
     /* The nodes' bounds (the Mask brush: their mask flags, in the same buffer). */
-    id<MTLComputePipelineState> finish_pipeline = pass == Pass::Mask ? s.mask_flags_pipeline :
-                                                                       s.bounds_pipeline;
+    id<MTLComputePipelineState> finish_pipeline = ELEM(pass, Pass::Mask, Pass::SmoothMask) ?
+                                                      s.mask_flags_pipeline :
+                                                      s.bounds_pipeline;
     [encoder setBuffer:bounds_buffer offset:0 atIndex:6];
     [encoder setComputePipelineState:finish_pipeline];
     [encoder dispatchThreadgroups:groups
@@ -4931,7 +5727,7 @@ bool mesh_dab(const Depsgraph &depsgraph,
        * then. */
       [command_buffer commit];
       s.pending.command_buffer = command_buffer;
-      s.pending.mask = pass == Pass::Mask;
+      s.pending.mask = ELEM(pass, Pass::Mask, Pass::SmoothMask);
       s.pending.pbvh = &pbvh;
       s.pending.object = &object;
       s.pending.task_nodes = std::move(task_nodes);
@@ -4970,7 +5766,7 @@ bool mesh_dab(const Depsgraph &depsgraph,
         extra.fused->before_bounds(result);
       }
     }
-    finish_dab(pass == Pass::Mask, nodes, task_nodes, bounds_buffer, &object);
+    finish_dab(ELEM(pass, Pass::Mask, Pass::SmoothMask), nodes, task_nodes, bounds_buffer, &object);
   }
   return true;
 }
@@ -5246,7 +6042,7 @@ void debug_limit_bench(const Object &object)
    * #BKE_subdiv_ccg_eval_limit_positions does it (positions and derivatives, one batch per grid:
    * OpenSubdiv's Metal evaluator from 16384 points), and positions only on the CPU
    * (#bke::subdiv::eval_limit_point per point, threaded), and how far the two differ. */
-  if (!GPU_ios_dev_switch("gpu_dense_limit_bench_")) {
+  if (!SHARIT_DEV_SWITCH("gpu_dense_limit_bench_")) {
     return;
   }
   const SculptSession *ss = object.runtime->sculpt_session;
@@ -5480,6 +6276,111 @@ bool mesh_grab_brush(const Depsgraph &depsgraph,
                       params.silhouette = 1;
                     }
                   });
+}
+
+/* The Pose kernel, after #POSE_GPU_MSL (and so after #kernel_source's helpers). */
+/* (In the anonymous namespace, as its declaration with #kernel_source is: defined outside it,
+ * it was another symbol and the link failed, 11-23.) */
+namespace {
+
+const char *pose_kernel_source = R"MSL(
+/* Pose (`sculpt_pose.cc`, #calc_mesh): the summed segment translation of the original position
+ * (#pose_translation), by the hide, mask and auto-masking factor; then as
+ * #reset_translations_to_original and the deform: `translation += original - position`,
+ * `position += translation` (every vertex of the nodes, a zero factor included). */
+kernel void mesh_pose(device float *positions [[buffer(0)]],
+                      device const float *masks [[buffer(2)]],
+                      device const uint4 *tasks [[buffer(3)]],
+                      constant Params &p [[buffer(4)]],
+                      device const int *node_verts [[buffer(7)]],
+                      device const uchar *hide_vert [[buffer(8)]],
+                      device const float *orig_positions [[buffer(9)]],
+                      device const float *automask [[buffer(17)]],
+                      constant float *pose_matrices [[buffer(21)]],
+                      device const float *w0 [[buffer(22)]],
+                      device const float *w1 [[buffer(23)]],
+                      device const float *w2 [[buffer(24)]],
+                      device const float *w3 [[buffer(25)]],
+                      device const float *w4 [[buffer(26)]],
+                      device const float *w5 [[buffer(27)]],
+                      device const float *w6 [[buffer(28)]],
+                      device const float *w7 [[buffer(29)]],
+                      uint group [[threadgroup_position_in_grid]],
+                      uint local [[thread_position_in_threadgroup]],
+                      uint threads [[threads_per_threadgroup]])
+{
+  const uint4 task = tasks[group];
+  for (uint i = local; i < task.y; i += threads) {
+    const uint vert = uint(node_verts[task.x + i]);
+    const float3 orig_position = load3(orig_positions, task.w + i);
+    float factor = base_factor(p, vert, float3(0.0f), masks, hide_vert);
+    if (p.use_automask != 0) {
+      factor *= automask[vert];
+    }
+    float weights[8];
+    weights[0] = w0[vert];
+    if (p.pose_segments > 1) { weights[1] = w1[vert]; }
+    if (p.pose_segments > 2) { weights[2] = w2[vert]; }
+    if (p.pose_segments > 3) { weights[3] = w3[vert]; }
+    if (p.pose_segments > 4) { weights[4] = w4[vert]; }
+    if (p.pose_segments > 5) { weights[5] = w5[vert]; }
+    if (p.pose_segments > 6) { weights[6] = w6[vert]; }
+    if (p.pose_segments > 7) { weights[7] = w7[vert]; }
+    float3 translation = pose_translation(pose_matrices, p.pose_segments, orig_position, weights);
+    translation = translation * factor;
+    const float3 position = load3(positions, vert);
+    translation += orig_position - position;
+    positions[vert * 3] = position.x + translation.x;
+    positions[vert * 3 + 1] = position.y + translation.y;
+    positions[vert * 3 + 2] = position.z + translation.z;
+  }
+}
+)MSL";
+
+}  // namespace
+
+bool mesh_pose_brush(const Depsgraph &depsgraph,
+                     const Sculpt &sd,
+                     Object &object,
+                     const Brush &brush,
+                     const pose::IKChain &chain,
+                     const IndexMask &node_mask)
+{
+  const SculptSession &ss = *object.runtime->sculpt_session;
+  if (ss.cache == nullptr || g_switches.no_pose ||
+      eBrushDeformTarget(brush.deform_target) != BRUSH_DEFORM_TARGET_GEOMETRY)
+  {
+    return false;
+  }
+  PoseGpuSegments segments;
+  if (!pose_gpu_segments_fill(chain, segments)) {
+    return false;
+  }
+  Vector<Span<float>> weights;
+  for (const pose::IKChainSegment &segment : chain.segments) {
+    weights.append(segment.weights.as_span());
+  }
+  DabExtra extra;
+  extra.pose_matrices = segments.matrices.as_span();
+  extra.pose_weights = weights.as_span();
+  return mesh_dab(depsgraph,
+                  sd,
+                  object,
+                  brush,
+                  node_mask,
+                  Pass::Pose,
+                  GPU_MIN_VERTS_GRAB,
+                  float3(0.0f),
+                  {},
+                  false,
+                  [&](Params &params) {
+                    /* (No front-face factor, texture or falloff in `sculpt_pose.cc`.) */
+                    params.front_face = 0;
+                    params.tex.enabled = 0;
+                    params.pose_segments = segments.segments_num;
+                  },
+                  {},
+                  extra);
 }
 
 bool mesh_elastic_deform_brush(const Depsgraph &depsgraph,
@@ -6448,6 +7349,255 @@ bool mesh_mask_brush(const Depsgraph &depsgraph,
       mask);
 }
 
+bool mesh_face_set_brush(const Depsgraph &depsgraph,
+                         const Sculpt &sd,
+                         Object &object,
+                         const Brush &brush,
+                         const float strength,
+                         const int face_set_id,
+                         MutableSpan<int> face_sets,
+                         const IndexMask &node_mask)
+{
+  SculptSession &ss = *object.runtime->sculpt_session;
+  if (ss.cache == nullptr) {
+    return false;
+  }
+  const StrokeCache &cache = *ss.cache;
+  /* Queued dabs land first (they move the positions read here); the switches read at the stroke's
+   * first step. */
+  note_stroke(cache);
+  if (node_mask.is_empty() || g_switches.off || g_switches.no_face_sets ||
+      !settings_supported(sd, cache, brush, false) || (brush.flag & BRUSH_FRONTFACE) ||
+      cache.automasking)
+  {
+    return false;
+  }
+  TextureParams texture{};
+  TextureImage texture_image;
+  if (!texture_params(brush, ss, texture, texture_image) || texture.enabled != 0) {
+    return false;
+  }
+  Mesh &mesh = *id_cast<Mesh *>(object.data);
+  if (face_sets.size() != mesh.faces_num) {
+    return false;
+  }
+  const Span<float3> positions = bke::pbvh::vert_positions_eval(depsgraph, object);
+  const MeshAttributeData attribute_data(mesh);
+  const bool use_mask = !attribute_data.mask.is_empty();
+  const bool use_hide_poly = !attribute_data.hide_poly.is_empty();
+  const Span<bke::pbvh::MeshNode> nodes = bke::object::pbvh_get(object)
+                                              ->nodes<bke::pbvh::MeshNode>();
+  Vector<int> node_faces;
+  Vector<Task> tasks;
+  node_mask.foreach_index([&](const int i) {
+    const Span<int> faces = nodes[i].faces();
+    if (!faces.is_empty()) {
+      tasks.append({uint32_t(node_faces.size()), uint32_t(faces.size()), 0u, 0u});
+      node_faces.extend(faces);
+    }
+  });
+  if (tasks.is_empty() || !dab_big_enough(node_faces.size(), GPU_MIN_VERTS_LIGHT)) {
+    return false;
+  }
+  Params params{};
+  for (int i = 0; i < 3; i++) {
+    params.location[i] = cache.location_symm[i];
+  }
+  params.radius = cache.radius;
+  params.hardness = cache.hardness;
+  params.curve_preset = brush.curve_distance_falloff_preset;
+  params.use_mask = use_mask ? 1 : 0;
+  params.use_hide_poly = use_hide_poly ? 1 : 0;
+  params.lut_size = CURVE_LUT_SIZE;
+  params.strength = strength;
+  params.face_set_id = face_set_id;
+  static float lut[CURVE_LUT_SIZE];
+  if (eBrushCurvePreset(brush.curve_distance_falloff_preset) == BRUSH_CURVE_CUSTOM) {
+    for (int i = 0; i < CURVE_LUT_SIZE; i++) {
+      lut[i] = BKE_curvemapping_evaluateF(
+          brush.curve_distance_falloff, 0, float(i) / float(CURVE_LUT_SIZE - 1));
+    }
+  }
+
+  bke::sculpt_timing::Scope select_timing(bke::sculpt_timing::GpuSelect);
+  Shared &s = shared();
+  std::lock_guard lock(s.mutex);
+  @autoreleasepool {
+    if (!shared_ensure(s) || s.face_set_pipeline == nil) {
+      return false;
+    }
+    size_t positions_offset = 0, mask_offset = 0, hide_poly_offset = 0, faces_offset = 0,
+           corners_offset = 0, face_sets_offset = 0;
+    id<MTLBuffer> positions_buffer = wrap(s, positions, positions_offset);
+    if (positions_buffer == nil) {
+      return false;
+    }
+    id<MTLBuffer> mask_buffer = use_mask ? wrap(s, Span<float>(attribute_data.mask), mask_offset) :
+                                           positions_buffer;
+    id<MTLBuffer> hide_poly_buffer = use_hide_poly ?
+                                         wrap(s, Span<bool>(attribute_data.hide_poly),
+                                              hide_poly_offset) :
+                                         positions_buffer;
+    id<MTLBuffer> faces_buffer = wrap(s, mesh.faces().data(), faces_offset);
+    id<MTLBuffer> corners_buffer = wrap(s, mesh.corner_verts(), corners_offset);
+    id<MTLBuffer> face_sets_buffer = wrap(s, face_sets.as_span(), face_sets_offset);
+    id<MTLBuffer> task_buffer = [s.device newBufferWithBytes:tasks.data()
+                                                      length:tasks.size() * sizeof(Task)
+                                                     options:MTLResourceStorageModeShared];
+    id<MTLBuffer> node_faces_buffer = [s.device
+        newBufferWithBytes:node_faces.data()
+                    length:node_faces.size() * sizeof(int)
+                   options:MTLResourceStorageModeShared];
+    if (mask_buffer == nil || hide_poly_buffer == nil || faces_buffer == nil ||
+        corners_buffer == nil || face_sets_buffer == nil || task_buffer == nil ||
+        node_faces_buffer == nil)
+    {
+      return false;
+    }
+    id<MTLCommandBuffer> command_buffer = [s.queue commandBuffer];
+    id<MTLComputeCommandEncoder> encoder = [command_buffer computeCommandEncoder];
+    [encoder setBuffer:positions_buffer offset:positions_offset atIndex:0];
+    [encoder setBuffer:mask_buffer offset:mask_offset atIndex:2];
+    [encoder setBuffer:task_buffer offset:0 atIndex:3];
+    [encoder setBytes:&params length:sizeof(params) atIndex:4];
+    [encoder setBytes:lut length:sizeof(lut) atIndex:5];
+    [encoder setBuffer:face_sets_buffer offset:face_sets_offset atIndex:6];
+    [encoder setBuffer:node_faces_buffer offset:0 atIndex:7];
+    [encoder setBuffer:hide_poly_buffer offset:hide_poly_offset atIndex:8];
+    [encoder setBuffer:faces_buffer offset:faces_offset atIndex:9];
+    [encoder setBuffer:corners_buffer offset:corners_offset atIndex:10];
+    [encoder setComputePipelineState:s.face_set_pipeline];
+    [encoder dispatchThreadgroups:MTLSizeMake(tasks.size(), 1, 1)
+            threadsPerThreadgroup:MTLSizeMake(group_threads(s.face_set_pipeline), 1, 1)];
+    [encoder endEncoding];
+    {
+      bke::sculpt_timing::Scope kernel_timing(bke::sculpt_timing::GpuKernel);
+      commit_and_wait(command_buffer);
+    }
+    if (command_buffer.error != nil) {
+      return false;
+    }
+  }
+  if (bke::sculpt_timing::enabled()) {
+    bke::sculpt_timing::g_totals.gpu_dabs++;
+  }
+  return true;
+}
+
+bool mesh_vdm_brush(const Depsgraph &depsgraph,
+                    const Sculpt &sd,
+                    Object &object,
+                    const Brush &brush,
+                    const IndexMask &node_mask)
+{
+  const SculptSession &ss = *object.runtime->sculpt_session;
+  if (ss.cache == nullptr || ss.cache->radial_symmetry_pass != 0 || brush.mtex.tex == nullptr ||
+      brush.mtex.brush_map_mode != MTEX_MAP_MODE_AREA)
+  {
+    return false;
+  }
+  const StrokeCache &cache = *ss.cache;
+  {
+    /* Only a texture the GPU samples as the CPU does, with the area plane mapping (decided here:
+     * the dab's set-up below can't decline). */
+    TextureParams texture{};
+    TextureImage texture_image;
+    if (!texture_params(brush, ss, texture, texture_image) || texture.enabled == 0 ||
+        texture.map_mode != 3)
+    {
+      return false;
+    }
+  }
+  return mesh_dab(depsgraph,
+                  sd,
+                  object,
+                  brush,
+                  node_mask,
+                  Pass::Offset,
+                  GPU_MIN_VERTS_LIGHT,
+                  float3(0.0f),
+                  {},
+                  false,
+                  [&](Params &params) {
+                    params.mode = 7;
+                    params.vdm = 1;
+                    params.vdm_strength = cache.bstrength;
+                    for (int i = 0; i < 3; i++) {
+                      params.vdm_size_inv[i] = math::safe_divide(1.0f,
+                                                                 pow2f(brush.mtex.size[i]));
+                    }
+                    for (int i = 0; i < 3; i++) {
+                      for (int j = 0; j < 3; j++) {
+                        params.vdm_mat[i * 3 + j] = cache.brush_local_mat_inv[i][j];
+                      }
+                    }
+                    params.vdm_flip = int(cache.mirror_symmetry_pass);
+                  },
+                  {},
+                  [] {
+                    DabExtra extra;
+                    extra.vdm = true;
+                    return extra;
+                  }());
+}
+
+bool mesh_enhance_details_brush(const Depsgraph &depsgraph,
+                                const Sculpt &sd,
+                                Object &object,
+                                const Brush &brush,
+                                const float strength,
+                                const Span<float3> detail_directions,
+                                const IndexMask &node_mask)
+{
+  if (detail_directions.size() != id_cast<const Mesh *>(object.data)->verts_num) {
+    return false;
+  }
+  DabExtra extra;
+  extra.detail_directions = detail_directions;
+  return mesh_dab(
+      depsgraph,
+      sd,
+      object,
+      brush,
+      node_mask,
+      Pass::Offset,
+      GPU_MIN_VERTS_LIGHT,
+      float3(0.0f),
+      {},
+      false,
+      [&](Params &params) {
+        params.mode = 6;
+        params.strength = strength;
+      },
+      {},
+      extra);
+}
+
+bool mesh_smooth_mask_brush(const Depsgraph &depsgraph,
+                            const Sculpt &sd,
+                            Object &object,
+                            const Brush &brush,
+                            const Span<float> strengths,
+                            MutableSpan<float> mask,
+                            const IndexMask &node_mask)
+{
+  if (brush.mtex.tex != nullptr || strengths.is_empty()) {
+    return false;
+  }
+  return mesh_dab(depsgraph,
+                  sd,
+                  object,
+                  brush,
+                  node_mask,
+                  Pass::SmoothMask,
+                  GPU_MIN_VERTS_HEAVY,
+                  float3(0.0f),
+                  strengths,
+                  false,
+                  {},
+                  mask);
+}
+
 bool mesh_filter(const Depsgraph &depsgraph,
                  Object &object,
                  const MeshFilterKind kind,
@@ -6468,7 +7618,10 @@ bool mesh_filter(const Depsgraph &depsgraph,
     /* In a batch (#mesh_filter_batch) the filter's last iteration may still run on the GPU: this
      * one goes behind it on the same queue, which keeps them in order. A step the GPU declines
      * waits for it first (#mesh_gpu_wait in the filter). */
-    if (!(s.filter_batch && s.pending.command_buffer != nil && s.pending_filter == filter_cache)) {
+    /* (Relax reads the normals, updated from the positions before its step: always waited for.) */
+    if (ELEM(kind, MeshFilterKind::Relax, MeshFilterKind::RelaxFaceSets) ||
+        !(s.filter_batch && s.pending.command_buffer != nil && s.pending_filter == filter_cache))
+    {
       wait_pending(s);
     }
     s.call_start = CACurrentMediaTime();
@@ -6493,10 +7646,41 @@ bool mesh_filter(const Depsgraph &depsgraph,
   if (kind == MeshFilterKind::Smooth && !ss.boundary_info_cache) {
     return false;
   }
+  const bool relax_kind = ELEM(kind, MeshFilterKind::Relax, MeshFilterKind::RelaxFaceSets);
+  if (relax_kind && (g_switches.no_filter_relax || !ss.boundary_info_cache)) {
+    return false;
+  }
+  if (kind == MeshFilterKind::EnhanceDetails &&
+      (g_switches.no_enhance || filter_cache->detail_directions.size() !=
+                                    id_cast<const Mesh *>(object.data)->verts_num))
+  {
+    return false;
+  }
+  if (kind == MeshFilterKind::SurfaceSmooth &&
+      (g_switches.no_filter_surface || filter_cache->surface_smooth_laplacian_disp.size() !=
+                                           id_cast<const Mesh *>(object.data)->verts_num))
+  {
+    return false;
+  }
+  if (kind == MeshFilterKind::Sharpen) {
+    const int verts_num = id_cast<const Mesh *>(object.data)->verts_num;
+    if (g_switches.no_sharpen || filter_cache->sharpen_factor.size() != verts_num ||
+        filter_cache->detail_directions.size() != verts_num)
+    {
+      return false;
+    }
+  }
   bke::pbvh::Tree &pbvh = *bke::object::pbvh_get(object);
   MutableSpan<bke::pbvh::MeshNode> nodes = pbvh.nodes<bke::pbvh::MeshNode>();
   if (!dab_big_enough(mask_verts_num(nodes, node_mask),
-                      kind == MeshFilterKind::Smooth ? GPU_MIN_VERTS : GPU_MIN_VERTS_FILTER))
+                      kind == MeshFilterKind::Smooth  ? GPU_MIN_VERTS :
+                      ELEM(kind,
+                           MeshFilterKind::Sharpen,
+                           MeshFilterKind::SurfaceSmooth,
+                           MeshFilterKind::Relax,
+                           MeshFilterKind::RelaxFaceSets) ?
+                                                        GPU_MIN_VERTS_FILTER_NEIGHBORS :
+                                                        GPU_MIN_VERTS_FILTER))
   {
     return false;
   }
@@ -6507,6 +7691,16 @@ bool mesh_filter(const Depsgraph &depsgraph,
   const bool use_mask = !attribute_data.mask.is_empty();
   const bool use_hide_vert = !attribute_data.hide_vert.is_empty();
   const bool use_hide_poly = !attribute_data.hide_poly.is_empty();
+  /* Relax: the normals from the positions before the step (#calc_relax_filter updates them first;
+   * the update goes through this module, so before its lock). */
+  Span<float3> relax_normals;
+  if (relax_kind) {
+    bke::pbvh::update_normals(depsgraph, object, pbvh);
+    relax_normals = bke::pbvh::vert_normals_eval(depsgraph, object);
+    if (relax_normals.size() != mesh.verts_num) {
+      return false;
+    }
+  }
 
   std::lock_guard lock(s.mutex);
   @autoreleasepool {
@@ -6529,7 +7723,7 @@ bool mesh_filter(const Depsgraph &depsgraph,
     if (tasks.is_empty()) {
       return false;
     }
-    if (kind == MeshFilterKind::Smooth) {
+    if (ELEM(kind, MeshFilterKind::Smooth, MeshFilterKind::Relax, MeshFilterKind::RelaxFaceSets)) {
       /* Mesh boundaries keep the CPU's boundary rules: the whole filter on the CPU then. */
       const BitVector<> &boundary = ss.boundary_info_cache->verts;
       for (const int i : task_nodes) {
@@ -6565,6 +7759,25 @@ bool mesh_filter(const Depsgraph &depsgraph,
     {
       return false;
     }
+    /* Development (`sculpt_verify_`): Sharpen's step checked against the CPU's from the same
+     * positions (#filter::sharit::sharpen_verify_mesh), so not batched. */
+    const bool verify_sharpen = ELEM(kind,
+                                     MeshFilterKind::Sharpen,
+                                     MeshFilterKind::SurfaceSmooth,
+                                     MeshFilterKind::Relax,
+                                     MeshFilterKind::RelaxFaceSets) &&
+                                g_switches.verify;
+    Array<float3> verify_before, verify_laplacian_before, verify_normals;
+    if (verify_sharpen) {
+      wait_pending(s);
+      verify_before = Array<float3>(positions.as_span());
+      if (relax_kind) {
+        verify_normals = Array<float3>(relax_normals);
+      }
+      if (kind == MeshFilterKind::SurfaceSmooth) {
+        verify_laplacian_before = filter_cache->surface_smooth_laplacian_disp;
+      }
+    }
 
     size_t positions_offset = 0, mask_offset = 0, hide_vert_offset = 0;
     id<MTLBuffer> positions_buffer = wrap(s, positions.as_span(), positions_offset);
@@ -6597,13 +7810,23 @@ bool mesh_filter(const Depsgraph &depsgraph,
     params.use_mask = use_mask ? 1 : 0;
     params.use_hide_vert = use_hide_vert ? 1 : 0;
     params.use_hide_poly = use_hide_poly ? 1 : 0;
-    params.strength = strength;
-    params.mode = kind == MeshFilterKind::Scale  ? 1 :
-                  kind == MeshFilterKind::Sphere ? 2 :
-                  kind == MeshFilterKind::Random ? 3 :
-                                                   0;
+    params.strength = kind == MeshFilterKind::EnhanceDetails ? -std::abs(strength) : strength;
+    params.mode = kind == MeshFilterKind::Scale          ? 1 :
+                  kind == MeshFilterKind::Sphere         ? 2 :
+                  kind == MeshFilterKind::Random         ? 3 :
+                  kind == MeshFilterKind::EnhanceDetails ? 4 :
+                                                           0;
     params.random_seed = filter_cache->random_seed;
     params.use_original = use_original_position ? 1 : 0;
+    params.sharpen_ratio = filter_cache->sharpen_smooth_ratio;
+    params.sharpen_intensify = filter_cache->sharpen_intensify_detail_strength;
+    params.ss_alpha = filter_cache->surface_smooth_shape_preservation;
+    params.ss_beta = filter_cache->surface_smooth_current_vertex;
+    params.ss_check_loose = 1;
+    params.relax_filter_face_sets = kind == MeshFilterKind::RelaxFaceSets ? 1 : 0;
+    /* #calc_relax_face_sets_filter: every third iteration relaxes the whole mesh. */
+    params.relax_face_sets = !(filter_cache->iteration_count % 3 == 0) ? 1 : 0;
+    params.use_face_sets = attribute_data.face_sets.is_empty() ? 0 : 1;
 
     id<MTLCommandBuffer> command_buffer = [s.queue commandBuffer];
     id<MTLComputeCommandEncoder> encoder = [command_buffer computeCommandEncoder];
@@ -6614,7 +7837,16 @@ bool mesh_filter(const Depsgraph &depsgraph,
     [encoder setBuffer:s.node_verts offset:0 atIndex:7];
     [encoder setBuffer:hide_vert_buffer offset:hide_vert_offset atIndex:8];
     const MTLSize groups = MTLSizeMake(tasks.size(), 1, 1);
-    if (kind == MeshFilterKind::Smooth) {
+    if (ELEM(kind,
+             MeshFilterKind::Smooth,
+             MeshFilterKind::Sharpen,
+             MeshFilterKind::SurfaceSmooth,
+             MeshFilterKind::Relax,
+             MeshFilterKind::RelaxFaceSets))
+    {
+      const bool sharpen = kind == MeshFilterKind::Sharpen;
+      const bool surface = kind == MeshFilterKind::SurfaceSmooth;
+      const bool relax = relax_kind;
       const OffsetIndices<int> faces = mesh.faces();
       const Span<int> corner_verts = mesh.corner_verts();
       const GroupedSpan<int> vert_to_face = mesh.vert_to_face_map();
@@ -6636,11 +7868,54 @@ bool mesh_filter(const Depsgraph &depsgraph,
         s.scratch = [s.device newBufferWithLength:scratch_size
                                           options:MTLResourceStorageModePrivate];
       }
+      size_t sharpen_offset = 0, details_offset = 0;
+      id<MTLBuffer> sharpen_buffer = sharpen ? wrap(s,
+                                                    filter_cache->sharpen_factor.as_span(),
+                                                    sharpen_offset) :
+                                               positions_buffer;
+      id<MTLBuffer> details_buffer = sharpen ? wrap(s,
+                                                    filter_cache->detail_directions.as_span(),
+                                                    details_offset) :
+                                               positions_buffer;
       if (faces_buffer == nil || corners_buffer == nil || map_offsets_buffer == nil ||
-          map_buffer == nil || hide_poly_buffer == nil || s.scratch == nil)
+          map_buffer == nil || hide_poly_buffer == nil || s.scratch == nil ||
+          sharpen_buffer == nil || details_buffer == nil ||
+          (sharpen && s.filter_sharpen_pipeline == nil))
       {
         [encoder endEncoding];
         return false;
+      }
+      size_t laplacian_offset = 0;
+      id<MTLBuffer> laplacian_buffer = surface ?
+                                           wrap(s,
+                                                filter_cache->surface_smooth_laplacian_disp.as_span(),
+                                                laplacian_offset) :
+                                           positions_buffer;
+      size_t normals_offset = 0, face_sets_offset = 0;
+      id<MTLBuffer> normals_buffer = relax ? wrap(s, relax_normals, normals_offset) :
+                                             positions_buffer;
+      id<MTLBuffer> face_sets_buffer = (relax && !attribute_data.face_sets.is_empty()) ?
+                                           wrap(s, attribute_data.face_sets, face_sets_offset) :
+                                           positions_buffer;
+      if (normals_buffer == nil || face_sets_buffer == nil ||
+          (relax && s.filter_relax_pipeline == nil))
+      {
+        [encoder endEncoding];
+        return false;
+      }
+      if (surface || relax) {
+        const size_t factors_size = std::max<size_t>(positions.size() * sizeof(float), 16);
+        if (s.factors == nil || s.factors.length < factors_size) {
+          s.factors = nil;
+          s.factors = [s.device newBufferWithLength:factors_size
+                                            options:MTLResourceStorageModePrivate];
+        }
+        if ((surface && laplacian_buffer == nil) || s.factors == nil ||
+            s.filter_surface_smooth_factors_pipeline == nil)
+        {
+          [encoder endEncoding];
+          return false;
+        }
       }
       [encoder setBuffer:s.scratch offset:0 atIndex:6];
       [encoder setBuffer:faces_buffer offset:faces_offset atIndex:9];
@@ -6648,17 +7923,71 @@ bool mesh_filter(const Depsgraph &depsgraph,
       [encoder setBuffer:map_offsets_buffer offset:map_offsets_offset atIndex:11];
       [encoder setBuffer:map_buffer offset:map_offset atIndex:12];
       [encoder setBuffer:hide_poly_buffer offset:hide_poly_offset atIndex:13];
-      [encoder setBuffer:s.orig_positions offset:0 atIndex:14];
-      /* All moves from the positions before the step (the CPU reads neighbors other threads are
-       * moving: stock Blender's race), then applied. */
-      [encoder setComputePipelineState:s.filter_smooth_pipeline];
-      [encoder dispatchThreadgroups:groups
-              threadsPerThreadgroup:MTLSizeMake(group_threads(s.filter_smooth_pipeline), 1, 1)];
-      [encoder setComputePipelineState:s.apply_pipeline];
-      [encoder dispatchThreadgroups:groups
-              threadsPerThreadgroup:MTLSizeMake(group_threads(s.apply_pipeline), 1, 1)];
+      if (sharpen) {
+        [encoder setBuffer:sharpen_buffer offset:sharpen_offset atIndex:14];
+        [encoder setBuffer:details_buffer offset:details_offset atIndex:15];
+      }
+      else {
+        [encoder setBuffer:s.orig_positions offset:0 atIndex:14];
+      }
+      if (relax) {
+        /* The factors (as Surface Smooth's: hide, mask, strength, clamped to 0..1), all moves from
+         * the positions before the step (stock reads neighbors other threads are moving), applied. */
+        [encoder setBuffer:normals_buffer offset:normals_offset atIndex:1];
+        [encoder setBuffer:face_sets_buffer offset:face_sets_offset atIndex:20];
+        [encoder setBuffer:s.factors offset:0 atIndex:21];
+        for (id<MTLComputePipelineState> step : {s.filter_surface_smooth_factors_pipeline,
+                                                 s.filter_relax_pipeline,
+                                                 s.apply_pipeline})
+        {
+          [encoder setComputePipelineState:step];
+          [encoder dispatchThreadgroups:groups
+                  threadsPerThreadgroup:MTLSizeMake(group_threads(step), 1, 1)];
+        }
+      }
+      else if (surface) {
+        /* #calc_surface_smooth_filter: the factors; the Laplacian displacements (into the filter
+         * cache's array) and the moves, all from the positions before the step (stock reads
+         * neighbors other threads are moving), applied; the displacement moves (from the new
+         * Laplacian displacements), applied. */
+        [encoder setBuffer:laplacian_buffer offset:laplacian_offset atIndex:19];
+        [encoder setBuffer:s.factors offset:0 atIndex:21];
+        for (id<MTLComputePipelineState> step : {s.filter_surface_smooth_factors_pipeline,
+                                                 s.surface_smooth_laplacian_pipeline,
+                                                 s.apply_pipeline,
+                                                 s.surface_smooth_displace_pipeline,
+                                                 s.apply_pipeline})
+        {
+          [encoder setComputePipelineState:step];
+          [encoder dispatchThreadgroups:groups
+                  threadsPerThreadgroup:MTLSizeMake(group_threads(step), 1, 1)];
+        }
+      }
+      else {
+        /* All moves from the positions before the step (the CPU reads neighbors other threads are
+         * moving: stock Blender's race), then applied. */
+        id<MTLComputePipelineState> step_pipeline = sharpen ? s.filter_sharpen_pipeline :
+                                                              s.filter_smooth_pipeline;
+        [encoder setComputePipelineState:step_pipeline];
+        [encoder dispatchThreadgroups:groups
+                threadsPerThreadgroup:MTLSizeMake(group_threads(step_pipeline), 1, 1)];
+        [encoder setComputePipelineState:s.apply_pipeline];
+        [encoder dispatchThreadgroups:groups
+                threadsPerThreadgroup:MTLSizeMake(group_threads(s.apply_pipeline), 1, 1)];
+      }
     }
     else {
+      size_t details_offset = 0;
+      id<MTLBuffer> details_buffer = kind == MeshFilterKind::EnhanceDetails ?
+                                         wrap(s,
+                                              filter_cache->detail_directions.as_span(),
+                                              details_offset) :
+                                         positions_buffer;
+      if (details_buffer == nil) {
+        [encoder endEncoding];
+        return false;
+      }
+      [encoder setBuffer:details_buffer offset:details_offset atIndex:15];
       [encoder setBuffer:s.orig_positions offset:0 atIndex:9];
       [encoder setBuffer:s.orig_normals offset:0 atIndex:10];
       [encoder setComputePipelineState:s.filter_pipeline];
@@ -6670,7 +7999,20 @@ bool mesh_filter(const Depsgraph &depsgraph,
     [encoder dispatchThreadgroups:groups
             threadsPerThreadgroup:MTLSizeMake(group_threads(s.bounds_pipeline), 1, 1)];
     [encoder endEncoding];
-    if (s.filter_batch) {
+    if (ELEM(kind,
+             MeshFilterKind::Sharpen,
+             MeshFilterKind::SurfaceSmooth,
+             MeshFilterKind::EnhanceDetails,
+             MeshFilterKind::Relax,
+             MeshFilterKind::RelaxFaceSets) &&
+        bke::sculpt_timing::enabled())
+    {
+      /* The checker's `gpu_filters` (as the multires filters count theirs). Only the filters new
+       * on 11-22 for now: the other dense filters were never counted, and existing check cases
+       * name their counts. */
+      bke::sculpt_timing::g_totals.gpu_filter_steps++;
+    }
+    if (s.filter_batch && !verify_sharpen) {
       /* Returned before the GPU is done: the next iteration goes behind it, and the batch's end
        * (#mesh_filter_batch) waits and sets the nodes' bounds (#wait_pending). Until then the
        * positions and the bounds aren't current. */
@@ -6693,6 +8035,22 @@ bool mesh_filter(const Depsgraph &depsgraph,
     }
     /* Counts the dab too. */
     finish_dab(false, nodes, task_nodes, bounds_buffer, &object);
+    if (verify_sharpen && kind == MeshFilterKind::Sharpen) {
+      filter::sharit::sharpen_verify_mesh(object, *filter_cache, strength, node_mask, verify_before);
+    }
+    else if (verify_sharpen && relax_kind) {
+      filter::sharit::relax_verify_mesh(object,
+                                        strength,
+                                        node_mask,
+                                        verify_before,
+                                        verify_normals,
+                                        kind == MeshFilterKind::RelaxFaceSets,
+                                        params.relax_face_sets != 0);
+    }
+    else if (verify_sharpen) {
+      filter::sharit::surface_smooth_verify_mesh(
+          object, *filter_cache, strength, node_mask, verify_before, verify_laplacian_before);
+    }
   }
   return true;
 }

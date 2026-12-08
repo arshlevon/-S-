@@ -46,7 +46,10 @@ def _edit(b, select_mode="VERT", select_all=False):
 
 def _choose(b, idname):
     tools = b.find(ident=idname)
-    if not tools or not tools[0].reachable:
+    # A tool in the half row at the column's cut edge (faded, half of it shown) is scrolled into
+    # view first, as a person would; a tap on its sliver is not what a person does (editors,
+    # 12-05: the Tools button's step put Bevel in that row at the bench's size).
+    if not tools or not tools[0].reachable or not tools[0].shown_fully:
         b.scroll_to(_column(b), ident=idname)
     tool = b.one(ident=idname)
     assert tool.reachable, "%s cannot be touched: %r" % (idname, tool)

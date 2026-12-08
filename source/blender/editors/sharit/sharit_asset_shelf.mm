@@ -146,6 +146,22 @@ struct SourceScope {
   }
 };
 
+/** An edit queued by a view: the popover's shelf found when it runs (F2: by then the popover may
+ * have closed; then `ok()` is false and nothing is edited, not the drawer's shelf instead). */
+struct ShelfEditScope {
+  bool ok_;
+  SourceScope scope_;
+  explicit ShelfEditScope(const bool popup)
+      : ok_(!popup || ed::sharit::popover_asset_shelf_now() != nullptr),
+        scope_(popup ? ed::sharit::popover_asset_shelf_now() : nullptr)
+  {
+  }
+  bool ok() const
+  {
+    return ok_;
+  }
+};
+
 /** The main window, its main 3D view's area and window region. */
 struct MainShelfView {
   wmWindow *win = nullptr;
@@ -757,7 +773,11 @@ static constexpr CGFloat k_pad = 10.0;
 
 - (void)refreshWithContext:(bContext *)C
 {
-  SourceScope scope((AssetShelf *)self.popupShelf);
+  AssetShelf *src = self.popupShelf ? ed::sharit::popover_asset_shelf_now() : nullptr;
+  if (self.popupShelf && src == nullptr) {
+    return; /* (Its popover closed: nothing of it to read.) */
+  }
+  SourceScope scope(src);
   const double now = CACurrentMediaTime();
   if (_dirty || now - _last_build > 0.3) {
     _dirty = false;
@@ -812,10 +832,12 @@ static constexpr CGFloat k_pad = 10.0;
                                       image:nil
                                  identifier:nil
                                     handler:^(UIAction *) {
-                                      AssetShelf *src = (AssetShelf *)weak_self.popupShelf;
-                                      ed::sharit::enqueue_edit(nullptr, [path, src](bContext *C2) {
-                                        SourceScope scope(src);
-                                        toggle_catalog(C2, path);
+                                      const bool popup = weak_self.popupShelf;
+                                      ed::sharit::enqueue_edit(nullptr, [path, popup](bContext *C2) {
+                                        ShelfEditScope scope(popup);
+                                        if (scope.ok()) {
+                                          toggle_catalog(C2, path);
+                                        }
                                       });
                                       [weak_self sk_markDirty];
                                     }];
@@ -869,10 +891,12 @@ static constexpr CGFloat k_pad = 10.0;
     return;
   }
   const std::string path = _model.tabs[size_t(i)].path;
-  AssetShelf *src = (AssetShelf *)self.popupShelf;
-  ed::sharit::enqueue_edit(nullptr, [path, src](bContext *C) {
-    SourceScope scope(src);
-    set_tab(C, path);
+  const bool popup = self.popupShelf;
+  ed::sharit::enqueue_edit(nullptr, [path, popup](bContext *C) {
+    ShelfEditScope scope(popup);
+    if (scope.ok()) {
+      set_tab(C, path);
+    }
   });
   _dirty = true;
 }
@@ -880,10 +904,12 @@ static constexpr CGFloat k_pad = 10.0;
 - (void)sk_searchChanged:(UISearchTextField *)field
 {
   const std::string text = field.text.UTF8String ?: "";
-  AssetShelf *src = (AssetShelf *)self.popupShelf;
-  ed::sharit::enqueue_edit(nullptr, [text, src](bContext *C) {
-    SourceScope scope(src);
-    set_search(C, text);
+  const bool popup = self.popupShelf;
+  ed::sharit::enqueue_edit(nullptr, [text, popup](bContext *C) {
+    ShelfEditScope scope(popup);
+    if (scope.ok()) {
+      set_search(C, text);
+    }
   });
   _dirty = true;
 }
@@ -975,10 +1001,13 @@ static constexpr CGFloat k_pad = 10.0;
     return;
   }
   const std::string id = _model.tiles[i].id;
-  AssetShelf *src = (AssetShelf *)self.popupShelf;
-  ed::sharit::enqueue_edit(nullptr, [id, src](bContext *C) {
-    SourceScope scope(src);
-    activate_asset(C, id);
+  const bool popup = self.popupShelf;
+  /* (Queued before the popover's own close: it runs while the popover is still open.) */
+  ed::sharit::enqueue_edit(nullptr, [id, popup](bContext *C) {
+    ShelfEditScope scope(popup);
+    if (scope.ok()) {
+      activate_asset(C, id);
+    }
   });
   _dirty = true;
   if (self.onActivate) {

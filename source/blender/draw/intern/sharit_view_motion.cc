@@ -28,7 +28,7 @@
 #include "sharit_view_motion.hh"
 
 #ifdef WITH_APPLE_CROSSPLATFORM
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
+#  include "BLI_sharit_dev_switch.hh"
 #endif
 
 namespace blender::draw {
@@ -59,7 +59,7 @@ Map<const RegionView3D *, ViewState> &views()
 bool enabled()
 {
 #ifdef WITH_APPLE_CROSSPLATFORM
-  if (GPU_ios_dev_switch("view_motion_off_")) {
+  if (SHARIT_DEV_SWITCH("view_motion_off_")) {
     return false;
   }
   if (U.interface_style.style == USER_INTERFACE_STYLE_NATIVE_IOS) {
@@ -83,7 +83,7 @@ bool enabled()
 void log_moved(const RegionView3D *rv3d, const ViewState &old_state, const RegionView3D &now)
 {
 #ifdef WITH_APPLE_CROSSPLATFORM
-  if (!GPU_ios_dev_switch("view_motion_log_")) {
+  if (!SHARIT_DEV_SWITCH("view_motion_log_")) {
     return;
   }
   const char *home = getenv("HOME");

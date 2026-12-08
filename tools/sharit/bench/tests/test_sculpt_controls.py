@@ -1,11 +1,15 @@
-"""Sculpt Mode's own controls in Touch's header (decision 33): Hardness, Symmetry X / Y / Z and
+"""Sculpt Mode's own controls in Touch's header (decision 33): Hardness, the Symmetry button and
 the Subdivision popover (Level, Subdivide, Rebuild Subdivisions, Delete Higher, Delete Lower).
 
 Where the behaviour comes from:
 - Hardness is Blender's `Brush.hardness` (`rna_brush.cc`), the brush's own; Blender's tool
   settings show the same property (`properties_paint_common.py`, `row.prop(brush, "hardness")`).
-- Symmetry X / Y / Z are the active mesh's `use_mirror_x / y / z` (`rna_mesh.cc`), which
-  Blender's own header binds in Sculpt Mode (`space_view3d.py`, the tool header's mirror row).
+- Symmetry is one button (12-06, the user: "Get rid of the X, Y, and Z. I don't need to see
+  them"): it opens Blender's Symmetry popover (`VIEW3D_PT_sculpt_symmetry_for_topbar`,
+  `space_view3d.py`), whose Mirror row is the active mesh's `use_mirror_x / y / z`
+  (`rna_mesh.cc`), and it is lit (the accent, as Touch's switches) while any of the three is on
+  (the user: "if you have any of the mirrors X, Y, and Z selected, I want that symmetry icon to
+  be highlighted in blue"); VoiceOver hears which ("Mirror X, Z", or "No mirror").
 - The Subdivision popover's actions are SHARiT's shared sculpt actions
   (`ED_sharit_sculpt.hh`; the contract is `notes/sculpt-6a-contract.md`, written by the sculpt
   worker from the code): Subdivide is Blender's `object.multires_subdivide` (Catmull-Clark) and
@@ -56,16 +60,88 @@ def _sculpt(b):
     b.wait_for(timeout=10.0, text="Radius", cls="SKNumberField")
 
 
+SYMMETRY_POPOVER = "VIEW3D_PT_sculpt_symmetry_for_topbar"
+SYMMETRY = ("Symmetry", "SHSymmetryButton")
+
+
+def _symmetry(b):
+    return _column(b, *SYMMETRY)
+
+
+def _open_symmetry(b):
+    """Blender's Symmetry popover, opened by a tap on the Symmetry button if it is not open."""
+    if not b.find(ident=SYMMETRY_POPOVER, cls="SKSection"):
+        b.tap(_symmetry(b))
+        b.wait_for(ident=SYMMETRY_POPOVER, cls="SKSection", timeout=5.0)
+        time.sleep(0.5)
+    return b.one(ident=SYMMETRY_POPOVER, cls="SKSection")
+
+
+def _mirror(b, axis):
+    """The popover's Mirror `axis`: the topmost of its rows' X / Y / Z (Mirror, Lock, Tiling:
+    `VIEW3D_PT_sculpt_symmetry_for_topbar`'s order)."""
+    pop = _open_symmetry(b)
+    views = sorted((v for v in b.find(text=axis, inside=pop) if v.cls.endswith("Button")),
+                   key=lambda v: v.frame[1])
+    assert views, "no %s in the Symmetry popover" % axis
+    return views[0]
+
+
+def _close_symmetry(b):
+    if b.find(ident=SYMMETRY_POPOVER, cls="SKSection"):
+        b.tap(b.view3d_point(0.3, 0.85))
+        b.wait_gone(ident=SYMMETRY_POPOVER, cls="SKSection")
+
+
+def _blue_share(b, view):
+    """The share of the view's pixels in the app's picture (what a person sees) that are the
+    accent blue: Touch's lit icon (`SKTheme.accent`), not the plain white or grey one."""
+    picture = b.picture("sculpt_symmetry_button")
+    scale = b.picture_scale(picture, b.one(cls="SHTouchLayoutView")["f"][2])
+    x, y, w, h = view.frame
+    blue = n = 0
+    for py in range(int(y * scale), int((y + h) * scale), 2):
+        for px in range(int(x * scale), int((x + w) * scale), 2):
+            r, g, bl = b.picture_rgb(picture, px, py)
+            n += 1
+            blue += bl > 150 and bl > r + 70
+    return blue / float(max(n, 1))
+
+
 def _header(b, name, cls):
     views = [v for v in b.find(text=name, cls=cls) if v.frame[1] < 100]
     assert len(views) == 1, "%d header controls called %s" % (len(views), name)
     return views[0]
 
 
+def _column_controls(b):
+    """The right column's controls, top to bottom: the buttons standing in a column under the
+    Outliner button's centre (12-06: Symmetry and Subdivision first in Sculpt Mode, where Search
+    was, then the dock's)."""
+    outliner = b.one(text="Outliner", cls="SKToggleButton")
+    mid = outliner.frame[0] + outliner.frame[2] / 2.0
+    out = [v for v in b.views() if v["vis"][2] > 0 and v.cls in COLUMN_CLASSES and v.text and
+           abs(v.frame[0] + v.frame[2] / 2.0 - mid) < 4.0 and v.frame[1] >= 100]
+    return sorted(out, key=lambda v: v.frame[1])
+
+
+COLUMN_CLASSES = ("SKButton", "SKToggleButton", "SHSymmetryButton")
+
+
+def _column(b, name, cls):
+    """Symmetry's or Subdivision's button: at the top of the right column since 12-06 (the user:
+    "in line with where the current search bar ... is"), no longer in the first row."""
+    def found():
+        views = [v for v in _column_controls(b) if v.text == name and v.cls == cls]
+        return views if len(views) == 1 else None
+    # (The mode shows its buttons a moment after it is entered.)
+    return b.wait_until(found, timeout=5.0, what="one right column control called %s" % name)[0]
+
+
 def _popover(b):
     """The Subdivision popover, opened if it is not: its controls by name."""
     if not b.find(ident="sculpt.subdivision"):
-        b.tap(_header(b, "Subdivision", "SKButton"))
+        b.tap(_column(b, "Subdivision", "SKButton"))
         b.wait_for(ident="sculpt.subdivision")
         time.sleep(0.5)
     pop = b.one(ident="sculpt.subdivision")
@@ -101,23 +177,27 @@ def _undo(b):
 
 def test_the_controls_show_in_sculpt_mode_only(b):
     b.reset()
-    for name, cls in (("Hardness", "SKNumberField"), ("Symmetry X", "SKToggleButton"),
-                      ("Subdivision", "SKButton")):
-        assert not [v for v in b.find(text=name, cls=cls) if v.frame[1] < 100], "%s shows in Object Mode" % name
+    for name, cls in (("Hardness", "SKNumberField"), SYMMETRY, ("Subdivision", "SKButton")):
+        assert not b.find(text=name, cls=cls), "%s shows in Object Mode" % name
     _mode(b, "Sculpt Mode", "SCULPT")
     order = [_header(b, n, c) for n, c in (
-        ("Radius", "SKNumberField"), ("Strength", "SKNumberField"), ("Hardness", "SKNumberField"),
-        ("Symmetry X", "SKToggleButton"), ("Symmetry Y", "SKToggleButton"),
-        ("Symmetry Z", "SKToggleButton"), ("Subdivision", "SKButton"))]
+        ("Radius", "SKNumberField"), ("Strength", "SKNumberField"), ("Hardness", "SKNumberField"))]
+    # Symmetry and Subdivision are no longer in the row (12-06: the right column's top).
+    for name, cls in (SYMMETRY, ("Subdivision", "SKButton")):
+        assert not [v for v in b.find(text=name, cls=cls) if v.frame[1] < 100], "%s is in the row" % name
+        _column(b, name, cls)
+    # (12-06: no Symmetry X / Y / Z in the row; the popover's Mirror row has them.)
+    xyz = [v for v in b.views() if v["vis"][2] > 0 and v.frame[1] < 100 and
+           (v.text in ("X", "Y", "Z") or (v.text or "").startswith("Symmetry "))]
+    assert not xyz, "X / Y / Z in the row: %r" % xyz
     xs = [v.frame[0] for v in order]
     assert xs == sorted(xs), "the controls are not in their order: %r" % xs
     assert all(v.reachable and v.shown_fully for v in order), "a control is cut off or covered"
     # Another paint mode keeps Radius and Strength and has none of the three (decision 33).
     _mode(b, "Vertex Paint", "PAINT_VERTEX")
     b.wait_for(timeout=10.0, text="Radius", cls="SKNumberField")
-    for name, cls in (("Hardness", "SKNumberField"), ("Symmetry X", "SKToggleButton"),
-                      ("Subdivision", "SKButton")):
-        assert not [v for v in b.find(text=name, cls=cls) if v.frame[1] < 100], "%s shows in Vertex Paint" % name
+    for name, cls in (("Hardness", "SKNumberField"), SYMMETRY, ("Subdivision", "SKButton")):
+        assert not b.find(text=name, cls=cls), "%s shows in Vertex Paint" % name
 
 
 # ---------------------------------------------------------------------------- hardness, symmetry
@@ -132,23 +212,70 @@ def test_hardness_is_the_brushs_own(b):
     assert _header(b, "Hardness", "SKNumberField").get("v") == "0.600"
 
 
-def test_symmetry_is_the_meshs_mirror(b):
+def test_symmetry_is_the_meshs_mirror_and_lights_its_button(b):
+    """A tap on the Symmetry button opens Blender's Symmetry popover; its Mirror X and Z set the
+    mesh's `use_mirror_x / z`, and the button is lit (its icon the accent blue in the app's
+    picture, its value "Mirror X, Z") while any is on, plain with none ("No mirror"). A change
+    from a script shows too. (Not Undo: in Sculpt Mode Blender pushes no undo step for a property
+    edit, `ed_undo.cc` `ED_undo_is_legacy_compatible_for_property`, so a mirror switched in the
+    popover is not an undo step, and Undo takes back the step before it, here entering Sculpt
+    Mode. The button reads the mesh at each refresh, as it does after any change.)"""
     _sculpt(b)
     assert b.py(MIRROR) == [False, False, False]
-    b.tap(_header(b, "Symmetry X", "SKToggleButton"))
+    symmetry = _symmetry(b)
+    assert symmetry.get("v") == "No mirror", symmetry
+    assert _blue_share(b, symmetry) < 0.01, "the Symmetry button is lit with no mirror"
+    b.tap(_mirror(b, "X"))
     b.wait_until(lambda: b.py(MIRROR) == [True, False, False], what="use_mirror_x on")
-    b.tap(_header(b, "Symmetry Z", "SKToggleButton"))
+    b.wait_until(lambda: _symmetry(b).get("v") == "Mirror X", what="the button saying Mirror X")
+    b.tap(_mirror(b, "Z"))
     b.wait_until(lambda: b.py(MIRROR) == [True, False, True], what="use_mirror_z on")
-    assert [_header(b, "Symmetry " + a, "SKToggleButton").get("v") for a in "XYZ"] == ["1", "0", "1"]
-    b.tap(_header(b, "Symmetry X", "SKToggleButton"))
-    b.wait_until(lambda: b.py(MIRROR) == [False, False, True], what="use_mirror_x off again")
-    # Set in the file: the toggles follow.
+    b.wait_until(lambda: _symmetry(b).get("v") == "Mirror X, Z", what="the button saying Mirror X, Z")
+    time.sleep(0.4)
+    assert _blue_share(b, _symmetry(b)) > 0.03, "the Symmetry button is not lit with X and Z on"
+    b.tap(_mirror(b, "X"))
+    b.tap(_mirror(b, "Z"))
+    b.wait_until(lambda: b.py(MIRROR) == [False, False, False], what="X and Z off again")
+    b.wait_until(lambda: _symmetry(b).get("v") == "No mirror", what="the button saying No mirror")
+    _close_symmetry(b)
+    time.sleep(0.4)
+    assert _blue_share(b, _symmetry(b)) < 0.01, "the Symmetry button is still lit with no mirror"
+    # Set in the file: the button follows.
     b.py("bpy.context.object.data.use_mirror_y = True")
-    b.wait_until(lambda: _header(b, "Symmetry Y", "SKToggleButton").get("v") == "1",
-                 what="Symmetry Y following Blender")
+    b.wait_until(lambda: _symmetry(b).get("v") == "Mirror Y", what="the button following Blender")
+    time.sleep(0.4)
+    assert _blue_share(b, _symmetry(b)) > 0.03, "the Symmetry button is not lit with Y on"
 
 
 # ---------------------------------------------------------------------------- the popover
+
+def test_subdivision_is_the_divide_icon_alone_and_says_its_level(b):
+    """The Subdivision button is the -=S=- style rail's Divide glyph alone (12-06, the user: "I
+    don't want the word subdivision. So just the icon of the divide symbol is what I want"): no
+    title, one icon square wide, an image drawn in it; VoiceOver hears "Subdivision" and the
+    level (none, then Level 1 of 1 after Subdivide); a tap opens the same popover."""
+    _sculpt(b)
+    button = _column(b, "Subdivision", "SKButton")
+    assert button.get("id") == "sculpt-subdivision", button
+    assert button.frame[2] < 45.0, "Subdivision is %d wide, not one icon" % button.frame[2]
+    texts = [v.get("t") for v in b.views() if v.get("t") and
+             all(abs(a - c) < 40 for a, c in zip(v.frame[:2], button.frame[:2])) and
+             button.frame[0] <= v.frame[0] + v.frame[2] / 2.0 <= button.frame[0] + button.frame[2]]
+    assert not texts, "words on the Subdivision button: %r" % texts
+    # An image drawn in it: light pixels on the row's dark glass.
+    picture = b.picture("sculpt_subdivision_icon")
+    scale = b.picture_scale(picture, b.one(cls="SHTouchLayoutView")["f"][2])
+    x, y, w, h = button.frame
+    light = sum(1 for py in range(int(y * scale), int((y + h) * scale), 2)
+                for px in range(int(x * scale), int((x + w) * scale), 2)
+                if sum(b.picture_rgb(picture, px, py)) > 450)
+    assert light > 10, "no icon drawn in the Subdivision button (%d light pixels)" % light
+    assert button.get("v") == "No subdivision", button
+    _press(b, "Subdivide", lambda: b.py(MULTIRES) == [1, 1, 0, 1], "Subdivide from the Divide button")
+    _close(b)
+    b.wait_until(lambda: _column(b, "Subdivision", "SKButton").get("v") == "Level 1 of 1",
+                 what="the button saying Level 1 of 1 (it says %r)" % _column(b, "Subdivision", "SKButton").get("v"))
+
 
 def test_without_a_modifier_only_subdivide_and_rebuild_can_be_used(b):
     _sculpt(b)
@@ -310,16 +437,16 @@ def test_rebuild_subdivisions_on_a_dense_mesh_and_on_a_plain_one(b):
 
 # ---------------------------------------------------------------------------- the row's width
 
-FIVE = (("Radius", "SKNumberField"), ("Strength", "SKNumberField"), ("Hardness", "SKNumberField"),
-        ("Symmetry X", "SKToggleButton"), ("Symmetry Y", "SKToggleButton"),
-        ("Symmetry Z", "SKToggleButton"), ("Subdivision", "SKButton"))
+# The paint group's controls that stay at every width (12-06: Symmetry X / Y / Z are gone, and
+# Symmetry and Subdivision stand in the right column, not the row).
+FIVE = (("Radius", "SKNumberField"), ("Strength", "SKNumberField"), ("Hardness", "SKNumberField"))
 PICTURES = os.path.expanduser("~/Developer/sharit_parallel/notes")
 
 
 def _row(b):
     """The first row's controls, left to right."""
     row = [v for v in b.views() if v["vis"][2] > 0 and 40 < v.frame[1] < 100 and
-           v.cls in ("SKNumberField", "SKToggleButton", "SKButton")]
+           v.cls in ("SKNumberField", "SKToggleButton", "SKButton", "SHSymmetryButton")]
     return sorted(row, key=lambda v: v.frame[0])
 
 
@@ -361,6 +488,9 @@ NAMES_IN_BLENDER = (
     "          T.VIEW3D_PT_shading.bl_label]\n")
 (VISIBILITY, SHOW_GIZMO, GIZMOS, SHOW_OVERLAYS, OVERLAYS, MODE_OVERLAYS, XRAY, SHADING_TYPES,
  SHADING) = range(9)
+# The names that are buttons of the unfolded row (-=S=- 12-05: Gizmos', Overlays' and Shading's
+# popovers open on their buttons' holds, with no buttons of their own; the folded menu has all).
+BUTTONS = [i for i in range(9) if i not in (GIZMOS, OVERLAYS, SHADING)]
 FOLDED = "view.display.folded"
 VIEW = ("import bpy\n"
         "a = max((a for a in bpy.context.screen.areas if a.type == 'VIEW_3D'), key=lambda a: a.width * a.height)\n"
@@ -414,20 +544,43 @@ def _display_menu(b):
 def _whole_display_group(b, width):
     assert not b.find(ident=FOLDED), "%d wide: the display group is folded" % width
     names = [v.text for v in _row(b)]
-    missing = [n for n in b.py(NAMES_IN_BLENDER) if n not in names]
+    all_names = b.py(NAMES_IN_BLENDER)
+    missing = [all_names[i] for i in BUTTONS if all_names[i] not in names]
     assert not missing, "%d wide: not in the display group: %r" % (width, missing)
+
+
+def _beside_popover(b):
+    """A point of the 3D view outside the open popover (12-06: a popover is as tall as its rows, so
+    Symmetry's reaches far down a short window, over the point the test used to tap)."""
+    boxes = [v.frame for v in b.find(cls="SKPopoverContainer")]
+    for fx, fy in ((0.3, 0.85), (0.85, 0.85), (0.1, 0.9), (0.9, 0.5), (0.1, 0.5)):
+        x, y = b.view3d_point(fx, fy)
+        if not any(bx - 8 <= x <= bx + bw + 8 and by - 8 <= y <= by + bh + 8 for bx, by, bw, bh in boxes):
+            return (x, y)
+    raise AssertionError("no point of the 3D view beside the popover %r" % boxes)
 
 
 def _wide(b, width, height):
     start = b.py(b._OBJC + "result = _sizes()")
     try:
         _at_width(b, width, height)
-        _five_hold(b, width)
+        row = _five_hold(b, width)
         _whole_display_group(b, width)
-        b.tap(_header(b, "Mode Options", "SKButton"))
-        b.wait_for(text="Symmetry", cls=ROW, timeout=5.0)
-        b.tap(b.view3d_point(0.3, 0.8))
-        b.wait_gone(cls=ROW)
+        names = [v.text for v in row]
+        assert "Symmetry" not in names and "Subdivision" not in names, names
+        if "Mode Options" in names:
+            # (Short of room: the mode's popovers folded, first of all that gives way. Symmetry is
+            # not among them: its button stands in the right column, 12-06.)
+            b.tap(_header(b, "Mode Options", "SKButton"))
+            b.wait_for(cls=ROW, timeout=5.0)
+            assert not b.find(text="Symmetry", cls=ROW), "Symmetry is also in Mode Options"
+            b.tap(b.view3d_point(0.3, 0.8))
+            b.wait_gone(cls=ROW)
+        # Symmetry's button at the right column's top opens its popover at every width.
+        b.tap(_column(b, "Symmetry", "SHSymmetryButton"))
+        b.wait_for(ident="VIEW3D_PT_sculpt_symmetry_for_topbar", cls="SKSection", timeout=5.0)
+        b.tap(_beside_popover(b))
+        b.wait_gone(ident="VIEW3D_PT_sculpt_symmetry_for_topbar", cls="SKSection")
         _picture(b, "sculpt_row_%d_wide" % width)
     finally:
         _restore(b, start)
@@ -443,19 +596,16 @@ def test_at_1194_wide_the_row_holds_the_five_and_the_whole_display_group(b):
 
 def _narrow(b, width, height, word):
     """The display group is one button; every item of the group is in its menu under its own
-    name and does there what its button does. `word`: Subdivision still shows as the word (at
-    834 the row is short even so, and it shows as the Multiresolution modifier's icon, the same
-    button with the same popover)."""
+    name and does there what its button does. Subdivision is its Divide icon alone at every width
+    (12-06); `word` False: its popover works from there too."""
     start = b.py(b._OBJC + "result = _sizes()")
     try:
         _at_width(b, width, height)
         _five_hold(b, width)
         assert len(b.find(ident=FOLDED)) == 1, "%d wide: the display group is not folded" % width
-        subdivision = _header(b, "Subdivision", "SKButton")
-        if word:
-            assert subdivision.frame[2] > 60.0, "%d wide: Subdivision is not the word (%d wide)" % (width, subdivision.frame[2])
-        else:
-            assert subdivision.frame[2] < 45.0, "%d wide: Subdivision is not the icon alone (%d wide)" % (width, subdivision.frame[2])
+        subdivision = _column(b, "Subdivision", "SKButton")
+        assert subdivision.frame[2] < 45.0, "%d wide: Subdivision is not the icon alone (%d wide)" % (width, subdivision.frame[2])
+        if not word:
             _picture(b, "sculpt_row_%d_wide" % width)
             # The same popover, and it works: Subdivide adds the modifier and a level.
             assert b.py(MULTIRES) == [0]
@@ -503,15 +653,24 @@ def _narrow(b, width, height, word):
         _restore(b, start)
 
 
-def test_at_1032_wide_the_display_group_folds_and_its_menu_does_all_it_did(b):
-    _narrow(b, 1032, 1032, word=True)
+def test_at_1032_wide_the_row_holds_the_five_and_the_whole_display_group(b):
+    """(12-06: without Symmetry X / Y / Z and the word Subdivision the row has 1032 points'
+    room for the whole display group; it folded here before.)"""
+    _wide(b, 1032, 1032)
 
 
-def test_at_834_wide_the_display_group_folds_and_its_menu_does_all_it_did(b):
-    _narrow(b, 834, 1032, word=False)
+def test_at_834_wide_the_row_holds_the_five_and_the_whole_display_group(b):
+    """(12-06: with Symmetry and Subdivision in the right column the row has 834 points' room for
+    the whole display group; it folded here before.)"""
+    _wide(b, 834, 1032)
 
 
-TRANSFORM = ("Transform Orientation", "Pivot Point", "Snap", "Snapping", "Proportional Editing")
+def test_at_744_wide_the_display_group_folds_and_its_menu_does_all_it_did(b):
+    """(744: the narrowest iPad's portrait width, where the row is short of room since 12-06.)"""
+    _narrow(b, 744, 1032, word=False)
+
+
+TRANSFORM = ("Transform Orientation", "Pivot Point", "Snap", "Proportional Editing")
 
 
 def test_object_mode_at_834_wide_covers_nothing(b):
@@ -525,7 +684,7 @@ def test_object_mode_at_834_wide_covers_nothing(b):
         time.sleep(1.5)
         row = _nothing_covered(b, 834)
         names = [v.text for v in row]
-        display = [n for i, n in enumerate(b.py(NAMES_IN_BLENDER)) if i != MODE_OVERLAYS]
+        display = [n for i, n in enumerate(b.py(NAMES_IN_BLENDER)) if i in BUTTONS and i != MODE_OVERLAYS]
         missing = [n for n in TRANSFORM + tuple(display) if n not in names]
         assert not missing, "not in Object Mode's row at 834: %r" % missing
         assert not b.find(ident=FOLDED), "the display group folded though the row has room"
@@ -533,36 +692,81 @@ def test_object_mode_at_834_wide_covers_nothing(b):
         _restore(b, start)
 
 
-def test_on_a_wide_window_the_symmetry_popover_stands_after_z(b):
-    """Where the row has room for all (1500 points here), the mode's popovers are unfolded and
-    Symmetry's button stands right after Z, as in Blender's own Sculpt Mode header; it opens
-    Blender's Symmetry popover."""
-    start = b.py(b._OBJC + "result = _sizes()")
-    try:
-        _at_width(b, 1500, 1032)
-        row = _row(b)
-        names = [v.text for v in row]
-        assert "Mode Options" not in names, "the mode's popovers are folded on a 1500 point window: %r" % names
-        z = names.index("Symmetry Z")
-        assert names[z + 1] == "Symmetry" and names[z + 2] == "Subdivision", names[z:z + 4]
-        cut = [v.text for v in row if not (v.reachable and v.shown_fully)]
-        assert not cut, "covered or cut off in the first row: %r" % cut
-        _picture(b, "sculpt_row_1500_wide")
-        b.tap(row[z + 1])
-        b.wait_for(ident="VIEW3D_PT_sculpt_symmetry_for_topbar", cls="SKSection", timeout=5.0)
-        b.tap(b.view3d_point(0.3, 0.85))
-        b.wait_gone(ident="VIEW3D_PT_sculpt_symmetry_for_topbar", cls="SKSection")
-    finally:
-        b.reset()
-        b.size_window(int(start[2]), int(start[3]))
+AREA_FRAME = ("result = [[a.x, a.y, a.width, a.height] for a in bpy.context.window.screen.areas "
+              "if a.type == %r]")
 
+
+def _area_frame(b, area_type):
+    """The dock editor's area in screen points (x, y from the top left, width, height), or None."""
+    b.views()
+    found = b.py(AREA_FRAME % area_type)
+    if not found:
+        return None
+    x, y, w, h = found[0]
+    left, top = b.region_point(x, y + h)
+    return (left, top, w / b.scale, h / b.scale)
+
+
+def _overlap(a, c):
+    return (a[0] < c[0] + c[2] - 1 and c[0] < a[0] + a[2] - 1 and
+            a[1] < c[1] + c[3] - 1 and c[1] < a[1] + a[3] - 1)
+
+
+def test_symmetry_and_subdivision_head_the_right_column_where_search_was(b):
+    """The user, 12-06: no Search in the right column ("the search bar is unnecessary"), and in
+    Sculpt Mode Symmetry and Subdivision "in line with where the current search bar ... is":
+    the column's first two controls, under the top row's view group, above the dock's buttons,
+    their popovers as before; the dock's editors open clear of them."""
+    b.reset()
+    # Layout (Object Mode): no Search; the column starts with the dock's Outliner.
+    assert not b.find(text="Search", cls="SKButton"), "a Search button in Object Mode"
+    first = _column_controls(b)
+    assert first and first[0].text == "Outliner", [v.text for v in first]
+    _mode(b, "Sculpt Mode", "SCULPT")
+    b.wait_for(timeout=10.0, text="Radius", cls="SKNumberField")
+    _column(b, "Symmetry", "SHSymmetryButton")
+    _column(b, "Subdivision", "SKButton")
+    assert not b.find(text="Search", cls="SKButton"), "a Search button in Sculpt Mode"
+    column = _column_controls(b)
+    names = [v.text for v in column]
+    assert names[:3] == ["Symmetry", "Subdivision", "Outliner"], names
+    top_row = [v for v in b.views() if v["vis"][2] > 0 and v.frame[1] < 100 and
+               v.cls in COLUMN_CLASSES + ("SKNumberField",)]
+    row_bottom = max(v.frame[1] + v.frame[3] for v in top_row)
+    assert column[0].frame[1] >= row_bottom, (column[0], row_bottom)
+    assert all(v.reachable and v.shown_fully for v in column[:3]), "covered or cut off: %r" % column[:3]
+    # The row no longer has them.
+    assert not [v for v in top_row if v.text in ("Symmetry", "Subdivision")], [v.text for v in top_row]
+    _picture(b, "sculpt_right_column")
+    # Their popovers, as before.
+    b.tap(_column(b, "Symmetry", "SHSymmetryButton"))
+    b.wait_for(ident="VIEW3D_PT_sculpt_symmetry_for_topbar", cls="SKSection", timeout=5.0)
+    b.tap(_beside_popover(b))
+    b.wait_gone(ident="VIEW3D_PT_sculpt_symmetry_for_topbar", cls="SKSection")
+    pop = _popover(b)
+    assert pop["Level"], pop
+    _close(b)
+    # The dock's editors open clear of them.
+    mine = [_column(b, "Symmetry", "SHSymmetryButton").frame, _column(b, "Subdivision", "SKButton").frame]
+    for name, area_type in (("Outliner", "OUTLINER"), ("Properties", "PROPERTIES")):
+        b.tap(b.one(text=name, cls="SKToggleButton"))
+        b.wait_until(lambda: (_area_frame(b, area_type) or (0, 0, 0, 0))[2] > 40, timeout=8.0,
+                     what="%s open" % name)
+        time.sleep(0.8)
+        frame = _area_frame(b, area_type)
+        hit = [f for f in mine if _overlap(frame, f)]
+        assert not hit, "%s %r over Symmetry / Subdivision %r" % (name, frame, hit)
+        after = [v.text for v in _column_controls(b)][:2]
+        assert after == ["Symmetry", "Subdivision"], after
+        b.tap(b.one(text=name, cls="SKToggleButton"))
+        time.sleep(0.8)
 
 
 def test_the_display_groups_buttons_have_blenders_names_as_the_folded_menus_rows(b):
     """Each of the nine unfolded buttons is named (for VoiceOver, and its tooltip) by Blender's own
     name for the thing, the same name the folded menu's row has (the master, 12-03): at 1376 wide
-    the row holds every one of them, by those names and in that order; at 1032 wide the folded
-    menu's rows are the same names."""
+    the row holds every one of them, by those names and in that order; at 744 wide (12-06: 834
+    has room for the whole group now) the folded menu's rows are the same names."""
     _sculpt(b)
     names = b.py(NAMES_IN_BLENDER)
     start = b.py(b._OBJC + "result = _sizes()")
@@ -570,12 +774,12 @@ def test_the_display_groups_buttons_have_blenders_names_as_the_folded_menus_rows
         _at_width(b, 1376, 1032)
         row = _row(b)
         found = []
-        for name in names:
+        for name in [names[i] for i in BUTTONS]:
             hits = [v for v in row if v.text == name]
             assert hits, "no button in the row is named %r: %r" % (name, [v.text for v in row])
             found.append(hits[0].frame[0])
-        assert found == sorted(found), "not in the group's order: %r" % list(zip(names, found))
-        _at_width(b, 1032, 1032)
+        assert found == sorted(found), "not in the group's order: %r" % list(zip([names[i] for i in BUTTONS], found))
+        _at_width(b, 744, 1032)
         menu = _display_menu(b)
         assert [v.text for v in menu] == names, ([v.text for v in menu], names)
         b.tap(b.view3d_point(0.3, 0.8))

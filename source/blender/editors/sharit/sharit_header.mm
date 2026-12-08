@@ -31,6 +31,7 @@
 #include "BKE_screen.hh"
 
 #include "BLI_listbase.hh"
+#include "BLI_sharit_dev_switch.hh"
 #include "BLI_string.hh"
 
 #include "BLT_translation.hh"
@@ -66,8 +67,6 @@
 #import "SKSearchList.h"
 
 namespace blender::ed::sharit {
-
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
 
 static NSString *ns(const std::string &s)
 {
@@ -184,9 +183,27 @@ static constexpr CGFloat k_id_max = 220.0;
   std::string _set;
   std::vector<SHHeaderItem> _items;
   NSMutableArray<SKGlassView *> *_groups;
-  wmWindow *_win;
-  ScrArea *_area;
-  ARegion *_region;
+  /** Its editor and that editor's main region, by name (F2): found again at each use. */
+  keys::Place _place;
+}
+
+/** The header's window, editor and region now; null when gone. Use at once. */
+- (wmWindow *)sk_win
+{
+  const std::optional<keys::PlaceFound> found = _place.resolve(door::context());
+  return found ? found->win : nullptr;
+}
+
+- (ScrArea *)sk_area
+{
+  const std::optional<keys::PlaceFound> found = _place.resolve(door::context());
+  return found ? found->area : nullptr;
+}
+
+- (ARegion *)sk_region
+{
+  const std::optional<keys::PlaceFound> found = _place.resolve(door::context());
+  return found ? found->region : nullptr;
 }
 
 - (instancetype)init
@@ -275,12 +292,15 @@ static void fix_size(UIView *v, const CGFloat w, const CGFloat h)
  * area went away meanwhile). */
 - (void)sk_edit:(std::function<void(bContext *C)>)fn
 {
-  wmWindow *win = _win;
-  ScrArea *area = _area;
-  enqueue_edit(nullptr, [win, area, fn](bContext *C) {
-    if (!area_alive(win, area)) {
+  const keys::Place place = _place;
+  enqueue_edit(nullptr, [place, fn](bContext *C) {
+    /* (By name: the editor may have gone, or another taken its address, by the time it runs.) */
+    const std::optional<keys::PlaceFound> found = place.resolve(C);
+    if (!found || found->area == nullptr) {
       return;
     }
+    wmWindow *win = found->win;
+    ScrArea *area = found->area;
     ARegion *region = BKE_area_find_region_type(area, RGN_TYPE_WINDOW);
     if (region == nullptr) {
       return;
@@ -376,12 +396,12 @@ static PointerRNA row_data(const Roots &roots, const PanelSetDesc &desc, const S
    * reference parameter as a reference). */
   const std::string path = path_arg;
   bContext *C = main_context();
-  if (C == nullptr || !area_alive(_win, _area)) {
+  if (C == nullptr || !area_alive([self sk_win], [self sk_area])) {
     return;
   }
   NSMutableArray<SKEnumItem *> *items = [NSMutableArray array];
   std::shared_ptr<const PanelSetDesc> desc = _desc;
-  in_region_context(C, _win, _area, _region, [&]() {
+  in_region_context(C, [self sk_win], [self sk_area], [self sk_region], [&]() {
     const Roots roots = roots_from_context(C);
     const Binding b = resolve_property(roots, row_data(roots, *desc, desc->sections[s]), path, -1);
     if (!b.valid()) {
@@ -421,9 +441,9 @@ static PointerRNA row_data(const Roots &roots, const PanelSetDesc &desc, const S
                   from:(UIView *)source
 {
   const CGFloat height = height_pt > 0 ? CGFloat(height_pt) : 400.0;
-  if (!set.empty() && !panel_set_get(set)->sections.empty() && area_alive(_win, _area) && _region) {
+  if (!set.empty() && !panel_set_get(set)->sections.empty() && area_alive([self sk_win], [self sk_area]) && [self sk_region]) {
     if (UIView *content = (__bridge_transfer UIView *)panel_popover_view_in(
-            set.c_str(), _win, _area, _region))
+            set.c_str(), [self sk_win], [self sk_area], [self sk_region]))
     {
       [SKPopover presentContent:content
                   preferredSize:CGSizeMake(340.0, height)
@@ -441,7 +461,7 @@ static PointerRNA row_data(const Roots &roots, const PanelSetDesc &desc, const S
 - (void)sk_idPicker:(int)s row:(int)r from:(UIView *)source
 {
   bContext *C = main_context();
-  if (C == nullptr || !area_alive(_win, _area)) {
+  if (C == nullptr || !area_alive([self sk_win], [self sk_area])) {
     return;
   }
   std::shared_ptr<const PanelSetDesc> desc = _desc;
@@ -450,7 +470,7 @@ static PointerRNA row_data(const Roots &roots, const PanelSetDesc &desc, const S
   NSString *current = nil;
   NSString *title = nil;
   std::string path, search, id_new;
-  in_region_context(C, _win, _area, _region, [&]() {
+  in_region_context(C, [self sk_win], [self sk_area], [self sk_region], [&]() {
     const Roots roots = roots_from_context(C);
     const PointerRNA data = row_data(roots, *desc, desc->sections[s]);
     const RowDesc *target = id_case(rd, RnaResolver(roots, data));
@@ -626,13 +646,13 @@ static void image_layer_set(bContext *C, const int which, const int value)
 - (void)sk_layerMenu:(int)which from:(UIView *)source
 {
   bContext *C = main_context();
-  if (C == nullptr || !area_alive(_win, _area)) {
+  if (C == nullptr || !area_alive([self sk_win], [self sk_area])) {
     return;
   }
   std::vector<std::pair<std::string, int>> entries;
   int current = -1;
   std::string title;
-  in_region_context(C, _win, _area, _region, [&]() {
+  in_region_context(C, [self sk_win], [self sk_area], [self sk_region], [&]() {
     image_layer_items(C, which, entries, &current, &title);
   });
   NSMutableArray<SKEnumItem *> *items = [NSMutableArray array];
@@ -674,13 +694,13 @@ static void image_layer_set(bContext *C, const int which, const int value)
 - (void)sk_menusFrom:(UIView *)source section:(int)s row:(int)r
 {
   bContext *C = main_context();
-  if (C == nullptr || !area_alive(_win, _area)) {
+  if (C == nullptr || !area_alive([self sk_win], [self sk_area])) {
     return;
   }
   std::shared_ptr<const PanelSetDesc> desc = _desc;
   const RowDesc &rd = desc->sections[s].rows[r];
   NSMutableArray<SKEnumItem *> *items = [NSMutableArray array];
-  in_region_context(C, _win, _area, _region, [&]() {
+  in_region_context(C, [self sk_win], [self sk_area], [self sk_region], [&]() {
     const Roots roots = roots_from_context(C);
     const RnaResolver res(roots, row_data(roots, *desc, desc->sections[s]));
     int i = 0;
@@ -1214,7 +1234,7 @@ static void refresh_toggle(bContext *C,
   if (space.empty() || !header_switch_on(space)) {
     return NO;
   }
-  if (area->spacetype == SPACE_ACTION && GPU_ios_dev_switch("touch_timeline_header_off_")) {
+  if (area->spacetype == SPACE_ACTION && SHARIT_DEV_SWITCH("touch_timeline_header_off_")) {
     return NO; /* (The Timeline's header: Blender's own, as agreed with the canvas's switch.) */
   }
   std::shared_ptr<const PanelSetDesc> desc = panel_set_get("header_" + space);
@@ -1222,9 +1242,7 @@ static void refresh_toggle(bContext *C,
   if (!desc || desc->sections.empty() || region == nullptr) {
     return NO;
   }
-  _win = win;
-  _area = area;
-  _region = region;
+  _place = keys::Place::of(win, area, region);
   if (desc != _desc) {
     [self sk_buildFrom:desc];
   }
@@ -1354,7 +1372,7 @@ static void refresh_toggle(bContext *C,
   NSArray<NSString *> *parts = [key componentsSeparatedByString:@"/"];
   bContext *C = main_context();
   if (parts.count < 2 || !_desc || C == nullptr || identifier.length == 0 ||
-      !area_alive(_win, _area))
+      !area_alive([self sk_win], [self sk_area]))
   {
     return NO;
   }
@@ -1369,7 +1387,7 @@ static void refresh_toggle(bContext *C,
     }
     bool found = false;
     int value = 0;
-    in_region_context(C, _win, _area, _region, [&]() {
+    in_region_context(C, [self sk_win], [self sk_area], [self sk_region], [&]() {
       const Roots roots = roots_from_context(C);
       const Binding b = resolve_property(roots, row_data(roots, *desc, sd), rd.prop, -1);
       if (!b.valid()) {

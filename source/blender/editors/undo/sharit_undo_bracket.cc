@@ -321,7 +321,7 @@ void ED_OT_sharit_undo_bracket(wmOperatorType *ot)
       {0, nullptr, 0, nullptr, nullptr},
   };
 
-  ot->name = "SHARiT Undo Bracket";
+  ot->name = "-=S=- Undo Bracket";
   ot->description =
       "Keep a device test's undo steps out of the undo history (development, internal use only)";
   ot->idname = "ED_OT_sharit_undo_bracket";

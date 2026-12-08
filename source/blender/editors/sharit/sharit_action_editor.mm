@@ -17,8 +17,7 @@
  * the redesign's (the agreed seam, 11-25: its native header bar; nothing of it inside this
  * region). The channels region is a native list (A1b, below).
  *
- * Off switches: `sharit_timeline_native_off_` (the Dope Sheet), `sharit_graph_native_off_` (the Graph
- * Editor and Drivers) ("on" brings Blender's drawing back). The Graph Editor's part is at the end.
+ * The Graph Editor's part is at the end.
  */
 
 #import <UIKit/UIKit.h>
@@ -80,7 +79,6 @@
 #include "sharit_editor_canvas.hh"
 #include "sharit_panel_bind.hh"
 
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
 
 namespace blender::ed::sharit {
 
@@ -397,8 +395,7 @@ static std::unique_ptr<CanvasClient> make_client(ScrArea &area, ARegion & /*regi
 
 static bool action_native(const bContext *C)
 {
-  return CTX_wm_space_action(C) != nullptr && frame_active() &&
-         !GPU_ios_dev_switch("sharit_timeline_native_off_");
+  return CTX_wm_space_action(C) != nullptr && frame_active();
 }
 
 bool action_region_draw(const bContext *C, ARegion *region)
@@ -533,8 +530,7 @@ static std::unique_ptr<CanvasClient> make_graph_client(ScrArea &area, ARegion & 
 
 static bool graph_native(const bContext *C)
 {
-  return CTX_wm_space_graph(C) != nullptr && frame_active() &&
-         !GPU_ios_dev_switch("sharit_graph_native_off_");
+  return CTX_wm_space_graph(C) != nullptr && frame_active();
 }
 
 bool graph_region_draw(const bContext *C, ARegion *region)
@@ -644,8 +640,7 @@ static std::unique_ptr<CanvasClient> make_nla_client(ScrArea &area, ARegion & /*
 
 static bool nla_native(const bContext *C)
 {
-  return CTX_wm_space_nla(C) != nullptr && frame_active() &&
-         !GPU_ios_dev_switch("sharit_nla_native_off_");
+  return CTX_wm_space_nla(C) != nullptr && frame_active();
 }
 
 bool nla_region_draw(const bContext *C, ARegion *region)

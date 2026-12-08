@@ -65,6 +65,7 @@
 
 #include "BLI_compiler_attrs.hh"
 #include "BLI_listbase_iterator.hh"
+#include "BLI_sharit_dev_switch.hh"
 #include "BLI_utildefines.hh"
 
 #include "MEM_guardedalloc.h"
@@ -177,7 +178,6 @@
 #  error "sharit_panels.mm must be compiled with -fobjc-arc"
 #endif
 
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
 extern "C" void GHOST_iosHaptic(int kind);
 extern "C" void GHOST_iosHapticSetPoint(void *view, double x, double y);
 extern "C" void GHOST_iosPerfWake();
@@ -257,10 +257,6 @@ using namespace blender::ed::sharit::panels_private;
 
 @end
 
-/** A multi-select enum (Blender's `PROP_ENUM_FLAG` drawn expanded: Snapping's Snap Target
- * elements) as Blender's column of buttons, each with its icon and name. A tap adds or removes
- * that item, as Shift-click does in Blender (the touch layout has no Shift; a plain click there
- * keeps only that item). Each toggle's tag is its item's bit. */
 /** Holds a direction's ball in a property row. The row takes its height from its control's
  * intrinsic size and a bare view has none: the ball's row was one row tall whatever the ball's
  * size, and the ball hung over the rows below it (found in a node's body, 11-23). In a plain set
@@ -343,11 +339,73 @@ using namespace blender::ed::sharit::panels_private;
 }
 @end
 
+/** A multi-select enum (Blender's `PROP_ENUM_FLAG` drawn expanded: Snapping's Snap Target
+ * elements) as Blender's column of buttons, each with its icon and name. A tap adds or removes
+ * that item, as Shift-click does in Blender (the touch layout has no Shift; a plain click there
+ * keeps only that item). Each toggle's tag is its item's bit.
+ *
+ * Its height is its toggles' and the gaps between them: the row takes its height from its
+ * control's intrinsic size, and a stack view has none (as #SHBallHolder's ball): the row was one
+ * line tall and every toggle was squeezed into it, over the next row (Snapping's Snap Target,
+ * the user's iPad, 12-05). The gap between two toggles makes each a whole touch target
+ * (`SKTheme.minimumHitSize`, Apple's 44 pt): a toggle is a control's height and widens its hit
+ * area to 44 pt; nearer together, two toggles' hit areas overlapped and a finger near an edge got
+ * the next one (as #SHFieldWithToggles found). */
 @interface SHEnumFlagList : UIStackView
 @property(nonatomic, copy) NSArray<SKToggleButton *> *toggles;
 @end
 
 @implementation SHEnumFlagList
+- (instancetype)initWithFrame:(CGRect)frame
+{
+  self = [super initWithFrame:frame];
+  if (self) {
+    /* (The toggles' height follows the kit's scale and the text size.) */
+    [self sk_registerForKitTraitChanges:@selector(invalidateIntrinsicContentSize)];
+  }
+  return self;
+}
+
+/** The gap that makes each toggle a whole touch target. */
+- (CGFloat)sk_gap
+{
+  CGFloat tallest = 0.0;
+  for (UIView *t in self.arrangedSubviews) {
+    tallest = MAX(tallest, t.intrinsicContentSize.height);
+  }
+  return MAX(4.0, SKTheme.minimumHitSize - tallest);
+}
+
+- (CGSize)intrinsicContentSize
+{
+  CGFloat h = 0.0;
+  NSInteger shown = 0;
+  for (UIView *t in self.arrangedSubviews) {
+    if (!t.hidden) {
+      h += t.intrinsicContentSize.height;
+      shown++;
+    }
+  }
+  if (shown > 1) {
+    h += [self sk_gap] * CGFloat(shown - 1);
+  }
+  return CGSizeMake(UIViewNoIntrinsicMetric, h);
+}
+
+- (void)layoutSubviews
+{
+  const CGFloat gap = [self sk_gap];
+  if (self.spacing != gap) {
+    self.spacing = gap;
+  }
+  [super layoutSubviews];
+}
+
+- (void)setToggles:(NSArray<SKToggleButton *> *)toggles
+{
+  _toggles = [toggles copy];
+  [self invalidateIntrinsicContentSize];
+}
 @end
 
 /* -------------------------------------------------------------------- */
@@ -477,7 +535,12 @@ static NSArray<NSArray *> *icon_view_items(const PropInfo &info)
 /** An enum's items as a strip of thumbnails with their names (Blender's `template_icon_view`,
  * whose grid opens from one big preview; here the strip scrolls sideways inside the panel, the
  * chosen one selected and scrolled into view): a tap picks that item. Thumbnails come from
- * #icon_preview_request, a placeholder while they're made. */
+ * #icon_preview_request, a placeholder while they're made.
+ *
+ * Its height is a whole tile's (a square thumbnail and its name): the row takes its height from
+ * its control's intrinsic size, and this view had none (its own height constraint lost to the
+ * row's), so the row was one line tall and each sphere showed as a thin slice (Viewport
+ * Shading's HDRIs, MatCaps and studio lights, the user's iPad, 12-06; as #SHEnumFlagList). */
 @interface SHIconViewStrip : UIView <UICollectionViewDataSource, UICollectionViewDelegate>
 /** Each item: identifier, name, icon id. */
 @property(nonatomic, copy) NSArray<NSArray *> *items;
@@ -515,10 +578,24 @@ static NSArray<NSArray *> *icon_view_items(const PropInfo &info)
       [_grid.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
       [_grid.topAnchor constraintEqualToAnchor:self.topAnchor],
       [_grid.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
-      [self.heightAnchor constraintEqualToConstant:tile.height + 4.0],
     ]];
+    /* (The tile follows the kit's scale and the text size.) */
+    [self sk_registerForKitTraitChanges:@selector(sk_tileChanged)];
   }
   return self;
+}
+
+- (CGSize)intrinsicContentSize
+{
+  const CGSize tile = [SKPreviewTile tileSizeForTraits:self.traitCollection];
+  return CGSizeMake(UIViewNoIntrinsicMetric, tile.height + 4.0);
+}
+
+- (void)sk_tileChanged
+{
+  ((UICollectionViewFlowLayout *)_grid.collectionViewLayout).itemSize =
+      [SKPreviewTile tileSizeForTraits:self.traitCollection];
+  [self invalidateIntrinsicContentSize];
 }
 
 - (void)setItems:(NSArray<NSArray *> *)items
@@ -1973,6 +2050,8 @@ static void host_msg_notify(bContext * /*C*/,
   std::vector<std::string> _blender_panels_built;
   /** While building an `each` section: its context pointer name. */
   std::string _building_each_context;
+  /** The item's index of the `each` section being built (-1: none): `"@each_index"`. */
+  int _building_each_index;
   /** Rows the automatic layout generated, owned here so live rows never outlive them. */
   std::vector<std::unique_ptr<RowDesc>> _auto_descs;
   /** #g_data_generation at the last refresh (see #sk_undoReloaded). */
@@ -2243,6 +2322,9 @@ struct VisibleSection {
   PointerRNA data;
   /** An `each` section's item name (its title). */
   std::string item_title;
+  /** An `each` section's item's place in its collection (-1: not an item): an operator row's
+   * `"@each_index"` value (`preferences.script_directory_remove`'s `index`). */
+  int item_index = -1;
   /** The `each` item this section (or its parent) shows, for its own open state. */
   std::string item_key;
   /** Each shown row's "active" state now: part of the signature, so a setting that greys out
@@ -2293,7 +2375,8 @@ static void collect_visible(const Roots &roots,
       }
       RNA_property_collection_end(&iter);
     }
-    for (PointerRNA &item : items) {
+    for (int item_index = 0; item_index < int(items.size()); item_index++) {
+      PointerRNA &item = items[item_index];
       RnaResolver resolver(roots, item);
       if (!section.when.evaluate(resolver)) {
         continue;
@@ -2301,6 +2384,7 @@ static void collect_visible(const Roots &roots,
       VisibleSection vs;
       vs.desc = &section;
       vs.data = item;
+      vs.item_index = item_index;
       char name_buf[256];
       int name_len = 0;
       if (char *name = RNA_struct_name_get_alloc(
@@ -2632,6 +2716,42 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
   [self layoutIfNeeded];
   [_stack layoutIfNeeded];
   return _stack.scrollView.contentSize.height;
+}
+
+/**
+ * A popover of this host fits its content's height (-=S=- 12-06, the user's iPad: Texture
+ * Paint's Symmetry popover stood far taller than its one row, Sculpt's clipped Symmetrize behind
+ * a small scroll, both at a fixed height): the popover is as tall as the sections and the host's
+ * margins around them, up to what the window allows (`SKPopover` clamps to its usable height),
+ * and the list scrolls only beyond that. On the first layout (as the popover opens) at once; after
+ * a refresh that changed the rows (`popover_hosts_tick`) the popover follows, animated.
+ */
+- (void)sk_fitPopoverAnimated:(BOOL)animated
+{
+  if (SKPopover.currentContent != self) {
+    return;
+  }
+  /* (A number pad laid over the rows in the same popover, `SKNumberPad`, sets the popover's
+   * size itself and gives the rows' back when it goes: not while it shows.) */
+  if (self.accessibilityElementsHidden || self.window == nil) {
+    return;
+  }
+  UIScrollView *scroll = _stack.scrollView;
+  [_stack layoutIfNeeded];
+  const UIEdgeInsets inset = scroll.adjustedContentInset;
+  const CGFloat chrome = self.bounds.size.height -
+                         [scroll convertRect:scroll.bounds toView:self].size.height;
+  const CGFloat height = ceil(scroll.contentSize.height + inset.top + inset.bottom + chrome);
+  const CGSize now = SKPopover.currentPreferredSize;
+  if (height > 1.0 && fabs(now.height - height) > 1.0) {
+    [SKPopover setCurrentPreferredSize:CGSizeMake(now.width, height) animated:animated];
+  }
+}
+
+- (void)layoutSubviews
+{
+  [super layoutSubviews];
+  [self sk_fitPopoverAnimated:NO];
 }
 
 - (void)refreshWithContext:(bContext *)C
@@ -2974,10 +3094,16 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
   RnaResolver resolver(roots, vs.data);
   std::string heading_shown;
   const std::string prev_each_context = _building_each_context;
+  const int prev_each_index = _building_each_index;
   /* A sub-section of an item keeps the item's context name (its operators act on that item, as
    * Blender's sub-panels do). */
   if (!sd.each_context.empty() || !subsection) {
     _building_each_context = sd.each_context;
+    _building_each_index = vs.item_index;
+  }
+  /* An item's own index, with or without a context name (Script Directories have none). */
+  if (vs.item_index >= 0) {
+    _building_each_index = vs.item_index;
   }
   for (int i : vs.rows) {
     const RowDesc &rd = sd.rows[i];
@@ -3010,6 +3136,7 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
     }
   }
   _building_each_context = prev_each_context;
+  _building_each_index = prev_each_index;
   return section;
 }
 
@@ -3655,7 +3782,6 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
     case ValueKind::EnumFlag: {
       SHEnumFlagList *list = [[SHEnumFlagList alloc] init];
       list.axis = UILayoutConstraintAxisVertical;
-      list.spacing = 4.0;
       list.accessibilityLabel = label ?: ns(info.name);
       NSMutableArray<SKToggleButton *> *toggles = [NSMutableArray array];
       __weak SHPanelHost *weak_self = self;
@@ -4697,7 +4823,32 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
   /* (Its operator, for the checks' press: an operator row isn't one of the host's live rows.) */
   button.accessibilityIdentifier = ns("op:" + rd.op);
   const std::string idname = rd.op;
-  const auto props = rd.op_props;
+  /* -=S=- (12-06): a value "@each_index" is the `each` item's place in its collection (Blender's
+   * `operator(...).index = i` in a loop over the items). */
+  auto props = rd.op_props;
+  for (auto &prop : props) {
+    if (prop.second == "@each_index" || prop.second == "'@each_index'" ||
+        prop.second == "\"@each_index\"")
+    {
+      prop.second = std::to_string(std::max(_building_each_index, 0));
+    }
+    /* "@data:<name>": a number of the row's data (Blender's `props.index = studio_light.index`
+     * in a loop over the items: the item's own index, not its place). */
+    std::string value = prop.second;
+    if (value.size() > 2 && (value.front() == '\'' || value.front() == '"')) {
+      value = value.substr(1, value.size() - 2);
+    }
+    if (StringRef(value).startswith("@data:")) {
+      PointerRNA owner = data;
+      PropertyRNA *p = owner.data ? RNA_struct_find_property(&owner, value.c_str() + 6) : nullptr;
+      if (p && RNA_property_type(p) == PROP_INT) {
+        prop.second = std::to_string(RNA_property_int_get(&owner, p));
+      }
+      else if (p && RNA_property_type(p) == PROP_BOOLEAN) {
+        prop.second = RNA_property_boolean_get(&owner, p) ? "True" : "False";
+      }
+    }
+  }
   /* An `each` section's operators act on its item (Blender's `context_pointer_set`); a row's own
    * context pointer (`op_context`: `edit_image=image`) is the data-block its path names. */
   OpTarget target = op_target(data, context_name);
@@ -4821,6 +4972,12 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
   }
   if (rd.prop == "texture_user") {
     [section addRow:[self sk_textureUserRow]];
+    return;
+  }
+  if (rd.prop == "gamepad_status") {
+    /* Preferences > Navigation > Gamepad: the controller and its battery (live, its own view:
+     * `sharit_gamepad_status.mm`). */
+    [section addRow:gamepad_status_live_view()];
     return;
   }
   std::vector<std::string> paths;
@@ -5057,6 +5214,33 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
       return;
     }
   }
+  else if (rd.prop == "theme") {
+    /* -=S=- (12-07, Preferences > Themes): a theme struct's settings as Blender's generated
+     * theme panels draw them (`space_userpref.py`, `PreferenceThemeSpacePanel._theme_generic`):
+     * every property but `rna_type` and the pointers (those are sub-panels), grouped by
+     * (type, subtype) in that order, each group in the struct's own order. */
+    std::vector<std::pair<std::string, std::string>> sorted; /* (type/subtype key, path) */
+    RNA_STRUCT_BEGIN (&rows_data, prop) {
+      const PropertyType type = RNA_property_type(prop);
+      if ((RNA_property_flag(prop) & PROP_HIDDEN) ||
+          STREQ(RNA_property_identifier(prop), "rna_type") ||
+          ELEM(type, PROP_POINTER, PROP_COLLECTION))
+      {
+        continue;
+      }
+      const char *type_id = "", *subtype_id = "";
+      RNA_enum_identifier(rna_enum_property_type_items, type, &type_id);
+      RNA_enum_identifier(rna_enum_property_subtype_items, RNA_property_subtype(prop), &subtype_id);
+      sorted.emplace_back(std::string(type_id) + "\x1f" + subtype_id, RNA_property_identifier(prop));
+    }
+    RNA_STRUCT_END;
+    std::stable_sort(sorted.begin(), sorted.end(), [](const auto &a, const auto &b) {
+      return a.first < b.first;
+    });
+    for (const auto &entry : sorted) {
+      paths.push_back(entry.second);
+    }
+  }
   else {
     PointerRNA ptr = resolve_data(roots, rd.prop);
     if (ptr.data == nullptr) {
@@ -5154,7 +5338,8 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
     return sub;
   };
   const bool relative = rd.prop.empty() ||
-                        ELEM(rd.prop, "custom", "nodes_inputs", "compositor_inputs", "last_operator");
+                        ELEM(rd.prop, "custom", "nodes_inputs", "compositor_inputs", "last_operator",
+                             "theme");
   /* Adjust Last Operation: its settings are laid out where the operator ran, as Blender's redo
    * panel draws in that area, so an enum's item function gets that context (the active object's
    * modifier types, the editor's own choices). */
@@ -7910,7 +8095,7 @@ static bool switch_on()
 {
   if (@available(iOS 26.0, *)) {
     /* Native by default in Classic Touch's frame; elsewhere only by the development switch. */
-    return frame_active() || GPU_ios_dev_switch("sharit_panels_");
+    return frame_active() || SHARIT_DEV_SWITCH("sharit_panels_");
   }
   return false;
 }
@@ -8923,6 +9108,7 @@ static void popover_hosts_tick(bContext *C)
     with_region_context(C, host.wmWin, host.area, host.region, [&]() {
       [host refreshWithContext:C];
     });
+    [host sk_fitPopoverAnimated:YES];
   }
 }
 

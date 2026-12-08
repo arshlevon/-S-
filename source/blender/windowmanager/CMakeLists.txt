@@ -26,6 +26,7 @@ set(SRC
   intern/wm_draw.cc
   intern/wm_sharit_frame.cc
   intern/wm_sharit_dock_glass.cc
+  intern/wm_sharit_open_document.cc
   intern/wm_event_query.cc
   intern/wm_event_system.cc
   intern/wm_files.cc

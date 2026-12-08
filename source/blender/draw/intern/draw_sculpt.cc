@@ -35,7 +35,7 @@
 
 #ifdef WITH_APPLE_CROSSPLATFORM
 /* Development switches (`mtl_ios_shader_stats.mm`). */
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
+#include "BLI_sharit_dev_switch.hh"
 #endif
 
 namespace blender::draw {
@@ -140,7 +140,7 @@ static std::optional<pbvh::DrawCache::BackfaceCull> backface_cull_get(const Obje
   const RegionView3D *rv3d = drwctx->rv3d;
   if (v3d == nullptr || rv3d == nullptr || v3d->shading.type != OB_SOLID ||
       (v3d->shading.flag & V3D_SHADING_XRAY) || (rv3d->rflag & RV3D_CLIPPING) ||
-      GPU_ios_dev_switch("backface_cull_off_"))
+      SHARIT_DEV_SWITCH("backface_cull_off_"))
   {
     return std::nullopt;
   }
@@ -259,7 +259,7 @@ static Vector<SculptBatch> sculpt_batches_get_ex(const Object *ob,
 #ifdef WITH_APPLE_CROSSPLATFORM
   /* Also the benchmarks' forced navigation (`DRWContext::is_navigating`), but not painting. */
   const bool navigating = rv3d && ((rv3d->rflag & RV3D_NAVIGATING) ||
-                                   GPU_ios_dev_switch("force_navigating_") ||
+                                   SHARIT_DEV_SWITCH("force_navigating_") ||
                                    sharit_view_motion_moved(rv3d));
 #else
   const bool navigating = rv3d && (rv3d->rflag & RV3D_NAVIGATING);
@@ -375,7 +375,7 @@ static Vector<SculptBatch> sculpt_batches_get_ex(const Object *ob,
      * one level coarser, also while sculpting (`lod_off_` switch to compare). */
     const SubdivCCG *subdiv_ccg = ob->runtime->sculpt_session->subdiv_ccg;
     if (!fast_mode && rv3d && rv3d->pixsize > 0.0f && pbvh->type() == bke::pbvh::Type::Grids &&
-        subdiv_ccg && subdiv_ccg->level >= 7 && !GPU_ios_dev_switch("lod_off_"))
+        subdiv_ccg && subdiv_ccg->level >= 7 && !SHARIT_DEV_SWITCH("lod_off_"))
     {
       const Array<float> quad_pixels = grids_node_quad_pixels(*ob, *pbvh, *rv3d, visible_nodes);
       lod_batches = draw_data.ensure_tris_batches_lod(

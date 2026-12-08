@@ -46,6 +46,36 @@
 
 @end
 
+static NSDictionary<NSString *, NSString *> *g_spoken_names = nil;
+
+@implementation SKSpokenNames
+
++ (NSDictionary<NSString *, NSString *> *)names
+{
+  return g_spoken_names ?: @{};
+}
+
++ (void)setNames:(NSDictionary<NSString *, NSString *> *)names
+{
+  g_spoken_names = [names copy];
+}
+
+@end
+
+NSString *SKSpoken(NSString *text)
+{
+  if (text.length == 0 || g_spoken_names.count == 0) {
+    return text;
+  }
+  NSString *out = text;
+  for (NSString *written in g_spoken_names) {
+    if ([out containsString:written]) {
+      out = [out stringByReplacingOccurrencesOfString:written withString:g_spoken_names[written]];
+    }
+  }
+  return out;
+}
+
 static SKIconProvider g_icon_provider = nil;
 
 @implementation SKIcons
@@ -105,11 +135,11 @@ static SKIconProvider g_icon_provider = nil;
       [missing addObject:name];
       NSLog(@"sharit_kit: no icon '%@'", name);
     }
-    image = [self symbol:@"questionmark.square.dashed" size:point_size];
+    /* The stand-in is not kept: asked again (the provider installed since, as for a sheet shown
+     * at the launch), the icon itself may come. */
+    return [self symbol:@"questionmark.square.dashed" size:point_size];
   }
-  if (image) {
-    [cache setObject:image forKey:key];
-  }
+  [cache setObject:image forKey:key];
   return image;
 }
 

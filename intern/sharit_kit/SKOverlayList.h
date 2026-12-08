@@ -71,6 +71,10 @@ typedef NS_ENUM(NSInteger, SKOverlayRowKind) {
  * and once when it leaves. The system's hover recognizer calls it; so does the test bench,
  * which cannot make a hover event. */
 - (void)hoverAtPoint:(CGPoint)point active:(BOOL)active;
+/** A row's context menu is asked for (-=S=- 12-07): a finger resting still on a selectable
+ * row for #SKOverlayListContextHold (iPadOS's own context-menu timing; that release picks
+ * nothing), or VoiceOver's "Options" action on the row. Nil: no context menus. */
+@property(nonatomic, nullable, copy) void (^onContext)(SKOverlayRow *row, NSInteger index);
 /** Called on a pick (tap, release after a drag, Return). */
 @property(nonatomic, nullable, copy) void (^onPick)(SKOverlayRow *row, NSInteger index);
 

@@ -167,9 +167,8 @@ template<typename Container> void drop_gone_places(Container &container)
 /**
  * A part of the native node editors that comes with the canvas (on wherever the canvas
  * is): "layout_native" (Blender's layout done natively), "bodies" (the
- * live rows on the nodes), "input_rows" (the inputs' value rows), "inspector" (the popover). Each
- * can be turned off alone for comparison pictures with the development file
- * `sharit_nodes_<part>_off_<ms>`.
+ * live rows on the nodes), "input_rows" (the inputs' value rows), "inspector" (the popover). All
+ * are on (their development switches off are gone with F6, 12-05).
  */
 bool node_part_on(const char *part);
 

@@ -162,23 +162,49 @@ def _every_brush_takes_a_stroke(b, style):
     names = s.brush_names(b)
     assert len(names) > 30, "the essentials library lists only %r" % (names,)
     nothing = []
+    opened = []
     for i, name in enumerate(names):
         s.brush(b, name)
         kind = b.py("result = bpy.context.tool_settings.sculpt.brush.sculpt_brush_type\n")
         s.snap(b)
+        steps = s.undo_steps(b)
         z = 0.5 - 1.0 * ((i % 6) / 5.0)
         x = -0.5 + 0.25 * ((i // 6) % 4)
         try:
             s.stroke(b, (x, z), (x + 0.3, z + 0.05), ms=450, pressure=1.0, rest=0.4)
             d = s.diff(b)
+            # (What the stroke used, for a stroke that changed nothing: the brush and the tool.)
+            after = b.py("_s = bpy.context.tool_settings.sculpt\n"
+                         "_t = bpy.context.workspace.tools.from_space_view3d_mode('SCULPT', create=False)\n"
+                         "result = [_s.brush.name, _t.idname if _t else None]\n")
         except Exception as e:
             raise type(e)("with the brush %r: %s" % (name, e))
+        # Each brush on the ball as it was (12-07): the strokes' places repeat every 24 brushes,
+        # and what an earlier one left there (Mask's mask, Face Set Paint's face sets) kept later
+        # strokes from changing anything. One Undo, as a person's, takes the stroke back (only a
+        # stroke that recorded a step: an Undo past it would take the brush before it back too).
+        if s.undo_steps(b) != steps:
+            b.py("bpy.ops.ed.undo()")
+            b.wait_until(lambda: s.undo_steps(b) == steps, timeout=5.0,
+                         what="the Undo after %r" % name)
+        # A stroke must leave no popup open (the master, 12-07): Erase / Smear Multires
+        # Displacement's error ("Only supported in multiresolution mode", Blender's
+        # `popup_menu_reports` at the pointer) stayed open in Touch as a native menu popover and
+        # took the next strokes. Recorded as a fault, then closed with a tap elsewhere (as a
+        # person would) so one fault doesn't spoil the brushes after it.
+        popups = [v for v in b.views() if v.cls in b.POPUP_CLASSES]
+        if popups:
+            opened.append((name, sorted({t.text for v in popups for t in b.find(inside=v) if t.text})[:4]))
+            b.tap(b.view3d_point(0.92, 0.9))
+            b.wait_until(lambda: not [v for v in b.views() if v.cls in b.POPUP_CLASSES],
+                         timeout=5.0, what="the report after %r closing" % name)
         if (name in NEEDS or kind in NEEDS_TYPES or name in PAINTING or name in NOT_ASKED or
                 kind in NOT_ASKED_TYPES):
             continue
         if d["moved"] == 0 and d["masked"] == 0:
-            nothing.append(name)
+            nothing.append((name, kind, after))
     assert b.py("result = bpy.context.mode") == "SCULPT"
+    assert not opened, "strokes that left a popup open: %r" % (opened,)
     assert not nothing, "strokes that changed nothing: %r" % (nothing,)
 
 
@@ -207,6 +233,69 @@ def _undo_and_redo_go_one_stroke_at_a_time(b, style):
     s.redo(b, style)
     b.wait_until(lambda: s.diff(b, "start")["moved"] == two["moved"],
                  what="Redo bringing the second stroke back")
+
+
+@_both
+def _undo_after_a_script_entered_sculpt_mode_takes_the_stroke_back(b, style):
+    """A script sets the scene up and enters Sculpt Mode without recording undo steps (as an
+    add-on or the iPad round script does: a script's operators push none, and Blender's own "enter
+    Sculpt Mode" step is skipped inside the script's call). The person's first stroke and Undo then
+    go back past a mode change the history never recorded: the app must not crash (reported 11-30),
+    and the stroke must be gone, as in Blender (back to the stroke's start, or to the file's step
+    before the script)."""
+    s.run(b, "_o = _ob()\n_m = _o.modifiers.new('s', 'SUBSURF')\n_m.levels = 6\n"
+             "bpy.ops.object.modifier_apply(modifier=_m.name)\n" + s.FRONT_VIEW % 7.0)
+    b.py("bpy.ops.object.mode_set(mode='SCULPT')")
+    b.wait_until(lambda: b.py("result = bpy.context.mode") == "SCULPT", what="Sculpt Mode")
+    time.sleep(0.4)
+    s.brush(b, "Draw")
+    steps_before = s.undo_steps(b)
+    s.snap(b, "start")
+    s.stroke(b, (-0.3, 0.0), (0.3, 0.0))
+    one = s.diff(b, "start")
+    assert one["moved"] > 20, one
+    s.undo(b, style)
+    time.sleep(1.0)
+    after = b.py("_o = bpy.context.view_layer.objects.active\n"
+                 "result = [bpy.context.mode, len(_o.data.vertices) if _o else None]")
+    if after[1] == 6 * 4 ** 6 + 2:
+        assert s.diff(b, "start")["moved"] == 0, "Undo left the stroke (history %r)" % steps_before
+    else:
+        assert after[1] == 8, "Undo went somewhere else: %r (history %r)" % (after, steps_before)
+
+
+@_both
+def _undo_past_dynamic_topology_a_script_turned_on(b, style):
+    """As above, with dynamic topology turned on by the script after entering Sculpt Mode (it
+    records its own step): the person's stroke, then Undo twice, back past dynamic topology and the
+    unrecorded mode change to the file's step. The app must not crash, and the cube must come back
+    as the file has it (or the ball, as the script left it, without the stroke)."""
+    s.run(b, "_o = _ob()\n_m = _o.modifiers.new('s', 'SUBSURF')\n_m.levels = 4\n"
+             "bpy.ops.object.modifier_apply(modifier=_m.name)\n" + s.FRONT_VIEW % 7.0)
+    b.py("bpy.ops.object.mode_set(mode='SCULPT')")
+    b.wait_until(lambda: b.py("result = bpy.context.mode") == "SCULPT", what="Sculpt Mode")
+    b.py("bpy.ops.sculpt.dynamic_topology_toggle()")
+    b.wait_until(lambda: b.py("result = bool(bpy.context.object.use_dynamic_topology_sculpting)"),
+                 what="dynamic topology on")
+    time.sleep(0.4)
+    s.brush(b, "Draw")
+    steps_before = s.undo_steps(b)
+    s.snap(b, "start")
+    s.stroke(b, (-0.3, 0.0), (0.3, 0.0))
+    # (With dynamic topology the stroke is in the BMesh, not the mesh, until it is written back:
+    # the stroke shows as its step.)
+    steps = s.undo_steps(b)
+    assert len(steps) == len(steps_before) + 1, (steps_before, steps)
+    s.undo(b, style)
+    time.sleep(1.0)
+    s.undo(b, style)
+    time.sleep(1.0)
+    after = b.py("_o = bpy.context.view_layer.objects.active\n"
+                 "result = [bpy.context.mode, len(_o.data.vertices) if _o else None]")
+    if after[1] == 6 * 4 ** 4 + 2:
+        assert s.diff(b, "start")["moved"] == 0, "Undo left the stroke (history %r)" % steps_before
+    else:
+        assert after[1] == 8, "Undo went somewhere else: %r (history %r)" % (after, steps_before)
 
 
 # ---------------------------------------------------------------------- radius and strength
@@ -633,13 +722,24 @@ test_a_view_moved_by_a_script_in_object_mode_is_blenders_touch.style = s.TOUCH
 # ---------------------------------------------------------------------- symmetry, switched on
 
 def _mirror_x_on(b, style):
-    """Symmetry in X switched on as the interface does it: Touch's Symmetry X toggle in the top
-    row (as Blender's own Sculpt Mode header has it; the rest of Symmetry is the popover beside
-    Z, or in Mode Options when the row is narrow); the SHARiT style's Symmetry menu, its X."""
+    """Symmetry in X switched on as the interface does it: in Touch, the Symmetry button (12-06:
+    the row's X / Y / Z toggles are gone, and the button stands at the top of the right column)
+    and its popover's Mirror X (Blender's `VIEW3D_PT_sculpt_symmetry_for_topbar`); the SHARiT
+    style's Symmetry menu, its X."""
     if style == s.TOUCH:
-        row = [v for v in b.find(text="Symmetry X", cls="SKToggleButton") if v.frame[1] < 100]
-        assert len(row) == 1, "%d Symmetry X toggles in the top row" % len(row)
+        pop = "VIEW3D_PT_sculpt_symmetry_for_topbar"
+        row = b.find(text="Symmetry", cls="SHSymmetryButton")
+        assert len(row) == 1, "%d Symmetry buttons" % len(row)
         b.tap(row[0])
+        b.wait_for(ident=pop, cls="SKSection", timeout=5.0)
+        time.sleep(0.5)
+        xs = sorted((v for v in b.find(text="X", inside=b.one(ident=pop, cls="SKSection"))
+                     if v.cls.endswith("Button")), key=lambda v: v.frame[1])
+        b.tap(xs[0])
+        b.wait_until(lambda: b.py("result = bpy.context.object.data.use_mirror_x"),
+                     what="Mirror X on")
+        b.tap(b.view3d_point(0.3, 0.85))
+        b.wait_gone(ident=pop, cls="SKSection")
     else:
         b.system_menu(b.one(text="Symmetry", cls="UIButton"), pick="X")
     time.sleep(0.4)
@@ -884,18 +984,14 @@ def _reconstruct_on_a_dense_mesh_is_one_undo_step(b, style):
 
 
 def _sculpt_mode_by_the_interface(b, style):
-    """Sculpt Mode entered as a person enters it: Touch's Mode list; the SHARiT style's
-    workspace button ("Sculpt": UIKit's own menu, `bench.system_menu`)."""
+    """Sculpt Mode entered as a person enters it: Touch's Mode list. The -=S=- style has only the
+    Sculpting workspace (the user, 12-06): every file opens in it and its Sculpt Mode, with nothing
+    to pick (`test_sharit_workspace_only.py`), so after a set-up that left it (`s.object_start`)
+    Sculpt Mode comes back as a set-up step."""
     if style == s.TOUCH:
         _mode(b, "Sculpt Mode")
     else:
-        names = ("Layout", "Model", "Sculpt", "UV Editing", "Texture Paint", "Shading",
-                 "Animation", "Rendering", "Compositing", "Geometry Nodes", "Scripting")
-        button = [v for v in b.find(cls="UIButton") if v.text in names]
-        assert len(button) == 1, [v.text for v in b.find(cls="UIButton")]
-        b.system_menu(button[0], pick="Sculpt")
-        b.wait_until(lambda: b.py("result = bpy.context.mode") == "SCULPT", what="Sculpt Mode")
-        time.sleep(0.6)
+        s.sculpt_mode(b)
 
 
 MODE = "result = bpy.context.mode\n"

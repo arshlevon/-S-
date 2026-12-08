@@ -210,6 +210,49 @@ struct Place {
 
 /** \} */
 
+/* -------------------------------------------------------------------- */
+/** \name Temporary Region
+ * \{ */
+
+/** What a temporary-region key names, found now. */
+struct TempRegionFound {
+  wmWindow *win = nullptr;
+  ARegion *region = nullptr;
+};
+
+/**
+ * A temporary region of a window's screen (a popup, a menu, a search box, a popover), by name:
+ * the window's id and the region's own serial (`ARegionRuntime::serial`, never given again in a
+ * session). Blender gives a freed popup's address to the next popup at once, so the address
+ * never names one; the serial does, whatever the next one's address.
+ */
+struct TempRegion {
+  /** 0: any window's (the serial alone names it; the window makes the search short). */
+  int winid = 0;
+  /** 0: names nothing. */
+  uint32_t serial = 0;
+
+  static TempRegion of(const wmWindow *win, const ARegion *region);
+
+  bool is_set() const
+  {
+    return serial != 0;
+  }
+  /** The region now, among its window's screen's temporary regions. Nothing: closed. */
+  std::optional<TempRegionFound> resolve(const bContext *C) const;
+
+  friend bool operator==(const TempRegion &a, const TempRegion &b)
+  {
+    return a.winid == b.winid && a.serial == b.serial;
+  }
+  friend bool operator!=(const TempRegion &a, const TempRegion &b)
+  {
+    return !(a == b);
+  }
+};
+
+/** \} */
+
 }  // namespace ed::sharit::keys
 
 }  // namespace blender

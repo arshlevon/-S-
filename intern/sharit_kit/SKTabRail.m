@@ -58,7 +58,7 @@ static const CGFloat k_separator_size = 9.0;
   }
   self.enabled = item.enabled;
   self.tooltip = item.name;
-  self.accessibilityLabel = item.name;
+  self.accessibilityLabel = SKSpoken(item.name);
   self.accessibilityHint = item.itemDescription;
   [self sk_traitsDidChange];
   return self;

@@ -27,6 +27,8 @@ switches it asks for written down, time a clock of the bench's own, the reports 
 layouts above. 0x20 and 0x23 are the bytes seen on the Joy-Cons; the others are made to the bit
 layout (no Joy-Con at those levels was at hand)."""
 
+import prefs_steps as prefs
+
 JOYCON_L, JOYCON_R, PRO = 0x2067, 0x2066, 0x2069
 BACK = "status_off input_off input_on"
 SWITCHES = {"status_on", "status_off", "input_off", "input_on"}
@@ -198,26 +200,34 @@ def _battery_line(b):
     return lines[0] if lines else None
 
 
-def _check_cases(b, link):
+def _native_lines(b):
+    """Touch's native Preferences > Navigation > Gamepad (since 12-07): its two live lines
+    (`sharit_gamepad_status.mm`), the connection and the battery."""
+    out = []
+    for ident in ("prefs.gamepad.connection", "prefs.gamepad.battery"):
+        found = [v for v in b.find(ident=ident, shown=False) if v.text and v.frame[2] > 0]
+        if found:
+            out.append(found[0].text)
+    return out
+
+
+def _check_cases(b, link, native=False):
+    lines = _native_lines if native else _gamepad_labels
+    battery = lambda: next((t for t in lines(b) if t.startswith("Battery")), None)
     for power, line in CASES:
         link.op("status", report=_status_report(power))
         link.op("input", report=_input_report())
-        b.wait_until(lambda: _battery_line(b) == line, timeout=4.0,
-                     what="%r for Power Info 0x%02x (shown: %r)" % (line, power,
-                                                                     _gamepad_labels(b)))
-        assert "Connected: Joy-Con 2 (L)" in _gamepad_labels(b), _gamepad_labels(b)
+        b.wait_until(lambda: battery() == line, timeout=4.0,
+                     what="%r for Power Info 0x%02x (shown: %r)" % (line, power, lines(b)))
+        assert "Connected: Joy-Con 2 (L)" in lines(b), lines(b)
 
 
 def _open_navigation_touch(b):
-    b.tap(b.one(text="Preferences", cls="SKButton"))
-    b.wait_for(text="Done", cls="UIButton")
-    nav = lambda: [but for block in b.blender_ui() for but in block.get("buttons", [])
-                   if but.get("prop") == "active_section" and but.get("text") == "Navigation"]
-    b.wait_until(nav, timeout=6.0, what="Navigation in the sections' list")
-    x, y, w, h = nav()[0]["f"]
-    b.tap((x + w / 2.0, y + h / 2.0), settle=0.6)
+    # (Navigation is native since 12-07: the sheet's own page, its Gamepad lines live.)
+    prefs.open_native(b)
+    prefs.show_section(b, "Navigation")
     b.wait_until(lambda: b.py(SECTION) == "NAVIGATION", timeout=4.0, what="Navigation shown")
-    b.wait_until(lambda: _gamepad_labels(b), timeout=4.0, what="the Gamepad panel laid out")
+    b.wait_until(lambda: _native_lines(b), timeout=4.0, what="the Gamepad lines shown")
 
 
 def test_in_touch_the_panel_reads_the_level_while_it_shows_and_lets_go_when_closed(b):
@@ -231,15 +241,15 @@ def test_in_touch_the_panel_reads_the_level_while_it_shows_and_lets_go_when_clos
         b.wait_until(lambda: link.op("read")["mode"] == "Status", timeout=4.0,
                      what="a sample asked for when the panel showed")
         assert link.take().startswith("status_on")
-        assert _battery_line(b) is None, "a line before any level was read"
-        _check_cases(b, link)
+        battery = [t for t in _native_lines(b) if t.startswith("Battery")]
+        assert battery in ([], ["Battery: Reading\u2026"]), "a level before any was read: %r" % battery
+        _check_cases(b, link, native=True)
         # Closed while a sample is out: back to 0x05 within the timer's second.
         link.op("want", 0)
         b.wait_until(lambda: link.op("read")["mode"] == "Status", timeout=4.0,
                      what="a sample asked for again by the panel")
         link.take()
-        b.tap(b.one(text="Done", cls="UIButton"))
-        b.wait_gone(text="Done", cls="UIButton")
+        prefs.close_native(b)
         b.wait_until(lambda: link.op("read")["mode"] == "Back", timeout=4.0,
                      what="0x05 asked for again when Preferences closed")
         assert BACK in link.take()

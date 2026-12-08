@@ -231,7 +231,7 @@ static void play_pick_haptic(UIView *source)
   root.highlighted = -1;
   _levels = [NSMutableArray arrayWithObject:root];
 
-  self.accessibilityLabel = title;
+  self.accessibilityLabel = SKSpoken(title);
   self.accessibilityContainerType = UIAccessibilityContainerTypeList;
 
   _header = [[UIView alloc] init];
@@ -359,6 +359,44 @@ static void play_pick_haptic(UIView *source)
 - (SKEnumItem *)openSubmenuItem
 {
   return _open_item;
+}
+
+- (void)setOnContextItem:(void (^)(SKEnumItem *))block
+{
+  _onContextItem = [block copy];
+  if (block == nil) {
+    _list.onContext = nil;
+  }
+  else {
+    __weak SKMenuPopover *weak_self = self;
+    _list.onContext = ^(SKOverlayRow *row, NSInteger) {
+      SKMenuPopover *menu = weak_self;
+      if (menu.onContextItem && [row.payload isKindOfClass:[SKEnumItem class]]) {
+        menu.onContextItem((SKEnumItem *)row.payload);
+      }
+    };
+  }
+  [_list.tableView reloadData]; /* (Each row's VoiceOver "Options".) */
+}
+
+- (SKEnumItem *)highlightedItem
+{
+  const NSInteger i = _list.highlightedIndex;
+  if (i < 0 || i >= (NSInteger)_list.rows.count) {
+    return nil;
+  }
+  id payload = _list.rows[i].payload;
+  return [payload isKindOfClass:[SKEnumItem class]] ? (SKEnumItem *)payload : nil;
+}
+
+- (CGRect)rectForItem:(SKEnumItem *)item inView:(UIView *)view
+{
+  for (NSUInteger i = 0; i < _list.rows.count; i++) {
+    if (_list.rows[i].payload == item) {
+      return [_list convertRect:[_list rectForRowAtIndex:(NSInteger)i] toView:view];
+    }
+  }
+  return CGRectNull;
 }
 
 - (SKMenuPopover *)ownerMenu

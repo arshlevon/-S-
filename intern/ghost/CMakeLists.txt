@@ -183,6 +183,7 @@ elseif(APPLE AND NOT WITH_GHOST_X11)
         intern/GHOST_SharitFrameIOS.mm
         intern/GHOST_WindowIOS.mm
         intern/GHOST_NativeUIIOS.mm
+        intern/GHOST_DropIOS.mm
         intern/GHOST_Switch2ControllerIOS.mm
         intern/GHOST_Switch2ControllerIOS.hh
 
@@ -193,6 +194,7 @@ elseif(APPLE AND NOT WITH_GHOST_X11)
       # other iOS files use manual retain).
       set_source_files_properties(
         intern/GHOST_NativeUIIOS.mm
+        intern/GHOST_DropIOS.mm
         intern/GHOST_Switch2ControllerIOS.mm
         PROPERTIES COMPILE_FLAGS "-fobjc-arc"
       )

@@ -135,6 +135,15 @@ static const CGFloat k_release_slop = 24.0;
   [self sk_updateAppearance];
 }
 
+- (void)setIconTemplate:(BOOL)iconTemplate
+{
+  if (_iconTemplate == iconTemplate) {
+    return;
+  }
+  _iconTemplate = iconTemplate;
+  [self sk_updateIconImage];
+}
+
 - (void)setIconColor:(UIColor *)iconColor
 {
   _iconColor = [iconColor copy];
@@ -155,7 +164,7 @@ static const CGFloat k_release_slop = 24.0;
   if (holdEnabled && _hold_gesture == nil) {
     _hold_gesture = [[UILongPressGestureRecognizer alloc] initWithTarget:self
                                                                   action:@selector(sk_hold:)];
-    _hold_gesture.minimumPressDuration = 0.4;
+    /* (The system's own long-press duration: -=S=- 12-05, Apple's HIG; it was 0.4 s.) */
     _hold_gesture.delegate = self;
     [self addGestureRecognizer:_hold_gesture];
   }
@@ -303,9 +312,11 @@ static const CGFloat k_release_slop = 24.0;
   else if (_symbol.length) {
     image = [SKIcons symbol:_symbol size:size];
   }
-  /* Blender's toolbar icons ("tool:<id>") keep their own colours; every other icon is a
-   * template tinted with the content colour. */
-  const BOOL own_colours = [name hasPrefix:@"tool:"];
+  /* Blender's toolbar icons ("tool:<id>") and icons the provider gives in their own colours (the
+   * app's mark) keep them; every other icon is a template tinted with the content colour. */
+  const BOOL own_colours = !_iconTemplate &&
+                           ([name hasPrefix:@"tool:"] ||
+                            image.renderingMode == UIImageRenderingModeAlwaysOriginal);
   _icon_view.image = [image imageWithRenderingMode:own_colours ? UIImageRenderingModeAlwaysOriginal :
                                                                  UIImageRenderingModeAlwaysTemplate];
 }
@@ -598,6 +609,7 @@ static const CGFloat k_release_slop = 24.0;
   }
   _hold_fired_time = CACurrentMediaTime();
   self.highlighted = NO;
+  [self sk_playHaptic:SKHapticEventPickUp];
   [self sendActionsForControlEvents:SKControlEventHoldTriggered];
   if (_holdAction) {
     _holdAction(self);

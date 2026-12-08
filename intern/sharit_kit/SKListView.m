@@ -292,7 +292,7 @@ static const CGFloat k_list_drag_slop = 6.0;
   _name.alpha = _icon.alpha = _detail.alpha = alpha;
 
   /* VoiceOver. */
-  self.accessibilityLabel = item.name;
+  self.accessibilityLabel = SKSpoken(item.name);
   NSMutableArray<NSString *> *value = [NSMutableArray array];
   if (active) {
     [value addObject:NSLocalizedString(@"Active", nil)];
@@ -517,7 +517,7 @@ static const CGFloat k_list_drag_slop = 6.0;
 static UIButton *small_toggle_button(NSString *icon, NSString *name, id target, SEL action)
 {
   UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
-  b.accessibilityLabel = name;
+  b.accessibilityLabel = SKSpoken(name);
   b.toolTip = name;
   b.pointerInteractionEnabled = YES;
   b.layer.cornerRadius = 6.0;

@@ -37,11 +37,14 @@
 #include "BLI_fileops.hh"
 #include "BLI_listbase.hh"
 #include "BLI_path_utils.hh"
+#include "BLI_sharit_dev_switch.hh"
 #include "BLI_string.hh"
 
 #include "BLT_translation.hh"
 
 #include "DNA_userdef_types.h"
+
+#include "GHOST_ISystem.hh"
 #include "DNA_windowmanager_types.h"
 
 #include "BKE_appdir.hh"
@@ -61,6 +64,7 @@
 #include "RNA_access.hh"
 
 #include "WM_api.hh"
+#include "WM_sharit.hh"
 #include "WM_types.hh"
 
 #include "ED_sharit_dialogs.hh"
@@ -71,7 +75,6 @@
 #import "SKItems.h"
 #import "SKTheme.h"
 
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
 /** "Recover Unsaved Work?" (`GHOST_NativeUIIOS.mm`): 0 not up, 1 its window, 2 showing. */
 extern "C" int GHOST_iosRecoveryShown();
 
@@ -170,6 +173,13 @@ static WelcomeContent content_read()
     }
     WelcomeRecent entry;
     entry.path = recent.filepath;
+    /* A file outside the app (Files, iCloud Drive) is reached only with its security-scoped
+     * access, taken through the bookmark kept when the user picked it, as Blender's read takes
+     * it (`WM_file_read`) and `sharit_files.mm` before its own check: without it the look below
+     * said "File not found" for a file that opens (-=S=-, 12-05). Within the app: nothing. */
+    if (GHOST_ISystem *system = GHOST_ISystem::getSystem()) {
+      system->startSecurityScopedFileAccess(recent.filepath);
+    }
     BLI_stat_t status;
     if (BLI_stat(recent.filepath, &status) != -1) {
       entry.exists = true;
@@ -379,8 +389,20 @@ static const CGSize k_thumb_size = {64.0, 48.0};
 - (void)viewDidLoad
 {
   [super viewDidLoad];
-  self.navigationItem.title = @"SHARiT";
-  self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAlways;
+  /* -=S=-: the title is the S mark in its orange; VoiceOver says "S", as a heading. The title
+   * text stays "S" for whatever names the sheet (never drawn: the mark stands in its place). */
+  self.navigationItem.title = @"S";
+  self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
+  blender::WM_sharit_kit_icons(); /* (The sheet may come at the launch, before the kit's setup.) */
+  UIImageView *mark = [[UIImageView alloc] initWithImage:[SKIcons icon:@"SHARIT_MARK" size:28.0]];
+  mark.contentMode = UIViewContentModeScaleAspectFit;
+  mark.isAccessibilityElement = YES;
+  mark.accessibilityLabel = @"S";
+  mark.accessibilityTraits = UIAccessibilityTraitHeader | UIAccessibilityTraitImage;
+  mark.accessibilityIdentifier = @"SHARiTWelcomeMark";
+  [mark.heightAnchor constraintEqualToConstant:28.0].active = YES;
+  [mark.widthAnchor constraintEqualToConstant:28.0].active = YES;
+  self.navigationItem.titleView = mark;
   self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
       initWithBarButtonSystemItem:UIBarButtonSystemItemClose
                            target:self
@@ -850,7 +872,7 @@ bool splash_native(bContext *C)
   /* Touch only; never without a window (background, a script without one); and the checks' off
    * switch (`Documents/welcome_native_off_<n>`): Blender's splash then. */
   if (!frame_active() || G.background || CTX_wm_window(C) == nullptr ||
-      GPU_ios_dev_switch("welcome_native_off_"))
+      SHARIT_DEV_SWITCH("welcome_native_off_"))
   {
     return false;
   }

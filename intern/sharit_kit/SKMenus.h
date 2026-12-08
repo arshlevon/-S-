@@ -94,6 +94,14 @@ typedef void (^SKMenuHandler)(SKEnumItem *item);
 @property(nonatomic, nullable, copy) void (^onSubmenuClose)(void);
 /** The item whose submenu is open or asked for (nil: none). */
 @property(nonatomic, readonly, nullable) SKEnumItem *openSubmenuItem;
+/** A row's context menu is asked for (a finger resting on it, VoiceOver's "Options"): its
+ * owner opens it (-=S=- 12-07). Nil: no context menus. */
+@property(nonatomic, nullable, copy) void (^onContextItem)(SKEnumItem *item);
+/** The item lit by the hover (the Pencil above it, a pointer) or the keyboard now (nil: none):
+ * the Pencil's squeeze opens its context menu (-=S=- 12-07). */
+@property(nonatomic, readonly, nullable) SKEnumItem *highlightedItem;
+/** The row of `item` in `view`'s coordinates (CGRectNull when not shown). */
+- (CGRect)rectForItem:(SKEnumItem *)item inView:(UIView *)view;
 /** The submenu asked for will not come (its owner could not build it). */
 - (void)submenuDidNotOpen;
 /** In a submenu: the menu it is shown beside, and that menu's item it belongs to (else nil). */

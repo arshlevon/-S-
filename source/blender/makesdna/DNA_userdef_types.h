@@ -820,10 +820,19 @@ enum eUserDef_InterfaceStyle : char {
   USER_INTERFACE_STYLE_NATIVE_IOS = 2,
 };
 
+/** #UserDef_InterfaceStyle.flag (-=S=- editors, 12-06). */
+enum eUserDef_InterfaceStyle_Flag : char {
+  /** Touch: the puck (Shift, Alt, Ctrl and the Quick Menu, lower left) hidden by choice. Zero,
+   * the default, shows it. */
+  USER_INTERFACE_STYLE_HIDE_PUCK = (1 << 0),
+};
+
 /** Which interface the app shows (iOS). */
 struct UserDef_InterfaceStyle {
   eUserDef_InterfaceStyle style = USER_INTERFACE_STYLE_CLASSIC;
-  char _pad0[7] = {};
+  /** #eUserDef_InterfaceStyle_Flag. */
+  char flag = 0;
+  char _pad0[6] = {};
 };
 
 /** Game controller navigation of the 3D viewport (iOS). */

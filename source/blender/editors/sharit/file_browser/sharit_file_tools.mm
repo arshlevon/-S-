@@ -58,13 +58,13 @@
 
 #include "interface_intern.hh"
 
+#include "BLI_sharit_dev_switch.hh"
 #include "../sharit_editor_canvas.hh"
 #include "../sharit_internal.hh" /* next_turn, documents_dir. */
 #include "../node/sharit_node_intern.hh" /* find_region. */
 
 #import "SKItems.h"
 
-extern "C" bool GPU_ios_dev_switch(const char *name);
 
 using namespace blender;
 using namespace blender::ed::sharit;
@@ -526,7 +526,7 @@ NSString *json_string(id obj)
  * test at the row: the list's view or another), "state". */
 void tools_dev_requests(const std::shared_ptr<ToolsShared> &shared)
 {
-  if (!GPU_ios_dev_switch("sharit_files_log_")) {
+  if (!SHARIT_DEV_SWITCH("sharit_files_log_")) {
     return;
   }
   const std::string path = documents_dir() + "/sharit_tools_request";
@@ -695,7 +695,7 @@ void file_tools_native(const bContext *C, ARegion *region)
   if (C == nullptr || region == nullptr) {
     return;
   }
-  const bool on = CTX_wm_space_file(C) != nullptr && GPU_ios_dev_switch("sharit_files_") &&
+  const bool on = CTX_wm_space_file(C) != nullptr && SHARIT_DEV_SWITCH("sharit_files_") &&
                   U.interface_style.style == USER_INTERFACE_STYLE_TOUCH && frame_active();
   canvas::region_draw(*C, *region, on, make_tools_client);
 }

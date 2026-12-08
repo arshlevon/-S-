@@ -44,10 +44,10 @@
 
 #include "../../space_node/node_intern.hh"
 
+#include "BLI_sharit_dev_switch.hh"
 #include "../sharit_internal.hh"
 #include "sharit_node_intern.hh"
 
-extern "C" bool GPU_ios_dev_switch(const char *name);
 
 namespace blender::ed::sharit::node {
 
@@ -134,7 +134,7 @@ void node_extra_info_update(const SpaceNode &snode, const bNodeTree &ntree)
   /* Development (`sharit_nodes_log_`): a line in `Documents/run/sharit_nodes.log` whenever the
    * nodes that show lines change ("extra 2: Set Position=1; Group Output=1;"; the times themselves
    * change at every evaluation and are left out). */
-  if (GPU_ios_dev_switch("sharit_nodes_log_")) {
+  if (SHARIT_DEV_SWITCH("sharit_nodes_log_")) {
     std::string line = "extra " + std::to_string(s.by_node.size()) + ":";
     for (const bNode *node : ntree.all_nodes()) {
       if (const Vector<ExtraInfoRow> *rows = s.by_node.lookup_ptr(node->identifier)) {
@@ -209,7 +209,7 @@ void node_previews_update(const bContext &C, const SpaceNode &snode, const bNode
 
   /* Development (`sharit_nodes_log_`): a line whenever the previews change ("previews 1: Box
    * Mask=120x68;"). */
-  if (GPU_ios_dev_switch("sharit_nodes_log_")) {
+  if (SHARIT_DEV_SWITCH("sharit_nodes_log_")) {
     std::string line = "previews " + std::to_string(s.size_by_node.size()) + ":";
     for (const bNode *node : ntree.all_nodes()) {
       if (const int2 *size = s.size_by_node.lookup_ptr(node->identifier)) {

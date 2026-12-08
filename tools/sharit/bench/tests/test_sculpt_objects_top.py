@@ -186,11 +186,12 @@ def _picture_in(b, row):
 
 def test_rows_show_each_objects_own_render_and_big_folders(b):
     """A mesh row shows Blender's own preview of the object (its render), a folder a big folder,
-    each 38 points in a 54-point row; the picture follows the object's shape: after the Cube's
-    mesh changes Blender renders it again (the panel asks once nothing modal runs)."""
+    each 38 points in a 64-point row (`k_row_height`, 12-06); the picture follows the object's
+    shape: after the Cube's mesh changes Blender renders it again (the panel asks once nothing
+    modal runs)."""
     p._open(b)
     cube = p._row(b, "Cube")
-    assert abs(cube.frame[3] - 54.0) < 1.5, "a row is %r high, not 54" % cube.frame[3]
+    assert abs(cube.frame[3] - 64.0) < 1.5, "a row is %r high, not 64" % cube.frame[3]
     _picture_in(b, cube)
     _picture_in(b, p._folder(b, "Parts"))
     b.wait_until(lambda: b.py(PREVIEW_SUM % "Cube") is not None, timeout=15.0,

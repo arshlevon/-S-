@@ -415,6 +415,14 @@ bool node_raycast_mesh(const MeshNode &node,
  */
 void gpu_work_wait(bool positions_will_change = false);
 void set_gpu_work_wait(void (*fn)(bool positions_will_change));
+/**
+ * -=S=-: call before a sculpt step writes positions (or normals) in place: frames the GPU is still
+ * drawing straight from those arrays (the draw cache's direct buffers) are waited for first, so
+ * none shows a mix of two steps. The draw cache sets the function once it draws that way
+ * (#set_direct_draw_wait); without one, or with the control `direct_wait_off_` "on", nothing waits.
+ */
+void direct_draw_wait();
+void set_direct_draw_wait(double (*fn)());
 /** A second slot for #gpu_work_wait: the dense-mesh module's queue (#set_gpu_work_wait is the
  * multires one's); both are called. */
 void set_gpu_work_wait_mesh(void (*fn)(bool positions_will_change));

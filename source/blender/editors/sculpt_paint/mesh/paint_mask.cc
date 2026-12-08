@@ -53,7 +53,7 @@
 
 #  include <cstdio>
 
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
+#include "BLI_sharit_dev_switch.hh"
 
 namespace {
 /** SHARiT (development, `mask_fill_time_log_`): where a dense Mask Fill spends its time. Each
@@ -66,7 +66,7 @@ struct SharitMaskFillTimer {
 
   void start()
   {
-    on = GPU_ios_dev_switch("mask_fill_time_log_");
+    on = SHARIT_DEV_SWITCH("mask_fill_time_log_");
     last = on ? blender::BLI_time_now_seconds() : 0.0;
     used = 0;
     line[0] = '\0';

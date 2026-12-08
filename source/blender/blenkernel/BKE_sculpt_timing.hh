@@ -61,6 +61,10 @@ struct Totals {
   /** Of those: the CPU's wait from commit to seeing the work done, the time from commit until the
    * GPU started it, and from the GPU's end until the CPU saw it. */
   double gpu_wait_seconds = 0.0;
+  /** -=S=-: waits for a frame still being drawn from the sculpt arrays before a step writes them
+   * (#bke::pbvh::direct_draw_wait): how many waited, and for how long. */
+  int64_t direct_waits = 0;
+  double direct_wait_seconds = 0.0;
   double gpu_start_latency_seconds = 0.0;
   double gpu_end_latency_seconds = 0.0;
   /** Time the GPU sat idle between one sculpt submission's end and the next one's start, within

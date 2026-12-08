@@ -22,10 +22,10 @@
 
 #include "BLI_string.hh"
 
+#include "BLI_sharit_dev_switch.hh"
 #include "../sharit_panel_desc.hh"
 #include "sharit_node_layout.hh"
 
-extern "C" bool GPU_ios_dev_switch(const char *name);
 
 namespace blender::ed::sharit {
 
@@ -666,7 +666,7 @@ void node_descriptions_register()
   /* Development (`sharit_nodes_desc_broken_`, read at startup): the header's description replaced by
    * one that doesn't parse, to prove the fallback on the device (logged, not registered, Blender's
    * header stays). */
-  const bool test_broken = GPU_ios_dev_switch("sharit_nodes_desc_broken_");
+  const bool test_broken = SHARIT_DEV_SWITCH("sharit_nodes_desc_broken_");
   for (const auto &[name, json_built_in] : sets) {
     const char *json = (test_broken && STREQ(name, "header_node_editor")) ?
                            "{ \"root\": \"space\", \"sections\": [ broken" :

@@ -66,7 +66,7 @@
 #include "sculpt_gpu_texture.hh"
 #include "sculpt_gpu_texture_msl.hh"
 
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
+#include "BLI_sharit_dev_switch.hh"
 
 namespace blender::ed::sculpt_paint::gpu_sculpt {
 
@@ -4254,7 +4254,7 @@ bool queue_stroke_ensure(Shared &s, Object &object)
   memset(q.epochs.contents, 0, tiles_num * sizeof(uint32_t));
   /* (The dev switch `gpu_queue_resync_`: every node's tile bounds copied again in a new stroke, a
    * control.) */
-  if (GPU_ios_dev_switch("gpu_queue_resync_")) {
+  if (SHARIT_DEV_SWITCH("gpu_queue_resync_")) {
     q.synced.fill(0);
   }
   q.cache = ss.cache;
@@ -4477,7 +4477,7 @@ void queue_drain(const bool positions_will_change)
       const uint32_t *epochs = static_cast<const uint32_t *>(q.epochs.contents);
       const float *gpu_bounds = static_cast<const float *>(q.tile_bounds.contents);
       const uint32_t since = q.drained_epoch;
-      const bool full_normals = GPU_ios_dev_switch("gpu_queue_full_normals_");
+      const bool full_normals = SHARIT_DEV_SWITCH("gpu_queue_full_normals_");
       Array<bool> moved_nodes(q.owned_nodes.size(), false);
       threading::parallel_for(q.owned_nodes.index_range(), 1, [&](const IndexRange range) {
         for (const int64_t k : range) {
@@ -4616,7 +4616,7 @@ bool grids_dab_tiles(const Sculpt &sd,
  */
 static bool declined(const char *why, const int64_t value = -1)
 {
-  if (!GPU_ios_dev_switch("gpu_grids_log_")) {
+  if (!SHARIT_DEV_SWITCH("gpu_grids_log_")) {
     return false;
   }
   static std::mutex log_mutex;
@@ -4649,7 +4649,7 @@ static bool dab_tiles_select(const Sculpt &sd,
                              const bool queue,
                              GridsDabTiles &r_tiles)
 {
-  if (GPU_ios_dev_switch("gpu_sculpt_off_")) {
+  if (SHARIT_DEV_SWITCH("gpu_sculpt_off_")) {
     return declined("switch off");
   }
   SculptSession &ss = *object.runtime->sculpt_session;
@@ -4876,14 +4876,14 @@ bool grids_queue_wanted(const Object &object, const Brush &brush)
   if (const MTex *mtex = BKE_brush_mask_texture_get(&brush, PaintMode::Sculpt)) {
     if (mtex->tex && mtex->brush_map_mode != MTEX_MAP_MODE_3D) {
       if (!ELEM(mtex->brush_map_mode, MTEX_MAP_MODE_VIEW, MTEX_MAP_MODE_TILED) ||
-          GPU_ios_dev_switch("gpu_queue_screen_tex_off_"))
+          SHARIT_DEV_SWITCH("gpu_queue_screen_tex_off_"))
       {
         return false;
       }
     }
   }
   /* On by default; the dev switch `gpu_dab_queue_off_` turns it off (a control). */
-  return !GPU_ios_dev_switch("gpu_dab_queue_off_");
+  return !SHARIT_DEV_SWITCH("gpu_dab_queue_off_");
 }
 
 void grids_queue_drain(const bool positions_will_change)
@@ -4933,8 +4933,8 @@ bool grids_raycast(Object &object,
                    float &r_depth)
 {
   SculptSession &ss = *object.runtime->sculpt_session;
-  if (ss.subdiv_ccg == nullptr || !GPU_ios_dev_switch("gpu_raycast_") ||
-      GPU_ios_dev_switch("gpu_sculpt_off_"))
+  if (ss.subdiv_ccg == nullptr || !SHARIT_DEV_SWITCH("gpu_raycast_") ||
+      SHARIT_DEV_SWITCH("gpu_sculpt_off_"))
   {
     return false;
   }
@@ -5043,7 +5043,7 @@ bool grids_raycast(Object &object,
 
 bool grids_undo_check()
 {
-  return GPU_ios_dev_switch("gpu_undo_check_");
+  return SHARIT_DEV_SWITCH("gpu_undo_check_");
 }
 
 /** #dab_tiles_select, queued when the caller and the dab can be (#grids_queue_wanted). A dab
@@ -5345,7 +5345,7 @@ bool bind_texture(
     return true;
   }
   bound.texture = wrap(s, s.texture, image.data, image.size, bound.texture_offset);
-  if (GPU_ios_dev_switch("gpu_grids_log_")) {
+  if (SHARIT_DEV_SWITCH("gpu_grids_log_")) {
     const TextureParams &t = bound.params.tex;
     char line[512];
     snprintf(line,
@@ -5400,7 +5400,7 @@ bool dispatch_queued(Object &object,
           queued = queue_encode(s, encoder, tiles, s.offset_pipeline);
           [encoder endEncoding];
           if (queued) {
-            if (GPU_ios_dev_switch("gpu_grids_log_")) {
+            if (SHARIT_DEV_SWITCH("gpu_grids_log_")) {
               char line[480];
               snprintf(line,
                        sizeof(line),
@@ -5439,7 +5439,7 @@ bool dispatch_queued(Object &object,
             }
             queue_commit(command_buffer);
             /* (The dev switch `gpu_queue_wait_`: each queued dab waited for, a control.) */
-            if (GPU_ios_dev_switch("gpu_queue_wait_")) {
+            if (SHARIT_DEV_SWITCH("gpu_queue_wait_")) {
               [command_buffer waitUntilCompleted];
             }
           }
@@ -5501,7 +5501,7 @@ bool dispatch_brush(Object &object,
       id<MTLCommandBuffer> command_buffer = [s.queue commandBuffer];
       id<MTLComputeCommandEncoder> encoder = [command_buffer computeCommandEncoder];
       set_bound(encoder, bound);
-      if (GPU_ios_dev_switch("gpu_grids_log_")) {
+      if (SHARIT_DEV_SWITCH("gpu_grids_log_")) {
         char line[480];
         snprintf(line,
                  sizeof(line),
@@ -6021,7 +6021,7 @@ bool grids_mask_filter_step(const SubdivCCG &subdiv_ccg,
                             const MutableSpan<float> new_masks,
                             const int mode)
 {
-  if (GPU_ios_dev_switch("gpu_sculpt_off_") || GPU_ios_dev_switch("gpu_mask_filter_cpu_")) {
+  if (SHARIT_DEV_SWITCH("gpu_sculpt_off_") || SHARIT_DEV_SWITCH("gpu_mask_filter_cpu_")) {
     return false;
   }
   const Span<float> masks = subdiv_ccg.masks;
@@ -6111,7 +6111,7 @@ bool grids_filter_smooth_step(SubdivCCG &subdiv_ccg,
                               const Span<int> slot_grids,
                               const float strength)
 {
-  if (GPU_ios_dev_switch("gpu_sculpt_off_") || GPU_ios_dev_switch("gpu_mesh_filter_cpu_")) {
+  if (SHARIT_DEV_SWITCH("gpu_sculpt_off_") || SHARIT_DEV_SWITCH("gpu_mesh_filter_cpu_")) {
     return false;
   }
   const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
@@ -6219,7 +6219,7 @@ bool grids_filter_sharpen_step(SubdivCCG &subdiv_ccg,
                                const float smooth_ratio,
                                const float intensify_detail_strength)
 {
-  if (GPU_ios_dev_switch("gpu_sculpt_off_") || GPU_ios_dev_switch("gpu_mesh_filter_cpu_")) {
+  if (SHARIT_DEV_SWITCH("gpu_sculpt_off_") || SHARIT_DEV_SWITCH("gpu_mesh_filter_cpu_")) {
     return false;
   }
   const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
@@ -6340,7 +6340,7 @@ bool grids_filter_surface_smooth_step(SubdivCCG &subdiv_ccg,
                                       const bool first_step,
                                       const FunctionRef<void(MutableSpan<float3>)> gather_orig)
 {
-  if (GPU_ios_dev_switch("gpu_sculpt_off_") || GPU_ios_dev_switch("gpu_mesh_filter_cpu_")) {
+  if (SHARIT_DEV_SWITCH("gpu_sculpt_off_") || SHARIT_DEV_SWITCH("gpu_mesh_filter_cpu_")) {
     return false;
   }
   const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
@@ -6488,7 +6488,7 @@ bool grids_detail_directions_step(const SubdivCCG &subdiv_ccg,
                                   const Span<int> slot_grids,
                                   const MutableSpan<float3> detail_directions)
 {
-  if (GPU_ios_dev_switch("gpu_sculpt_off_") || GPU_ios_dev_switch("gpu_mesh_filter_cpu_")) {
+  if (SHARIT_DEV_SWITCH("gpu_sculpt_off_") || SHARIT_DEV_SWITCH("gpu_mesh_filter_cpu_")) {
     return false;
   }
   const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
@@ -6566,7 +6566,7 @@ bool grids_filter_relax_step(SubdivCCG &subdiv_ccg,
                              const Span<int> slot_grids,
                              const float strength)
 {
-  if (GPU_ios_dev_switch("gpu_sculpt_off_") || GPU_ios_dev_switch("gpu_mesh_filter_cpu_")) {
+  if (SHARIT_DEV_SWITCH("gpu_sculpt_off_") || SHARIT_DEV_SWITCH("gpu_mesh_filter_cpu_")) {
     return false;
   }
   const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
@@ -6681,7 +6681,7 @@ bool grids_mask_contrast_steps(const SubdivCCG &subdiv_ccg,
                                const float offset,
                                const int iterations)
 {
-  if (GPU_ios_dev_switch("gpu_sculpt_off_") || GPU_ios_dev_switch("gpu_mask_filter_cpu_")) {
+  if (SHARIT_DEV_SWITCH("gpu_sculpt_off_") || SHARIT_DEV_SWITCH("gpu_mask_filter_cpu_")) {
     return false;
   }
   const Span<float> masks = subdiv_ccg.masks;
@@ -6755,7 +6755,7 @@ bool grids_filter_erase_displacement_step(SubdivCCG &subdiv_ccg,
                                           const float strength,
                                           const Span<float3> limit_positions)
 {
-  if (GPU_ios_dev_switch("gpu_sculpt_off_") || GPU_ios_dev_switch("gpu_mesh_filter_cpu_")) {
+  if (SHARIT_DEV_SWITCH("gpu_sculpt_off_") || SHARIT_DEV_SWITCH("gpu_mesh_filter_cpu_")) {
     return false;
   }
   const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
@@ -6857,7 +6857,7 @@ bool grids_filter_relax_face_sets_step(
     const uint64_t face_sets_key,
     const FunctionRef<bool(const SubdivCCGCoord &)> has_unique_face_set)
 {
-  if (GPU_ios_dev_switch("gpu_sculpt_off_") || GPU_ios_dev_switch("gpu_mesh_filter_cpu_")) {
+  if (SHARIT_DEV_SWITCH("gpu_sculpt_off_") || SHARIT_DEV_SWITCH("gpu_mesh_filter_cpu_")) {
     return false;
   }
   const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
@@ -7070,7 +7070,7 @@ void grids_mask_smooth_compare(const Span<float> gpu, const Span<float> cpu, con
 
 bool grids_smooth_band_on_gpu()
 {
-  if (GPU_ios_dev_switch("gpu_smooth_band_cpu_")) {
+  if (SHARIT_DEV_SWITCH("gpu_smooth_band_cpu_")) {
     return false;
   }
   Shared &s = shared();
@@ -7277,7 +7277,7 @@ static bool orig_pass(const Sculpt &sd,
                       const OrigPassExtra *extra = nullptr)
 {
   SculptSession &ss = *object.runtime->sculpt_session;
-  if (ss.cache == nullptr || ss.subdiv_ccg == nullptr || GPU_ios_dev_switch("gpu_sculpt_off_")) {
+  if (ss.cache == nullptr || ss.subdiv_ccg == nullptr || SHARIT_DEV_SWITCH("gpu_sculpt_off_")) {
     return false;
   }
   const StrokeCache &cache = *ss.cache;
@@ -7570,7 +7570,7 @@ bool grids_mask_brush(const Sculpt &sd,
 {
   SculptSession &ss = *object.runtime->sculpt_session;
   if (ss.cache == nullptr || ss.subdiv_ccg == nullptr || ss.subdiv_ccg->masks.is_empty() ||
-      GPU_ios_dev_switch("gpu_mask_brush_grids_off_"))
+      SHARIT_DEV_SWITCH("gpu_mask_brush_grids_off_"))
   {
     return false;
   }
@@ -7642,7 +7642,7 @@ bool grids_face_set_brush(const Sculpt &sd,
 {
   SculptSession &ss = *object.runtime->sculpt_session;
   if (ss.cache == nullptr || ss.subdiv_ccg == nullptr || face_sets.is_empty() ||
-      GPU_ios_dev_switch("gpu_face_set_brush_grids_off_"))
+      SHARIT_DEV_SWITCH("gpu_face_set_brush_grids_off_"))
   {
     return false;
   }
@@ -7746,7 +7746,7 @@ bool grids_smear_displacement_brush(const Sculpt &sd,
 {
   SculptSession &ss = *object.runtime->sculpt_session;
   if (ss.cache == nullptr || ss.subdiv_ccg == nullptr ||
-      GPU_ios_dev_switch("gpu_smear_displacement_grids_off_"))
+      SHARIT_DEV_SWITCH("gpu_smear_displacement_grids_off_"))
   {
     return false;
   }
@@ -7815,8 +7815,8 @@ bool grids_filter_sphere_step(SubdivCCG &subdiv_ccg,
                               const Span<int> slot_grids,
                               const float strength)
 {
-  if (GPU_ios_dev_switch("gpu_sculpt_off_") || GPU_ios_dev_switch("gpu_mesh_filter_cpu_") ||
-      GPU_ios_dev_switch("gpu_filter_sphere_grids_off_"))
+  if (SHARIT_DEV_SWITCH("gpu_sculpt_off_") || SHARIT_DEV_SWITCH("gpu_mesh_filter_cpu_") ||
+      SHARIT_DEV_SWITCH("gpu_filter_sphere_grids_off_"))
   {
     return false;
   }
@@ -7911,7 +7911,7 @@ bool grids_relax_face_sets_brush(const Sculpt &sd,
 {
   SculptSession &ss = *object.runtime->sculpt_session;
   if (ss.cache == nullptr || ss.subdiv_ccg == nullptr || ss.subdiv_ccg->normals.is_empty() ||
-      GPU_ios_dev_switch("gpu_relax_fs_brush_grids_off_"))
+      SHARIT_DEV_SWITCH("gpu_relax_fs_brush_grids_off_"))
   {
     return false;
   }
@@ -8060,8 +8060,8 @@ bool grids_filter_orig_step(const Object &object,
                             const int seed,
                             const void *filter_key)
 {
-  if (GPU_ios_dev_switch("gpu_sculpt_off_") || GPU_ios_dev_switch("gpu_mesh_filter_cpu_") ||
-      GPU_ios_dev_switch("gpu_filter_orig_grids_off_"))
+  if (SHARIT_DEV_SWITCH("gpu_sculpt_off_") || SHARIT_DEV_SWITCH("gpu_mesh_filter_cpu_") ||
+      SHARIT_DEV_SWITCH("gpu_filter_orig_grids_off_"))
   {
     return false;
   }
@@ -8176,7 +8176,7 @@ bool grids_surface_smooth_brush(const Sculpt &sd,
 {
   SculptSession &ss = *object.runtime->sculpt_session;
   if (ss.cache == nullptr || ss.subdiv_ccg == nullptr ||
-      GPU_ios_dev_switch("gpu_surface_smooth_grids_off_"))
+      SHARIT_DEV_SWITCH("gpu_surface_smooth_grids_off_"))
   {
     return false;
   }
@@ -8354,7 +8354,7 @@ bool grids_erase_displacement_brush(const Sculpt &sd,
 {
   SculptSession &ss = *object.runtime->sculpt_session;
   if (ss.cache == nullptr || ss.subdiv_ccg == nullptr ||
-      GPU_ios_dev_switch("gpu_erase_displacement_grids_off_"))
+      SHARIT_DEV_SWITCH("gpu_erase_displacement_grids_off_"))
   {
     return false;
   }
@@ -8423,7 +8423,7 @@ bool grids_smooth_mask_brush(const Sculpt &sd,
 {
   SculptSession &ss = *object.runtime->sculpt_session;
   if (ss.cache == nullptr || ss.subdiv_ccg == nullptr || ss.subdiv_ccg->masks.is_empty() ||
-      iteration_strengths.is_empty() || GPU_ios_dev_switch("gpu_smooth_mask_grids_off_"))
+      iteration_strengths.is_empty() || SHARIT_DEV_SWITCH("gpu_smooth_mask_grids_off_"))
   {
     return false;
   }
@@ -8527,7 +8527,7 @@ bool grids_pose_brush(const Sculpt &sd,
   const SculptSession &ss = *object.runtime->sculpt_session;
   if (ss.cache == nullptr || ss.subdiv_ccg == nullptr ||
       brush.deform_target != BRUSH_DEFORM_TARGET_GEOMETRY ||
-      GPU_ios_dev_switch("gpu_pose_grids_off_"))
+      SHARIT_DEV_SWITCH("gpu_pose_grids_off_"))
   {
     return false;
   }
@@ -9156,7 +9156,7 @@ bool area_prepare(const Object &object,
                   AreaPass &r_pass,
                   const int64_t min_tiles = GPU_MIN_TILES)
 {
-  if (GPU_ios_dev_switch("gpu_sculpt_off_")) {
+  if (SHARIT_DEV_SWITCH("gpu_sculpt_off_")) {
     return false;
   }
   const SculptSession &ss = *object.runtime->sculpt_session;
@@ -9759,7 +9759,7 @@ bool grids_defer_clay_strips_plane(const Sculpt &sd,
  * log line. */
 void dev_log_grids(const SubdivCCG &subdiv_ccg, const char *what)
 {
-  if (!GPU_ios_dev_switch("gpu_grids_log_")) {
+  if (!SHARIT_DEV_SWITCH("gpu_grids_log_")) {
     return;
   }
   char line[256];
@@ -9877,7 +9877,7 @@ StripsDab grids_clay_strips_deferred(Object &object,
       }
     }
   }
-  if (committed && !GPU_ios_dev_switch("gpu_strips_poll_off_")) {
+  if (committed && !SHARIT_DEV_SWITCH("gpu_strips_poll_off_")) {
     /* A short poll before the drain's sleep, as #commit_and_wait: at the usual radii the dab is
      * done sooner than the thread would be woken. (The dev switch: no poll, a control.) */
     id<MTLCommandBuffer> last = dab_queue().last;
@@ -9932,7 +9932,7 @@ bool tile_normals(SubdivCCG &subdiv_ccg, const Span<uint32_t> tasks)
 {
   const int64_t tile_count = tasks.size() / 2;
   if (tile_count < GPU_MIN_NORMAL_TILES || subdiv_ccg.normals.is_empty() ||
-      GPU_ios_dev_switch("gpu_sculpt_off_"))
+      SHARIT_DEV_SWITCH("gpu_sculpt_off_"))
   {
     return false;
   }

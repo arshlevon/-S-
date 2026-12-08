@@ -17,6 +17,12 @@
 /* Development latency log (GHOST_SystemIOS.mm). */
 extern "C" bool GHOST_iosLatencyTakeFrame(double *r_step, double *r_pencil);
 extern "C" bool GPU_ios_dev_switch(const char *prefix);
+/* F6: a development switch, bench builds only (see GHOST_SystemIOS.mm's GHOST_DEV_SWITCH). */
+#ifdef WITH_SHARIT_IPAD
+#  define GHOST_DEV_SWITCH(prefix) false
+#else
+#  define GHOST_DEV_SWITCH(prefix) GPU_ios_dev_switch(prefix)
+#endif
 extern "C" bool GHOST_iosLatencyOn();
 extern "C" void *GHOST_iosLinkDrawable();
 extern "C" void GHOST_iosFrameDrawableUsed(void *drawable);
@@ -430,7 +436,7 @@ void GHOST_ContextIOS::metalSwapBuffers()
      * queued ahead of the display; `Documents/lat_drawables2_<n>` "on"). Before acquiring one. */
     {
       CAMetalLayer *layer = (CAMetalLayer *)metal_view_.layer;
-      const NSUInteger drawables = GPU_ios_dev_switch("lat_drawables2_") ? 2 : 3;
+      const NSUInteger drawables = GHOST_DEV_SWITCH("lat_drawables2_") ? 2 : 3;
       if (layer.maximumDrawableCount != drawables) {
         layer.maximumDrawableCount = drawables;
       }

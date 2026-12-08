@@ -9,6 +9,7 @@
 #import "SKHaptics.h"
 #import "SKOverlayList.h"
 #import "SKPopover.h"
+#import "SKItems.h"
 #import "SKSearchList.h"
 #import "SKTheme.h"
 
@@ -139,7 +140,7 @@ static const NSUInteger k_max_results = 500;
 {
   _title = [title copy];
   _title_label.text = title;
-  self.accessibilityLabel = title;
+  self.accessibilityLabel = SKSpoken(title);
   [self setNeedsLayout];
 }
 

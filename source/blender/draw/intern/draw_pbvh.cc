@@ -59,7 +59,7 @@
 
 #ifdef WITH_APPLE_CROSSPLATFORM
 /* Development switches (`mtl_ios_shader_stats.mm`). */
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
+#include "BLI_sharit_dev_switch.hh"
 /* Development latency log (`GHOST_SystemIOS.mm`): a sculpt step changed what's drawn. */
 extern "C" void GHOST_iosLatencyStep();
 #endif
@@ -92,7 +92,7 @@ uint64_t ViewportRequest::hash() const
  */
 static int face_set_color_seed(const Mesh &mesh)
 {
-  if (GPU_ios_dev_switch("fs_seed_prop_") && mesh.id.properties) {
+  if (SHARIT_DEV_SWITCH("fs_seed_prop_") && mesh.id.properties) {
     if (const IDProperty *prop = IDP_GetPropertyTypeFromGroup(
             mesh.id.properties, "sharit_fs_seed", IDP_INT))
     {
@@ -3567,6 +3567,8 @@ bool DrawCacheImpl::ensure_direct_array(DirectArray &array,
   }
   array.data = data;
   array.len = len;
+  /* -=S=-: steps that write these arrays wait for frames still reading them (12-07). */
+  bke::pbvh::set_direct_draw_wait(GPU_vertbuf_host_memory_write_wait);
   return true;
 }
 
@@ -4017,7 +4019,7 @@ Vector<gpu::VertBuf *> DrawCacheImpl::ensure_direct_vbos(const Object &object,
    * and smooth faces apart. */
   const bool face_sets_per_triangle = merged;
 #ifdef WITH_APPLE_CROSSPLATFORM
-  if (direct_unsupported_ || GPU_ios_dev_switch("direct_draw_off_")) {
+  if (direct_unsupported_ || SHARIT_DEV_SWITCH("direct_draw_off_")) {
     return {};
   }
   const bke::pbvh::Tree &pbvh = *bke::object::pbvh_get(object);
@@ -4070,7 +4072,7 @@ Vector<gpu::VertBuf *> DrawCacheImpl::ensure_direct_vbos(const Object &object,
          * 1/255 off). Exact against the old path, bent quads included; `direct_mixed_shading_off_`
          * sends mixed meshes back to the old path. */
         if (!merged || (wants_normals && (!flat_from_derivatives ||
-                                          GPU_ios_dev_switch("direct_mixed_shading_off_"))))
+                                          SHARIT_DEV_SWITCH("direct_mixed_shading_off_"))))
         {
           return {};
         }
@@ -4128,7 +4130,7 @@ Vector<gpu::VertBuf *> DrawCacheImpl::ensure_direct_vbos(const Object &object,
                                              .as_span() :
                                          bke::pbvh::vert_normals_eval_from_eval(object);
 #ifdef WITH_APPLE_CROSSPLATFORM
-        if (!grids && GPU_ios_dev_switch("direct_packed_normals_")) {
+        if (!grids && SHARIT_DEV_SWITCH("direct_packed_normals_")) {
           static const GPUVertFormat packed_format = GPU_vertformat_from_attribute(
               "nor", gpu::VertAttrType::SNORM_10_10_10_2);
           if (!direct_packed_normals_ ||
@@ -4487,7 +4489,7 @@ std::optional<Vector<DrawCache::MergedBatch>> DrawCacheImpl::cull_grids(
 #ifdef WITH_APPLE_CROSSPLATFORM
   PRF_scope(ProfileCategory::Draw);
   const bke::pbvh::Tree &pbvh = *bke::object::pbvh_get(object);
-  if (pbvh.type() != bke::pbvh::Type::Grids || GPU_ios_dev_switch("backface_cull_off_")) {
+  if (pbvh.type() != bke::pbvh::Type::Grids || SHARIT_DEV_SWITCH("backface_cull_off_")) {
     return std::nullopt;
   }
   const SubdivCCG &subdiv_ccg = *object.runtime->sculpt_session->subdiv_ccg;
@@ -4700,7 +4702,7 @@ std::optional<Vector<DrawCache::MergedBatch>> DrawCacheImpl::ensure_merged_tris_
 #ifdef WITH_APPLE_CROSSPLATFORM
   PRF_scope(ProfileCategory::Draw);
   const bke::pbvh::Tree &pbvh = *bke::object::pbvh_get(object);
-  if (pbvh.type() != bke::pbvh::Type::Mesh || GPU_ios_dev_switch("merge_draws_off_")) {
+  if (pbvh.type() != bke::pbvh::Type::Mesh || SHARIT_DEV_SWITCH("merge_draws_off_")) {
     return std::nullopt;
   }
   const Object &object_orig = *DEG_get_original(&object);
@@ -4721,7 +4723,7 @@ std::optional<Vector<DrawCache::MergedBatch>> DrawCacheImpl::ensure_merged_tris_
    * positions and normals pulled in the vertex shader (see #direct_corner_tris_). */
   Vector<std::string, 2> corner_names;
   const bool corner_attrs = request.flat_from_derivatives &&
-                            !GPU_ios_dev_switch("direct_corner_attrs_off_");
+                            !SHARIT_DEV_SWITCH("direct_corner_attrs_off_");
   for (const AttributeRequest &attr : request.attributes) {
     if (const GenericRequest *name = std::get_if<GenericRequest>(&attr)) {
       const bke::GAttributeReader reader = orig_mesh_data.attributes.lookup(*name);
@@ -4836,7 +4838,7 @@ std::optional<Vector<DrawCache::MergedBatch>> DrawCacheImpl::ensure_merged_tris_
                     const CustomRequest *custom = std::get_if<CustomRequest>(&attr);
                     return custom && *custom == CustomRequest::Normal;
                   }) &&
-      !GPU_ios_dev_switch("face_normal_tris_off_"))
+      !SHARIT_DEV_SWITCH("face_normal_tris_off_"))
   {
     face_normals = this->ensure_direct_face_normal_tris(object, orig_mesh_data);
     if (face_normals == nullptr) {
@@ -4851,7 +4853,7 @@ std::optional<Vector<DrawCache::MergedBatch>> DrawCacheImpl::ensure_merged_tris_
   /* Back-face culling: nodes whose triangles all face away from the eye are left out. */
   IndexMaskMemory cull_memory;
   IndexMask draw_nodes = visible_nodes;
-  if (cull && direct_mesh_closed_ && !GPU_ios_dev_switch("backface_cull_off_")) {
+  if (cull && direct_mesh_closed_ && !SHARIT_DEV_SWITCH("backface_cull_off_")) {
     const int64_t nodes_num = pbvh.nodes_num();
     if (direct_cones_.size() != nodes_num) {
       direct_cones_ = Array<NodeCone>(nodes_num);
@@ -4866,11 +4868,11 @@ std::optional<Vector<DrawCache::MergedBatch>> DrawCacheImpl::ensure_merged_tris_
        * most one draw in a row skips them. Off switch `cones_defer_off_`. */
       const uint64_t draw = sharit_viewport_draw_count();
       if ((!direct_cones_deferred_ || draw == direct_cones_deferred_draw_) &&
-          !GPU_ios_dev_switch("cones_defer_off_"))
+          !SHARIT_DEV_SWITCH("cones_defer_off_"))
       {
         if (!direct_cones_deferred_) {
           direct_cones_deferred_draw_ = draw;
-          if (GPU_ios_dev_switch("undo_time_log_")) {
+          if (SHARIT_DEV_SWITCH("undo_time_log_")) {
             bke::pbvh::sculpt_debug_log("cones deferred");
           }
         }
@@ -4885,7 +4887,7 @@ std::optional<Vector<DrawCache::MergedBatch>> DrawCacheImpl::ensure_merged_tris_
             direct_cones_dirty_,
             cull_memory);
 #ifdef WITH_APPLE_CROSSPLATFORM
-        const bool time_log = GPU_ios_dev_switch("undo_time_log_");
+        const bool time_log = SHARIT_DEV_SWITCH("undo_time_log_");
         const double t0 = time_log ? BLI_time_now_seconds() : 0.0;
 #endif
         this->calc_direct_cones(object, dirty);
@@ -4920,7 +4922,7 @@ std::optional<Vector<DrawCache::MergedBatch>> DrawCacheImpl::ensure_merged_tris_
    * (`sharit_sculpt_lod_block_set` in `draw_sculpt.cc` leaves `node_units_per_pixel` empty). */
   const bool lod = !node_units_per_pixel.is_empty() && !pulled && face_set_tris == nullptr &&
                    face_colors == nullptr && parts == 1 &&
-                   !GPU_ios_dev_switch("dense_lod_off_") &&
+                   !SHARIT_DEV_SWITCH("dense_lod_off_") &&
                    this->ensure_dense_lod(object, orig_mesh_data);
   if (lod && dense_lod_level_.size() < pbvh.nodes_num()) {
     Array<uint8_t> levels(pbvh.nodes_num(), 0);
@@ -4934,8 +4936,8 @@ std::optional<Vector<DrawCache::MergedBatch>> DrawCacheImpl::ensure_merged_tris_
    * at twice / three times the edge length (a coarser picture while the view moves; the settle
    * frame is full detail as always). Off by default. */
   const float lod_scale = !lod                                      ? 1.0f :
-                          GPU_ios_dev_switch("dense_lod_wider_") ? 3.0f :
-                          GPU_ios_dev_switch("dense_lod_wide_")  ? 2.0f :
+                          SHARIT_DEV_SWITCH("dense_lod_wider_") ? 3.0f :
+                          SHARIT_DEV_SWITCH("dense_lod_wide_")  ? 2.0f :
                                                                    1.0f;
   const auto level_for = [](const float pixels, const float limit) {
     int level = 0;
@@ -4959,7 +4961,7 @@ std::optional<Vector<DrawCache::MergedBatch>> DrawCacheImpl::ensure_merged_tris_
     dense_lod_level_[i] = uint8_t(level);
     return level;
   };
-  const bool log_counts = lod && GPU_ios_dev_switch("dense_lod_log_") &&
+  const bool log_counts = lod && SHARIT_DEV_SWITCH("dense_lod_log_") &&
                           (dense_lod_log_calls_++ % 120) == 0;
   std::array<int64_t, DenseLod::levels_num + 1> log_nodes{}, log_tris{};
 

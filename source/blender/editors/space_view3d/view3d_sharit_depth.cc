@@ -123,7 +123,7 @@ static wmOperatorStatus sharit_depth_check_exec(bContext *C, wmOperator * /*op*/
 
 void VIEW3D_OT_sharit_depth_check(wmOperatorType *ot)
 {
-  ot->name = "SHARiT Depth Check";
+  ot->name = "-=S=- Depth Check";
   ot->idname = "VIEW3D_OT_sharit_depth_check";
   ot->description = "Development: the depth at the view's center before and after it is ensured";
   ot->exec = sharit_depth_check_exec;

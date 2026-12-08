@@ -141,7 +141,7 @@ class USERPREF_MT_save_load(Menu):
         app_template = prefs.app_template
         if app_template:
             display_name = bpy.path.display_name(iface_(app_template))
-            layout.operator("wm.read_factory_userpref", text="Load Factory SHARiT Preferences")
+            layout.operator("wm.read_factory_userpref", text="Load Factory -=S=- Preferences")
             props = layout.operator(
                 "wm.read_factory_userpref",
                 text=iface_("Load Factory {:s} Preferences").format(display_name),
@@ -792,7 +792,7 @@ class USERPREF_PT_system_display_graphics(SystemPanel, CenterAlignMixIn, Panel):
             col.prop(system, "gpu_preferred_device")
 
         if system.gpu_backend != gpu.platform.backend_type_get():
-            layout.label(text="A restart of SHARiT is required", icon='STATUS_INFO')
+            layout.label(text="A restart is required", icon='STATUS_INFO')
 
         if system.gpu_backend == 'VULKAN':
             if sys.platform == "win32" and gpu.platform.device_type_get() == 'QUALCOMM':
@@ -2316,6 +2316,8 @@ class USERPREF_PT_navigation_gamepad(NavigationPanel, CenterAlignMixIn, Panel):
         col.label(text="D-Pad Right: Ctrl (Invert)")
         col.label(text="D-Pad Down: Alt")
         if context.preferences.view.interface_style == 'NATIVE_IOS':
+            col.label(text="D-Pad Left: Quick Menu (hold: the mode's pie)")
+        if context.preferences.view.interface_style == 'NATIVE_IOS':
             col.label(text="Hold L1 / L2 / both + left stick: Size / Falloff / Strength")
             col.label(text="Stick Click: open the Sculpt Pie, then pick")
             col.label(text="Sculpt Pie: Left Stick points, Bottom Button picks, Right Button back")
@@ -3255,26 +3257,36 @@ class USERPREF_PT_experimental_tweaks(ExperimentalPanel, Panel):
 # -----------------------------------------------------------------------------
 # Donate Panel (SHARiT)
 
+def _sharit_support_label():
+    """What supporting -=S=- is called ("Buy Me Coffee"): the Preferences section's own name
+    (`rna_userdef.cc`, from `BLI_sharit_support.hh`)."""
+    items = bpy.types.Preferences.bl_rna.properties["active_section"].enum_items
+    return items["DONATE"].name if "DONATE" in items else "Buy Me Coffee"
+
+
 class USERPREF_PT_donate(CenterAlignMixIn, Panel):
     bl_space_type = 'PREFERENCES'
     bl_region_type = 'WINDOW'
     bl_context = "donate"
-    bl_label = "Support SHARiT"
+    bl_label = "Support -=S=-"
 
     def draw_centered(self, _context, layout):
         # The link lives in one place (`bl_operators.wm`), read at each draw.
         from bl_operators.wm import SHARIT_DONATE_URL
 
-        layout.label(text="SHARiT is free and open source. If it helps your work, you can support its development.")
+        layout.label(text="-=S=- is free and open source. If it helps your work, you can support its development.")
         row = layout.row()
         # A page in Safari (wm.url_open); greyed out while there is no link yet.
         row.enabled = bool(SHARIT_DONATE_URL)
-        row.operator("wm.url_open", text="Donate", icon='FUND').url = SHARIT_DONATE_URL
+        # -=S=- (the user, 12-07): "Buy Me Coffee", not "Donate"; the words live in one place
+        # (`BLI_sharit_support.hh`), read here from the section's own name.
+        label = _sharit_support_label()
+        row.operator("wm.url_open", text=label, icon='FUND').url = SHARIT_DONATE_URL
         # Apple Pay, a second way: only in a build with it (WITH_SHARIT_APPLE_PAY), its merchant ID
         # and server set, on a device that can pay (the operator's poll). It opens SHARiT's sheet,
-        # where Apple's own Donate button is; this row names it in words only.
+        # where Apple's own Tip button is; this row names it in words only.
         if self._apple_pay_ready():
-            layout.operator("sharit.donate_apple_pay", text="Donate with Apple Pay\u2026")
+            layout.operator("sharit.donate_apple_pay", text=label + " with Apple Pay\u2026")
 
     @staticmethod
     def _apple_pay_ready():

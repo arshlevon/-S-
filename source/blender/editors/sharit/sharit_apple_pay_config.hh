@@ -7,8 +7,8 @@
  *
  * SHARiT's Apple Pay donations: the one place their settings are kept. Read only when the
  * build has `WITH_SHARIT_APPLE_PAY` (OFF by default; `tools/sharit/donate_server/README.md`
- * says how to turn it on). While the merchant ID or the server's address is empty, the Apple
- * Pay button stays hidden.
+ * says how to turn it on). While the merchant ID, the server's address or the payee is empty,
+ * the Apple Pay button stays hidden.
  */
 
 #pragma once
@@ -32,7 +32,9 @@ inline constexpr int k_preset_cents[] = {500, 1000, 2500, 5000};
 inline constexpr int k_custom_min_cents = 100;
 inline constexpr int k_custom_max_cents = 100000;
 
-/** What the Apple Pay sheet names the payment to. */
-inline constexpr const char *k_payee = "SHARiT";
+/** What the Apple Pay sheet names the payment to ("Donation to ..."): the business name the
+ * person will see on their card statement, i.e. the Stripe account's statement descriptor. Empty
+ * until then. */
+inline constexpr const char *k_payee = "";
 
 }  // namespace blender::ed::sharit::apple_pay

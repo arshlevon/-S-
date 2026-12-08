@@ -610,7 +610,7 @@
   for (NSUInteger i = 0; i < n; i++) {
     SKSegmentView *seg = _segments[i];
     SKEnumItem *item = _items[i];
-    seg.accessibilityLabel = item.name.length ? item.name : item.identifier;
+    seg.accessibilityLabel = SKSpoken(item.name.length ? item.name : item.identifier);
     seg.accessibilityHint = item.itemDescription;
     UIAccessibilityTraits traits = UIAccessibilityTraitButton;
     if ([_selection containsIndex:i] && !mixed) {

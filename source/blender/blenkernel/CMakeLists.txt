@@ -520,6 +520,7 @@ set(SRC
   BKE_sculpt_timing.hh
   BKE_shader_fx.hh
   BKE_sharit_damage.hh
+  BKE_sharit_stage_log.hh
   BKE_sharit_preset_bounds.hh
   BKE_shrinkwrap.hh
   BKE_softbody.h

@@ -333,7 +333,7 @@ typedef NS_ENUM(NSInteger, SKPadKeyKind) {
     _image.contentMode = UIViewContentModeCenter;
     [self addSubview:_image];
   }
-  self.accessibilityLabel = spoken ?: title;
+  self.accessibilityLabel = SKSpoken(spoken ?: title);
   self.accessibilityTraits = UIAccessibilityTraitButton | UIAccessibilityTraitKeyboardKey;
   [self sk_traitsDidChange];
   return self;

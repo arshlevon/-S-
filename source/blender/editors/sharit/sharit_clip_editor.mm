@@ -23,8 +23,7 @@
  * and Dopesheet views of the preview region with the native time ruler (C5).
  *
  * On by default in Touch since 2026-11-24 (every view measured against Blender's own drawing,
- * playback checked at the scene's rate); the development switch `sharit_clip_native_off_` turns
- * it off (Blender's own drawing of the editor), as the Image Editor's off switches do.
+ * playback checked at the scene's rate).
  *
  * Compiled with ARC.
  */
@@ -104,7 +103,6 @@
 #include "sharit_editor_canvas.hh"
 
 /* A development switch file in Documents (`mtl_backend.mm`). */
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
 
 /* -------------------------------------------------------------------- */
 /** \name The Dopesheet's channel list: its native views (C6)
@@ -1517,24 +1515,21 @@ bool clip_editor_region_draw(const bContext *C, ARegion *region)
 {
   const SpaceClip *sc = CTX_wm_space_clip(C);
   /* On by default (see the top of the file); the host itself refuses outside Touch. */
-  const bool native = sc != nullptr && sc->view == SC_VIEW_CLIP && frame_active() &&
-                      !GPU_ios_dev_switch("sharit_clip_native_off_");
+  const bool native = sc != nullptr && sc->view == SC_VIEW_CLIP && frame_active();
   return clip_region_draw(C, region, native, make_client);
 }
 
 bool clip_editor_preview_region_draw(const bContext *C, ARegion *region)
 {
   const SpaceClip *sc = CTX_wm_space_clip(C);
-  const bool native = clip_time_view(sc) && frame_active() &&
-                      !GPU_ios_dev_switch("sharit_clip_native_off_");
+  const bool native = clip_time_view(sc) && frame_active();
   return clip_region_draw(C, region, native, make_time_client);
 }
 
 bool clip_editor_channels_region_draw(const bContext *C, ARegion *region)
 {
   const SpaceClip *sc = CTX_wm_space_clip(C);
-  const bool native = sc != nullptr && sc->view == SC_VIEW_DOPESHEET && frame_active() &&
-                      !GPU_ios_dev_switch("sharit_clip_native_off_");
+  const bool native = sc != nullptr && sc->view == SC_VIEW_DOPESHEET && frame_active();
   return clip_region_draw(C, region, native, make_channels_client);
 }
 

@@ -54,9 +54,19 @@ def test_a_pie_left_open_on_cloth_is_closed_and_reset(b):
 
 def test_a_saved_cloth_page_before_the_pie_is_loaded_goes(b):
     """Cloth saved while the app was closed, so the app has not read it yet: the reset takes the
-    file away from inside the app, and the pie opens on Sculpt."""
+    file away from inside the app, and the pie opens on Sculpt. (12-06: the bench's reset removes
+    the saved page, so a run that starts here had none to change: the pie is stepped once first,
+    as a person does, and the app saves the page.)"""
+    if _file(b) is None:
+        where = pie._scene(b, s.TOUCH)
+        pie._open_by_squeeze(b, where)
+        b.tap(pie._centre(b))
+        b.wait_until(lambda: _active(b) == 1, what="the pie's page saved")
+        b.pencil_squeeze(where, phases=(0, 2))
+        b.wait_gone(cls=pie.PIE)
     b.quit()
     f = _file(b)
+    assert f, "no saved pie page in the copy's container"
     data = json.load(open(f))
     data["active"] = 4
     json.dump(data, open(f, "w"))

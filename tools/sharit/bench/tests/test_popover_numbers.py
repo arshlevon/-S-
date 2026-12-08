@@ -11,11 +11,13 @@ The pad now takes the popover's place over its content and gives it back when it
 
 import time
 
+import test_header_hold as hold
+
 TS = "result = bpy.context.scene.tool_settings."
 
 
 def _popover(b, name, holds):
-    b.tap(b.one(text=name, cls="SKButton"))
+    hold.open_options(b, name)  # (A tap, or a hold on the popover's switch.)
     b.wait_for(text=holds)
     time.sleep(0.4)
     return b.first(cls="SKPopoverContainer")

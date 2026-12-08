@@ -33,6 +33,8 @@
 #include "BKE_screen.hh"
 #include "BKE_unit.hh"
 
+#include "BLI_time.hh"
+
 #include "WM_api.hh"
 #include "WM_ios_input_table.hh"
 #include "WM_types.hh"
@@ -553,13 +555,16 @@ void bar_tick(bContext *C)
   tool.number_text = tool.numbers ? number_text : "";
 
   const std::string now = signature(tool);
-  static int since_placed = 0;
-  const bool replace = !now.empty() && ++since_placed >= 30;
+  /* Placed again once a second while it shows (time, not turns: the main loop's rate changes and
+   * it stops while idle, F7 step 4). */
+  static double placed_time = 0.0;
+  const double time_now = BLI_time_now_seconds();
+  const bool replace = !now.empty() && time_now - placed_time >= 1.0;
   if (now == g_shown && !replace) {
     return;
   }
   const bool changed = now != g_shown;
-  since_placed = 0;
+  placed_time = time_now;
   g_shown = now;
   g_bar_shown = !now.empty();
   /* UIKit's views are never made or moved inside Blender's turn. */

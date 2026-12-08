@@ -8,9 +8,11 @@ that tap does nothing else (the selection, the mode and the scene's objects stay
 
 import time
 
+import test_header_hold as hold
+
 # The button's name: something its menu or popup must show.
 POPUPS = {
-    "SHARiT": "About SHARiT",
+    "S": "About -=S=-",  # The app button: the S mark, VoiceOver "S".
     "New": "General",
     "Import": "Wavefront OBJ (.obj)",
     "Export": "Wavefront OBJ (.obj)",
@@ -20,11 +22,12 @@ POPUPS = {
     "Render": "Render Image",
     "Help": "Blender Manual",
     "View, Select, Add, Object": "Select",
-    "Transform Orientation": "Gimbal",
-    "Transform Orientations": "Create Orientation",
+    # (-=S=- 12-05: Snapping,
+    # Proportional Editing (its falloff inside), Gizmos and Overlays open on their switches'
+    # holds: `test_header_hold.open_options`.)
+    "Transform Orientation": "Gimbal",  # (12-06: its list, as Pivot Point's.)
     "Pivot Point": "Median Point",
     "Snapping": "Snap Target",
-    "Proportional Editing Falloff": "Inverse Square",
     "Proportional Editing options": "Proportional Size",
     "Selectability & Visibility": "Mesh",
     "Gizmos": "Viewport Gizmos",
@@ -49,7 +52,7 @@ def _popups(b):
 def _make(name, holds):
     def test(b):
         before = b.py(STATE)
-        b.tap(b.one(text=name, cls="SKButton"))
+        hold.open_options(b, name)
         b.wait_for(text=holds)
         assert _popups(b), "%s opened something that is not a native popup" % name
         drawn = [blk for blk in b.blender_ui() if blk.get("buttons") and blk.get("region") != "TEMPORARY"]

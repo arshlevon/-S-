@@ -54,6 +54,17 @@
  * Takes the Pencil (hover and touches) while a quick meter is up: Blender hears nothing, so the
  * brush cursor stays where it was and nothing is sculpted. The Pencil's movement goes to the meter.
  */
+/* (-=S=- editors, 12-07) Touch's on-screen controller (the stick and L1 / L2 over the puck,
+ * `SKPuckControls`): the host says which screen points are on it, so the capture below leaves
+ * them to it. A person holds L1 on the screen, the Size meter comes up, and the thumb then goes
+ * to the stick: the capture, over everything while the meter is up, would take that touch. */
+static bool (*g_touch_pad_contains)(double x, double y) = nullptr;
+
+extern "C" void GHOST_iosTouchPadHitTest(bool (*contains)(double x, double y))
+{
+  g_touch_pad_contains = contains;
+}
+
 @interface GHOSTQuickMeterCapture : UIView
 /** `restart`: a new hover or touch began (measure from here, don't jump). */
 @property(nonatomic, copy) void (^onPencil)(CGPoint point, BOOL restart);
@@ -72,6 +83,17 @@
     [self addGestureRecognizer:hover];
   }
   return self;
+}
+
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event
+{
+  if (g_touch_pad_contains && self.window) {
+    const CGPoint p = [self convertPoint:point toCoordinateSpace:self.window.screen.coordinateSpace];
+    if (g_touch_pad_contains(p.x, p.y)) {
+      return NO;
+    }
+  }
+  return [super pointInside:point withEvent:event];
 }
 
 - (void)report:(CGPoint)point restart:(BOOL)restart
@@ -1590,6 +1612,10 @@ static BOOL pie_same_entry(NSDictionary *a, NSDictionary *b)
 - (void)showPaletteNamed:(NSString *)name;
 /** The name of the palette showing. */
 - (NSString *)activePaletteName;
+/** -=S=- (12-07): a value kept in the pie's file beside its palettes (the select mode the
+ * modeling pie last saw), and kept there. */
+- (nullable id)keptValueForKey:(NSString *)key;
+- (void)keepValue:(nullable id)value forKey:(NSString *)key;
 @end
 
 @implementation GHOSTPieStore {
@@ -1616,6 +1642,20 @@ static BOOL pie_same_entry(NSDictionary *a, NSDictionary *b)
                    defaults:^NSMutableDictionary * {
                      return pie_default_config();
                    }];
+}
+
+- (id)keptValueForKey:(NSString *)key
+{
+  return [self config][key];
+}
+
+- (void)keepValue:(id)value forKey:(NSString *)key
+{
+  if ([[self config][key] isEqual:value]) {
+    return;
+  }
+  [self config][key] = value;
+  [self save];
 }
 
 - (void)showPaletteNamed:(NSString *)name
@@ -2791,6 +2831,8 @@ static void files_remember_folder(NSURL *folder)
   UIVisualEffectView *_closeGroup;
   UIVisualEffectView *_workspaceGroup;
   UIVisualEffectView *_rightGroup;
+  /** The gear alone, at the far right (-=S=-, the user, 12-06). */
+  UIVisualEffectView *_settingsGroup;
   UIButton *_fileButton;
   UIButton *_undoButton;
   UIButton *_redoButton;
@@ -3174,7 +3216,7 @@ static NSString *const last_enabled_key = @"BlenderNativeInterfaceLastEnabled";
   NSArray<NSArray<NSString *> *> *styles = @[
     @[ @"CLASSIC", @"Desktop", @"rectangle.on.rectangle" ],
     @[ @"TOUCH", @"Touch", @"hand.tap" ],
-    @[ @"NATIVE_IOS", @"SHARiT", @"sparkles.rectangle.stack" ],
+    @[ @"NATIVE_IOS", @"-=S=-", @"sparkles.rectangle.stack" ],
   ];
   NSMutableArray<UIMenuElement *> *items = [NSMutableArray array];
   for (NSArray<NSString *> *style in styles) {
@@ -3187,6 +3229,7 @@ static NSString *const last_enabled_key = @"BlenderNativeInterfaceLastEnabled";
                                          }];
     if ([identifier isEqualToString:@"NATIVE_IOS"]) {
       action.state = UIMenuElementStateOn;
+      action.accessibilityLabel = @"S"; /* -=S=-: VoiceOver says the name, not the dashes. */
     }
     [items addObject:action];
   }
@@ -3206,7 +3249,7 @@ static NSString *const last_enabled_key = @"BlenderNativeInterfaceLastEnabled";
   UIAlertController *alert = [UIAlertController
       alertControllerWithTitle:[NSString stringWithFormat:@"Switch to %@?", name]
                        message:[NSString stringWithFormat:
-                                         @"SHARiT saves your file and restarts its interface in %@.",
+                                         @"Your file is saved and the interface restarts in %@.",
                                          name]
                 preferredStyle:UIAlertControllerStyleAlert];
   [alert addAction:[UIAlertAction actionWithTitle:@"Cancel"
@@ -3559,11 +3602,13 @@ static UIButton *make_menu_button(NSString *title, NSString *symbol, BOOL promin
     [self interfaceMenu],
   ]];
 
-  /* Undo and redo are the two- and three-finger taps: no buttons for them. Settings sits by File;
-   * the right holds the transform orientation (and the mode's own toggles). */
+  /* Undo and redo are the two- and three-finger taps: no buttons for them. The right holds the
+   * transform orientation (and the mode's own toggles), and the gear in a glass of its own at the
+   * very right, as in the other interfaces (the user, 12-06). */
   _undoButton.hidden = YES;
   _redoButton.hidden = YES;
-  _leftGroup = make_glass_group(@[ _fileButton, _settingsButton ]);
+  _leftGroup = make_glass_group(@[ _fileButton ]);
+  _settingsGroup = make_glass_group(@[ _settingsButton ]);
   _closeGroup = make_glass_group(@[ _closeRenderButton ]);
   /* Words (the workspace name) in a group of their own: never mixed with symbols. */
   _workspaceGroup = make_glass_group(@[ _modeButton, _workspaceButton ]);
@@ -3582,14 +3627,15 @@ static UIButton *make_menu_button(NSString *title, NSString *symbol, BOOL promin
     [center.leadingAnchor constraintEqualToAnchor:center_glass.contentView.leadingAnchor],
     [center.trailingAnchor constraintEqualToAnchor:center_glass.contentView.trailingAnchor],
   ]];
-  for (UIView *view in @[ _leftGroup, center_glass, _rightGroup ]) {
+  for (UIView *view in @[ _leftGroup, center_glass, _rightGroup, _settingsGroup ]) {
     [_topBar addSubview:view];
     [view.bottomAnchor constraintEqualToAnchor:_topBar.bottomAnchor constant:-2].active = YES;
   }
   [NSLayoutConstraint activateConstraints:@[
     [_leftGroup.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:12],
     [center_glass.centerXAnchor constraintEqualToAnchor:_topBar.centerXAnchor],
-    [_rightGroup.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-12],
+    [_settingsGroup.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-12],
+    [_rightGroup.trailingAnchor constraintEqualToAnchor:_settingsGroup.leadingAnchor constant:-8],
   ]];
 }
 
@@ -3832,6 +3878,8 @@ static NSArray *arr(id value)
   NSString *wanted = modes[[[self pieStore] activePaletteName]];
   if (wanted && ![wanted isEqualToString:str(_state[@"select_mode"], @"")]) {
     [self send:@{@"cmd" : @"select_mode", @"value" : wanted}];
+    /* (The pie's own change: it reopens where it was, on this palette.) */
+    [[self pieStore] keepValue:wanted forKey:@"select_mode_seen"];
   }
 }
 
@@ -3885,12 +3933,19 @@ static NSArray *arr(id value)
 
 - (void)openPie:(NSDictionary *)pie at:(CGPoint)point hasPoint:(BOOL)has_point
 {
-  /* Modeling: the pie opens on the palette for the select mode (Vertex, Edge, Face; Mesh when
-   * more than one is on). */
+  /* Every pie opens where it was last used (its palette is kept in its file: -=S=- 12-07, the
+   * user: "when I reopen the pie menu, it starts me exactly where I last was"). Modeling: unless
+   * the select mode was changed outside the pie since it last opened (a header button, a
+   * script): then on that mode's palette (Vertex, Edge, Face; Mesh when more than one is on). */
   if ([str(_state[@"pie_context"], @"") isEqualToString:@"edit_mesh"]) {
+    GHOSTPieStore *store = [self pieStore];
     NSString *select_mode = str(_state[@"select_mode"], @"");
-    NSDictionary *names = @{@"VERT" : @"Vertex", @"EDGE" : @"Edge", @"FACE" : @"Face"};
-    [[self pieStore] showPaletteNamed:names[select_mode] ?: @"Mesh"];
+    id seen = [store keptValueForKey:@"select_mode_seen"];
+    if (![seen isEqual:select_mode]) {
+      NSDictionary *names = @{@"VERT" : @"Vertex", @"EDGE" : @"Edge", @"FACE" : @"Face"};
+      [store showPaletteNamed:names[select_mode] ?: @"Mesh"];
+    }
+    [store keepValue:select_mode forKey:@"select_mode_seen"];
     pie = [self pieState] ?: pie;
   }
   [self hidePencilPicker];
@@ -4002,6 +4057,13 @@ static NSArray *arr(id value)
   if ((pressed & GHOST_kGamepadButtonLeftStick) && [_state[@"knife"] boolValue]) {
     [_impactHaptic impactOccurred];
     [self send:@{@"cmd" : @"knife", @"action" : @"confirm"}];
+    return;
+  }
+
+  /* Decision 41: the stick click commits the tool, as the squeeze does (outside Sculpt Mode). */
+  if ((pressed & GHOST_kGamepadButtonLeftStick) && [_state[@"commit"] boolValue] && _pie == nil) {
+    [_impactHaptic impactOccurred];
+    [self send:@{@"cmd" : @"commit"}];
     return;
   }
 
@@ -4328,11 +4390,22 @@ static NSArray *arr(id value)
   if (![self pieActive]) {
     return;
   }
-  /* Knife cutting: the squeeze ends this cut line (Blender's right click), no pie. */
+  /* Knife cutting: the squeeze ends the cut line being drawn (Blender's right click); with no
+   * line being drawn it makes the cuts and leaves the knife, as the stick click does (the user,
+   * 12-06). Blender's side decides which (`wm_ios_native_ui.cc`). No pie. */
   if ([_state[@"knife"] boolValue] && _pie == nil) {
     if (phase == 0) {
       [_selectionHaptic selectionChanged];
-      [self send:@{@"cmd" : @"knife", @"action" : @"new_cut"}];
+      [self send:@{@"cmd" : @"knife", @"action" : @"squeeze"}];
+    }
+    return;
+  }
+  /* Decision 41 (the user, 12-06): outside Sculpt Mode, a running tool operation is confirmed
+   * and the selection tool comes back; with a selection tool active the pie, as before. */
+  if ([_state[@"commit"] boolValue] && _pie == nil) {
+    if (phase == 0) {
+      [_impactHaptic impactOccurred];
+      [self send:@{@"cmd" : @"commit"}];
     }
     return;
   }
@@ -4466,9 +4539,18 @@ static NSArray *arr(id value)
     }
     [workspace_items addObject:action];
   }
-  _workspaceButton.menu = [UIMenu menuWithChildren:workspace_items];
+  /* -=S=- (the user, 12-06): Sculpting only for now. A single workspace is its name alone, not a
+   * menu of one (no pop-up indicator, no button): it still says where the person is. */
+  const BOOL single_workspace = workspace_items.count <= 1;
+  _workspaceButton.menu = single_workspace ? nil : [UIMenu menuWithChildren:workspace_items];
+  _workspaceButton.showsMenuAsPrimaryAction = !single_workspace;
+  _workspaceButton.userInteractionEnabled = !single_workspace;
+  _workspaceButton.accessibilityTraits = single_workspace ? UIAccessibilityTraitStaticText :
+                                                            UIAccessibilityTraitButton;
   UIButtonConfiguration *workspace_config = _workspaceButton.configuration;
   workspace_config.title = workspace_display_name(workspace);
+  workspace_config.indicator = single_workspace ? UIButtonConfigurationIndicatorNone :
+                                                  UIButtonConfigurationIndicatorPopup;
   _workspaceButton.configuration = workspace_config;
 
   /* Showing a render: only "Done" (back to the 3D Viewport) in the middle. */
@@ -4507,7 +4589,8 @@ static NSArray *arr(id value)
       [self updateSymmetryMenu:axes];
     }
   }
-  update_group_visibility(_leftGroup, @[ _fileButton, _settingsButton ]);
+  update_group_visibility(_leftGroup, @[ _fileButton ]);
+  update_group_visibility(_settingsGroup, @[ _settingsButton ]);
   update_group_visibility(_closeGroup, @[ _closeRenderButton ]);
   update_group_visibility(_workspaceGroup, @[ _modeButton, _workspaceButton ]);
   update_group_visibility(_rightGroup, @[
@@ -5078,6 +5161,13 @@ bool GHOST_iosNativeUIQuickMeterPencil(CGPoint point, int phase)
 
 /** The pie, the quick meters and the controller are on: with the SHARiT style's controls, or
  * alone (Touch). */
+/** -=S=- (12-07): a pie or a meter is open (the controller's face buttons keep their own jobs
+ * then, `GHOST_SystemIOS.mm` #mirror_right_side). Main thread only. */
+bool GHOST_iosNativeModal()
+{
+  return NSThread.isMainThread && [[GHOSTNativeUI shared] isModal];
+}
+
 extern "C" bool GHOST_iosPieSystemActive()
 {
   return NSThread.isMainThread && [[GHOSTNativeUI shared] pieActive];
@@ -5094,8 +5184,19 @@ extern "C" void GHOST_iosPieSystemSet(bool on)
 /** The Pencil was squeezed (phase: 0 began, 1 changed, 2 ended, 3 cancelled): the pie. Called
  * when the input table says so (`GHOST_WindowIOS.mm`), which has already read iPadOS's Pencil
  * setting (Ignore: never called). Returns whether the pie system took it. */
+/** -=S=- (12-07): a native menu open with a row lit by the hover takes the squeeze first (that
+ * row's context menu, `sharit_popups.mm`), before the pie and decision 41's commit. */
+static bool (*g_squeeze_menu_hook)(int phase) = nullptr;
+extern "C" void GHOST_iosSqueezeMenuHookSet(bool (*hook)(int phase))
+{
+  g_squeeze_menu_hook = hook;
+}
+
 bool GHOST_iosPencilSqueeze(CGPoint point, bool has_point, int phase)
 {
+  if (g_squeeze_menu_hook && g_squeeze_menu_hook(phase)) {
+    return true;
+  }
   GHOSTNativeUI *ui = [GHOSTNativeUI shared];
   if (![ui pieActive]) {
     return false;
@@ -5121,6 +5222,23 @@ bool GHOST_iosPencilDoubleTap()
  * the controller meet it as they meet a real one. */
 static bool g_bench_pad_on = false;
 static GHOST_GamepadState g_bench_pad;
+/** -=S=- (12-06): its battery's "Power Info" byte, as a Switch 2 Joy-Con reports it (-1: none
+ * read), kept across the requests that set its buttons (the window bar's Joy-Con popover). */
+static int16_t g_bench_pad_power = -1;
+/** -=S=- (12-07): its battery as a controller iPadOS knows reports it (level -1: none). */
+static float g_bench_pad_battery_level = -1.0f;
+static int8_t g_bench_pad_battery_state = -1;
+
+extern "C" void GHOST_iosBenchGamepadBattery(float level, int state)
+{
+  g_bench_pad_battery_level = level;
+  g_bench_pad_battery_state = int8_t(state);
+}
+
+extern "C" void GHOST_iosBenchGamepadPower(int power_info)
+{
+  g_bench_pad_power = int16_t(power_info);
+}
 
 /** `axes`: left x, left y, right x, right y, left trigger, right trigger. */
 extern "C" void GHOST_iosBenchGamepadSet(int on, uint32_t buttons, const float axes[6])
@@ -5146,6 +5264,9 @@ bool GHOST_iosBenchGamepadState(GHOST_GamepadState &r_state)
     return false;
   }
   r_state = g_bench_pad;
+  r_state.power_info = g_bench_pad_power;
+  r_state.battery_level = g_bench_pad_battery_level;
+  r_state.battery_state = g_bench_pad_battery_state;
   return true;
 }
 
@@ -5177,11 +5298,11 @@ extern "C" void GHOST_iosRecoveryOffer(const char *name_c, const char *when_c)
     }
     NSString *message =
         when.length > 0 ?
-            [NSString stringWithFormat:@"SHARiT closed while “%@” had unsaved changes. A copy was "
-                                       @"saved %@.",
+            [NSString stringWithFormat:@"“%@” had unsaved changes when the app closed. A copy "
+                                       @"was saved %@.",
                                        name,
                                        when] :
-            [NSString stringWithFormat:@"SHARiT closed while “%@” had unsaved changes.", name];
+            [NSString stringWithFormat:@"“%@” had unsaved changes when the app closed.", name];
     UIAlertController *alert =
         [UIAlertController alertControllerWithTitle:@"Recover Unsaved Work?"
                                             message:message

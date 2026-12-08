@@ -51,6 +51,7 @@
 #include "RNA_access.hh"
 #include "RNA_prototypes.hh"
 
+#include "BLI_sharit_dev_switch.hh"
 #include "../sharit_editor_canvas.hh"
 #include "../sharit_internal.hh"
 #include "../sharit_panel_desc.hh"
@@ -66,7 +67,6 @@
 using namespace blender;
 using namespace blender::ed::sharit;
 
-extern "C" bool GPU_ios_dev_switch(const char *name);
 
 /** The inspector's width and its largest height, in points (taller content scrolls). */
 static const CGFloat kInspectorWidth = 344.0;
@@ -986,7 +986,7 @@ void message_popover(const ARegion &region,
 
 void inspector_sync(const ARegion &region)
 {
-  if (GPU_ios_dev_switch("sharit_nodes_inspector_check_")) {
+  if (SHARIT_DEV_SWITCH("sharit_nodes_inspector_check_")) {
     static double last_dev = 0.0;
     static bool dev_pending = false;
     const double now = BLI_time_now_seconds();

@@ -25,6 +25,7 @@
 #include <cmath>
 #include <string>
 
+#include "BLI_sharit_support.hh"
 #include "BKE_context.hh"
 #include "BKE_report.hh"
 
@@ -44,11 +45,13 @@ namespace blender::ed::sharit::apple_pay {
 static int g_can_pay_override = -1;
 static std::string g_merchant_id_override;
 static std::string g_server_url_override;
+static std::string g_payee_override;
 static bool g_overrides = false;
 #else
 static constexpr int g_can_pay_override = -1;
 static const std::string g_merchant_id_override;
 static const std::string g_server_url_override;
+static const std::string g_payee_override;
 static constexpr bool g_overrides = false;
 #endif
 
@@ -62,6 +65,11 @@ static NSString *server_url()
   return @(g_overrides ? g_server_url_override.c_str() : k_server_url);
 }
 
+static NSString *payee()
+{
+  return @(g_overrides ? g_payee_override.c_str() : k_payee);
+}
+
 static NSArray<PKPaymentNetwork> *networks()
 {
   return @[ PKPaymentNetworkVisa, PKPaymentNetworkMasterCard, PKPaymentNetworkAmex,
@@ -70,7 +78,7 @@ static NSArray<PKPaymentNetwork> *networks()
 
 bool configured()
 {
-  return merchant_id().length > 0 && server_url().length > 0;
+  return merchant_id().length > 0 && server_url().length > 0 && payee().length > 0;
 }
 
 bool available()
@@ -102,7 +110,7 @@ static PKPaymentRequest *request_for(const int cents)
                                                               exponent:-2
                                                             isNegative:NO];
   request.paymentSummaryItems = @[ [PKPaymentSummaryItem
-      summaryItemWithLabel:[NSString stringWithFormat:@"Donation to %s", k_payee]
+      summaryItemWithLabel:[@SHARIT_SUPPORT_SUMMARY_PREFIX stringByAppendingString:payee()]
                     amount:amount] ];
   return request;
 }
@@ -228,12 +236,12 @@ bool donate(const int cents, void (^finished)(bool paid))
 }  // namespace blender::ed::sharit::apple_pay
 
 /* -------------------------------------------------------------------- */
-/** \name The Apple Pay sheet (Preferences > Donate > "Donate with Apple Pay...")
+/** \name The Apple Pay sheet (Preferences > Buy Me Coffee > "Buy Me Coffee with Apple Pay...")
  *
  * A sheet (the Human Interface Guidelines' Sheets page: a grabber, Cancel at the leading end
  * of its bar) holding the amount, the amount choice (the config's presets and Other, which
  * shows a field for a custom amount in US dollars) and, directly under the choice, Apple's own
- * button (`PKPaymentButton`, type Donate: Apple Pay's mark only on Apple's button). Its tap
+ * button (`PKPaymentButton`, type Tip: Apple Pay's mark only on Apple's button). Its tap
  * shows Apple's sheet for that amount; when the donation is paid this sheet closes.
  * \{ */
 
@@ -271,7 +279,7 @@ static NSString *money(const int cents)
   self = [super initWithNibName:nil bundle:nil];
   if (self) {
     _cents = k_preset_cents[1];
-    self.title = @"Donate with Apple Pay";
+    self.title = @SHARIT_SUPPORT_APPLE_PAY_LABEL;
   }
   return self;
 }
@@ -293,7 +301,7 @@ static NSString *money(const int cents)
   self.navigationItem.leftBarButtonItem.accessibilityIdentifier = @"applepay.cancel";
 
   UILabel *intro = [[UILabel alloc] init];
-  intro.text = @"Choose an amount to give to SHARiT's development.";
+  intro.text = @"Choose an amount to give to this app's development.";
   intro.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
   intro.textColor = UIColor.secondaryLabelColor;
   intro.numberOfLines = 0;
@@ -332,7 +340,10 @@ static NSString *money(const int cents)
   _range.adjustsFontForContentSizeCategory = YES;
   _range.hidden = YES;
 
-  _payButton = [PKPaymentButton buttonWithType:PKPaymentButtonTypeDonate
+  /* Tip, not Donate (the user, 12-07: "Buy Me Coffee"; Apple's Donate button is for approved
+   * nonprofits, Human Interface Guidelines > Apple Pay > button types; Tip is for "a
+   * gratuity", which a coffee is). */
+  _payButton = [PKPaymentButton buttonWithType:PKPaymentButtonTypeTip
                                          style:PKPaymentButtonStyleAutomatic];
   _payButton.accessibilityIdentifier = @"applepay.button";
   [_payButton addTarget:self action:@selector(sk_pay) forControlEvents:UIControlEventTouchUpInside];
@@ -478,9 +489,9 @@ static wmOperatorStatus donate_exec(bContext * /*C*/, wmOperator *op)
 
 static void SHARIT_OT_donate_apple_pay(wmOperatorType *ot)
 {
-  ot->name = "Donate with Apple Pay";
+  ot->name = SHARIT_SUPPORT_APPLE_PAY_LABEL;
   ot->idname = "SHARIT_OT_donate_apple_pay";
-  ot->description = "Give to SHARiT's development with Apple Pay";
+  ot->description = "Give to this app's development with Apple Pay";
   ot->exec = donate_exec;
   ot->poll = donate_poll;
 }
@@ -502,11 +513,15 @@ void operatortypes()
 
 namespace blender::ed::sharit::apple_pay {
 
-void bench_override(const int can_pay, const char *merchant, const char *server)
+void bench_override(const int can_pay,
+                    const char *merchant,
+                    const char *server,
+                    const char *payee)
 {
   g_overrides = merchant != nullptr;
   g_merchant_id_override = merchant ? merchant : "";
   g_server_url_override = server ? server : "";
+  g_payee_override = payee ? payee : "";
   g_can_pay_override = can_pay;
 }
 
@@ -583,7 +598,7 @@ std::string bench_sheet_json()
   NSDictionary *out = @{
     @"shown" : @(sheet != nil && sheet.viewIfLoaded.window != nil),
     @"cents" : @(sheet ? sheet.cents : 0),
-    @"button_type" : @"donate", /* (`PKPaymentButtonTypeDonate`: the only one this file makes) */
+    @"button_type" : @"tip", /* (`PKPaymentButtonTypeTip`: the only one this file makes) */
     @"button_enabled" : @(sheet ? sheet.payButton.enabled : NO),
     @"pay_taps" : @(sheet ? sheet.payTaps : 0),
   };
@@ -615,9 +630,10 @@ static std::string g_bench_text;
 
 extern "C" void SHARIT_apple_pay_bench_override(const int can_pay,
                                                 const char *merchant,
-                                                const char *server)
+                                                const char *server,
+                                                const char *payee)
 {
-  blender::ed::sharit::apple_pay::bench_override(can_pay, merchant, server);
+  blender::ed::sharit::apple_pay::bench_override(can_pay, merchant, server, payee);
 }
 
 extern "C" const char *SHARIT_apple_pay_bench_request(const int cents)

@@ -19,6 +19,9 @@
 
 namespace blender::ed::sharit {
 
+/** Preferences > Themes, generated once from the theme's RNA (`sharit_preferences.mm`). */
+const char *prefs_themes_json();
+
 static const char *const k_properties_object = R"JSON(
 {
   "root": "object",
@@ -3113,7 +3116,9 @@ static const char *const k_popover_shading = R"JSON(
 )JSON";
 
 /** Viewport Gizmos (`VIEW3D_PT_gizmo_display`): Viewport Gizmos, Object Gizmos with the Move
- * orientation, Empty, Light, Camera; greyed as Blender's while gizmos are off. */
+ * orientation, Empty, Light, Camera; greyed as Blender's while gizmos are off. (editors, 12-06:
+ * and Touch's "Puck", `preferences.view.show_touch_puck`, after Active Object, not greyed by the
+ * gizmos: the user turns the puck off to use a game controller; `space_view3d.py` has it too.) */
 static const char *const k_popover_gizmos = R"JSON(
 {
   "root": "space",
@@ -3127,6 +3132,9 @@ static const char *const k_popover_gizmos = R"JSON(
         {"prop": "show_gizmo_tool", "text": "Active Tools", "active": "show_gizmo"},
         {"prop": "show_gizmo_modifier", "text": "Active Modifier", "active": "show_gizmo"},
         {"prop": "show_gizmo_context", "text": "Active Object", "active": "show_gizmo"},
+        {"separator": true},
+        {"label": "Touch"},
+        {"prop": "preferences.view.show_touch_puck", "text": "Puck"},
         {"separator": true},
         {"label": "Object Gizmos", "active": "show_gizmo and show_gizmo_context"},
         {"prop": "scene.transform_orientation_slots[1].type", "text": "-", "active": "show_gizmo and show_gizmo_context"},
@@ -3214,6 +3222,725 @@ static const char *const k_popover_snapping = R"JSON(
         {"label": "Rotation Increment"},
         {"prop": "snap_angle_increment_3d", "text": "-"},
         {"prop": "snap_angle_increment_3d_precision", "text": "-"}
+      ]
+    }
+  ]
+}
+)JSON";
+
+/** -=S=- (12-06, the user: "the preference window still looks like blender in touch mode";
+ * decision 40): Preferences' sections as native rows, Blender's panels in its order
+ * (`space_userpref.py`, `USERPREF_PT_interface_*`, `USERPREF_PT_viewport_*`), shown by the native
+ * Preferences sheet (`sharit_preferences.mm`). */
+static const char *const k_prefs_interface = R"JSON(
+{
+  "root": "preferences",
+  "sections": [
+    {
+      "id": "USERPREF_PT_interface_style", "title": "Interface Style", "closed": false, "data": "preferences.view",
+      "rows": [
+        {"prop": "interface_style", "text": "-", "expand": true}
+      ]
+    },
+    {
+      "id": "USERPREF_PT_interface_display", "title": "Display", "closed": false, "data": "preferences.view",
+      "rows": [
+        {"prop": "ui_scale", "text": "Resolution Scale"},
+        {"prop": "ui_line_width", "text": "Line Width"},
+        {"prop": "show_splash", "text": "Splash Screen"},
+        {"prop": "show_developer_ui"},
+        {"separator": true},
+        {"prop": "show_tooltips", "text": "User Tooltips", "heading": "Tooltips"},
+        {"prop": "show_tooltips_python", "active": "show_tooltips"},
+        {"separator": true},
+        {"prop": "preferences.use_recent_searches", "text": "Sort by Most Recent", "heading": "Search"},
+        {"prop": "preferences.show_hidden_ids", "text": "Show Hidden"}
+      ]
+    },
+    {
+      "id": "USERPREF_PT_interface_editors", "title": "Editors", "closed": false, "data": "preferences.view",
+      "rows": [
+        {"prop": "preferences.system.use_region_overlap"},
+        {"prop": "show_area_handle", "heading": "Show"},
+        {"prop": "show_number_arrows", "text": "Numeric Input Arrows"},
+        {"prop": "show_navigate_ui"},
+        {"prop": "border_width"},
+        {"prop": "color_picker_type"},
+        {"prop": "header_align"},
+        {"prop": "factor_display_type"}
+      ],
+      "children": [
+        {
+          "id": "USERPREF_PT_interface_temporary_windows", "title": "Temporary Editors", "closed": true, "data": "preferences.view",
+          "rows": [
+            {"prop": "render_display_type", "text": "Render In"},
+            {"prop": "filebrowser_display_type", "text": "File Browser"},
+            {"prop": "preferences_display_type", "text": "Preferences"}
+          ]
+        },
+        {
+          "id": "USERPREF_PT_interface_statusbar", "title": "Status Bar", "closed": true, "data": "preferences.view",
+          "rows": [
+            {"prop": "show_statusbar_stats", "text": "Scene Statistics", "heading": "Show"},
+            {"prop": "show_statusbar_scene_duration", "text": "Scene Duration"},
+            {"prop": "show_statusbar_memory", "text": "System Memory"},
+            {"prop": "show_statusbar_vram", "text": "Video Memory"},
+            {"prop": "show_extensions_updates", "text": "Extensions Updates"},
+            {"prop": "show_statusbar_version", "text": "Blender Version"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "USERPREF_PT_interface_translation", "title": "Language", "closed": false, "data": "preferences.view",
+      "rows": [
+        {"prop": "language"},
+        {"prop": "use_translate_tooltips", "text": "Tooltips", "heading": "Translate"},
+        {"prop": "use_translate_interface", "text": "Interface"},
+        {"prop": "use_translate_reports", "text": "Reports"},
+        {"prop": "use_translate_new_dataname", "text": "New Data"},
+        {"prop": "date_format"},
+        {"prop": "time_format", "text": "Time"}
+      ]
+    },
+    {
+      "id": "USERPREF_PT_interface_accessibility", "title": "Accessibility", "closed": true, "data": "preferences.view",
+      "rows": [
+        {"prop": "use_reduce_motion"}
+      ]
+    },
+    {
+      "id": "USERPREF_PT_interface_text", "title": "Text Rendering", "closed": true, "data": "preferences.view",
+      "rows": [
+        {"prop": "use_text_antialiasing", "text": "Anti-Aliasing"},
+        {"prop": "use_text_render_subpixelaa", "text": "Subpixel Anti-Aliasing", "active": "use_text_antialiasing"},
+        {"prop": "text_hinting", "text": "Hinting", "active": "use_text_antialiasing"},
+        {"prop": "font_path_ui"},
+        {"prop": "font_path_ui_mono"}
+      ]
+    },
+    {
+      "id": "USERPREF_PT_interface_menus", "title": "Menus", "closed": true, "data": "preferences.view",
+      "rows": [
+        {"prop": "menu_close_leave"}
+      ],
+      "children": [
+        {
+          "id": "USERPREF_PT_interface_menus_mouse_over", "title": "Open on Mouse Over", "closed": false, "data": "preferences.view", "header_prop": "use_mouse_over_open",
+          "rows": [
+            {"prop": "open_toplevel_delay", "text": "Top Level", "active": "use_mouse_over_open"},
+            {"prop": "open_sublevel_delay", "text": "Sub Level", "active": "use_mouse_over_open"}
+          ]
+        },
+        {
+          "id": "USERPREF_PT_interface_menus_pie", "title": "Pie Menus", "closed": false, "data": "preferences.view",
+          "rows": [
+            {"prop": "pie_animation_timeout"},
+            {"prop": "pie_tap_timeout"},
+            {"prop": "pie_initial_timeout"},
+            {"prop": "pie_menu_radius"},
+            {"prop": "pie_menu_threshold"},
+            {"prop": "pie_menu_confirm"}
+          ]
+        }
+      ]
+    }
+  ]
+}
+)JSON";
+
+static const char *const k_prefs_viewport = R"JSON(
+{
+  "root": "preferences",
+  "sections": [
+    {
+      "id": "USERPREF_PT_viewport_display", "title": "Display", "closed": false, "data": "preferences.view",
+      "rows": [
+        {"prop": "show_object_info", "text": "Object Info", "heading": "Text Info Overlay"},
+        {"prop": "show_view_name", "text": "View Name"},
+        {"prop": "show_playback_fps", "text": "Playback Frame Rate (FPS)"},
+        {"prop": "playback_fps_samples", "text": "Samples", "active": "show_playback_fps"},
+        {"separator": true},
+        {"prop": "gizmo_size"},
+        {"prop": "lookdev_sphere_size"},
+        {"separator": true},
+        {"prop": "mini_axis_type", "text": "3D Viewport Axes"},
+        {"prop": "mini_axis_size", "text": "Size", "when": "mini_axis_type == 'MINIMAL'"},
+        {"prop": "mini_axis_brightness", "text": "Brightness", "when": "mini_axis_type == 'MINIMAL'"},
+        {"prop": "gizmo_size_navigate_v3d", "text": "Size", "when": "mini_axis_type == 'GIZMO'"},
+        {"separator": true},
+        {"prop": "use_fresnel_edit", "heading": "Fresnel"}
+      ]
+    },
+    {
+      "id": "USERPREF_PT_viewport_quality", "title": "Quality", "closed": false, "data": "preferences.system",
+      "rows": [
+        {"prop": "viewport_aa"},
+        {"prop": "use_overlay_smooth_wire", "text": "Overlay", "heading": "Smooth Wires"},
+        {"prop": "use_edit_mode_smooth_wire", "text": "Edit Mode"},
+        {"prop": "use_rt_shadows", "text": "Hardware Raytracing", "heading": "Shadows"}
+      ]
+    },
+    {
+      "id": "USERPREF_PT_viewport_textures", "title": "Textures", "closed": false, "data": "preferences.system",
+      "rows": [
+        {"prop": "gl_texture_limit", "text": "Limit Size"},
+        {"prop": "anisotropic_filter"},
+        {"prop": "gl_clip_alpha", "slider": true}
+      ]
+    },
+    {
+      "id": "USERPREF_PT_viewport_subdivision", "title": "Subdivision", "closed": true, "data": "preferences.system",
+      "rows": [
+        {"prop": "use_gpu_subdivision"}
+      ]
+    }
+  ]
+}
+)JSON";
+
+static const char *const k_prefs_editing = R"JSON(
+{
+  "root": "preferences",
+  "sections": [
+    {
+      "id": "USERPREF_PT_edit_objects", "title": "Objects", "closed": false, "data": "preferences.edit",
+      "rows": [],
+      "children": [
+        {
+          "id": "USERPREF_PT_edit_objects_new", "title": "New Objects", "closed": false, "data": "preferences.edit",
+          "rows": [
+            {"prop": "material_link", "text": "Link Materials To"},
+            {"prop": "object_align", "text": "Align To"},
+            {"prop": "use_enter_edit_mode", "text": "Enter Edit Mode"},
+            {"prop": "collection_instance_empty_size", "text": "Instance Empty Size"}
+          ]
+        },
+        {
+          "id": "USERPREF_PT_edit_objects_duplicate_data", "title": "Copy on Duplicate", "closed": true, "data": "preferences.edit",
+          "rows": [
+            {"prop": "use_duplicate_action", "text": "Action", "icon": "ACTION"},
+            {"prop": "use_duplicate_armature", "text": "Armature", "icon": "OUTLINER_DATA_ARMATURE"},
+            {"prop": "use_duplicate_camera", "text": "Camera", "icon": "OUTLINER_DATA_CAMERA"},
+            {"prop": "use_duplicate_curve", "text": "Curve", "icon": "OUTLINER_DATA_CURVE"},
+            {"prop": "use_duplicate_curves", "text": "Curves", "icon": "OUTLINER_DATA_CURVES"},
+            {"prop": "use_duplicate_grease_pencil", "text": "Grease Pencil", "icon": "OUTLINER_OB_GREASEPENCIL"},
+            {"prop": "use_duplicate_lattice", "text": "Lattice", "icon": "OUTLINER_DATA_LATTICE"},
+            {"prop": "use_duplicate_light", "text": "Light", "icon": "OUTLINER_DATA_LIGHT"},
+            {"prop": "use_duplicate_lightprobe", "text": "Light Probe", "icon": "OUTLINER_DATA_LIGHTPROBE"},
+            {"prop": "use_duplicate_material", "text": "Material", "icon": "MATERIAL_DATA"},
+            {"prop": "use_duplicate_mesh", "text": "Mesh", "icon": "OUTLINER_DATA_MESH"},
+            {"prop": "use_duplicate_metaball", "text": "Metaball", "icon": "OUTLINER_DATA_META"},
+            {"prop": "use_duplicate_node_tree", "text": "Node Tree", "icon": "NODETREE"},
+            {"prop": "use_duplicate_particle", "text": "Particle", "icon": "PARTICLES"},
+            {"prop": "use_duplicate_pointcloud", "text": "Point Cloud", "icon": "OUTLINER_DATA_POINTCLOUD"},
+            {"prop": "use_duplicate_speaker", "text": "Speaker", "icon": "OUTLINER_DATA_SPEAKER"},
+            {"prop": "use_duplicate_surface", "text": "Surface", "icon": "OUTLINER_DATA_SURFACE"},
+            {"prop": "use_duplicate_text", "text": "Text", "icon": "OUTLINER_DATA_FONT"},
+            {"prop": "use_duplicate_volume", "text": "Volume", "icon": "OUTLINER_DATA_VOLUME"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "USERPREF_PT_edit_cursor", "title": "3D Cursor", "closed": false, "data": "preferences.edit",
+      "rows": [
+        {"prop": "use_mouse_depth_cursor", "text": "Surface Project", "heading": "Cursor"},
+        {"prop": "use_cursor_lock_adjust", "text": "Lock Adjust"}
+      ]
+    },
+    {
+      "id": "USERPREF_PT_edit_annotations", "title": "Annotations", "closed": false, "data": "preferences.edit",
+      "rows": [
+        {"prop": "grease_pencil_default_color", "text": "Default Color"},
+        {"prop": "grease_pencil_eraser_radius", "text": "Eraser Radius"}
+      ]
+    },
+    {
+      "id": "USERPREF_PT_edit_weight_paint", "title": "Weight Paint", "closed": true, "data": "preferences.view",
+      "rows": [
+        {"prop": "use_weight_color_range", "text": "Custom Gradient"},
+        {"ramp": "weight_color_range", "text": "-", "active": "use_weight_color_range"}
+      ]
+    },
+    {
+      "id": "USERPREF_PT_edit_gpencil", "title": "Grease Pencil", "closed": true, "data": "preferences.edit",
+      "rows": [
+        {"prop": "grease_pencil_manhattan_distance", "text": "Manhattan", "heading": "Distance"},
+        {"prop": "grease_pencil_euclidean_distance", "text": "Euclidean"}
+      ]
+    },
+    {
+      "id": "USERPREF_PT_edit_text_editor", "title": "Text Editor", "closed": true, "data": "preferences.edit",
+      "rows": [
+        {"prop": "use_text_edit_auto_close"}
+      ]
+    },
+    {
+      "id": "USERPREF_PT_edit_node_editor", "title": "Node Editor", "closed": true, "data": "preferences.edit",
+      "rows": [
+        {"prop": "node_use_insert_offset", "text": "Auto-Offset"},
+        {"prop": "node_margin", "text": "Margin", "active": "node_use_insert_offset"},
+        {"prop": "node_preview_resolution", "text": "Preview Resolution"}
+      ]
+    },
+    {
+      "id": "USERPREF_PT_edit_sequence_editor", "title": "Video Sequencer", "closed": true, "data": "preferences.edit",
+      "rows": [
+        {"prop": "clamp_strips_by_default"}
+      ],
+      "children": [
+        {
+          "id": "USERPREF_PT_edit_sequence_editor_new_strips", "title": "New Strips", "closed": false, "data": "preferences.edit",
+          "rows": [
+            {"prop": "default_strip_length", "text": "Strip Length"},
+            {"prop": "connect_strips_by_default", "text": "Connect Movie Strips"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "USERPREF_PT_edit_misc", "title": "Miscellaneous", "closed": true, "data": "preferences.edit",
+      "rows": [
+        {"prop": "sculpt_paint_overlay_color", "text": "Sculpt Overlay Color"}
+      ]
+    }
+  ]
+}
+)JSON";
+
+static const char *const k_prefs_animation = R"JSON(
+{
+  "root": "preferences",
+  "sections": [
+    {
+      "id": "USERPREF_PT_animation_timeline", "title": "Timeline", "closed": false, "data": "preferences.view",
+      "rows": [
+        {"prop": "view2d_grid_spacing_min", "text": "Minimum Grid Spacing"},
+        {"prop": "timecode_style"},
+        {"prop": "view_frame_type"},
+        {"prop": "view_frame_seconds", "when": "view_frame_type == 'SECONDS'"},
+        {"prop": "view_frame_keyframes", "when": "view_frame_type == 'KEYFRAMES'"}
+      ],
+      "children": [
+        {
+          "id": "USERPREF_PT_animation_timeline_advanced", "title": "Advanced", "closed": true, "data": "preferences.edit",
+          "rows": [
+            {"prop": "use_negative_frames"},
+            {"label": "Negative frames can cause issues with audio playback and exporters.", "icon": "STATUS_WARNING_FILLED", "active": "use_negative_frames"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "USERPREF_PT_animation_keyframes", "title": "Keyframes", "closed": false, "data": "preferences.edit",
+      "rows": [
+        {"prop": "key_insert_channels", "expand": true},
+        {"prop": "use_keyframe_insert_needed", "with": ["use_auto_keyframe_insert_needed"], "labels": ["Manual", "Auto"], "text": "Only Insert Needed"},
+        {"prop": "use_visual_keying", "heading": "Keyframing"},
+        {"prop": "use_auto_keying", "text": "Enable in New Scenes", "heading": "Auto-Keyframing"},
+        {"prop": "use_auto_keying_warning", "text": "Show Warning"},
+        {"prop": "use_keyframe_insert_available", "text": "Only Insert Available"}
+      ]
+    },
+    {
+      "id": "USERPREF_PT_animation_fcurves", "title": "F-Curves", "closed": false, "data": "preferences.edit",
+      "rows": [
+        {"prop": "fcurve_unselected_alpha", "text": "Unselected Opacity"},
+        {"prop": "fcurve_new_auto_smoothing", "text": "Default Smoothing Mode"},
+        {"prop": "keyframe_new_interpolation_type", "text": "Default Interpolation"},
+        {"prop": "keyframe_new_handle_type", "text": "Default Handles"},
+        {"prop": "use_insertkey_xyz_to_rgb", "text": "XYZ to RGB"},
+        {"prop": "use_anim_channel_group_colors"},
+        {"prop": "show_only_selected_curve_keyframes"},
+        {"prop": "use_fcurve_high_quality_drawing"}
+      ]
+    }
+  ]
+}
+)JSON";
+
+static const char *const k_prefs_input = R"JSON(
+{
+  "root": "preferences",
+  "sections": [
+    {
+      "id": "USERPREF_PT_input_keyboard", "title": "Keyboard", "closed": false, "data": "preferences.inputs",
+      "rows": [
+        {"prop": "use_emulate_numpad"},
+        {"prop": "use_numeric_input_advanced"}
+      ]
+    },
+    {
+      "id": "USERPREF_PT_input_mouse", "title": "Mouse", "closed": false, "data": "preferences.inputs",
+      "rows": [
+        {"prop": "use_mouse_emulate_3_button", "text": "Emulate 3 Button Mouse"},
+        {"prop": "mouse_emulate_3_button_modifier", "text": "Modifier", "active": "use_mouse_emulate_3_button"},
+        {"prop": "use_mouse_continuous"},
+        {"prop": "use_drag_immediately"},
+        {"prop": "mouse_double_click_time", "text": "Double Click Speed"},
+        {"prop": "drag_threshold_mouse"},
+        {"prop": "drag_threshold_tablet"},
+        {"prop": "drag_threshold"},
+        {"prop": "move_threshold"}
+      ]
+    },
+    {
+      "id": "USERPREF_PT_input_tablet", "title": "Tablet", "closed": false, "data": "preferences.inputs",
+      "rows": [
+        {"prop": "pressure_threshold_max"},
+        {"prop": "pressure_softness"},
+        {"prop": "show_tablet_debug_values", "when": "preferences.experimental.use_paint_debug and preferences.view.show_developer_ui"}
+      ]
+    }
+  ]
+}
+)JSON";
+
+static const char *const k_prefs_system = R"JSON(
+{
+  "root": "preferences",
+  "sections": [
+    {
+      "id": "USERPREF_PT_system_network", "title": "Network", "closed": false, "data": "preferences.system",
+      "rows": [
+        {"prop": "use_online_access", "text": "Allow Online Access"},
+        {"prop": "network_timeout", "text": "Time Out"},
+        {"prop": "network_connection_limit", "text": "Connection Limit"}
+      ]
+    },
+    {
+      "id": "USERPREF_PT_system_memory", "title": "Memory & Limits", "closed": false, "data": "preferences.system",
+      "rows": [
+        {"prop": "preferences.edit.undo_steps", "text": "Undo Steps"},
+        {"prop": "preferences.edit.undo_memory_limit", "text": "Undo Memory Limit"},
+        {"prop": "preferences.edit.use_global_undo"},
+        {"separator": true},
+        {"prop": "scrollback", "text": "Console Scrollback Lines"},
+        {"separator": true},
+        {"prop": "texture_time_out", "text": "Texture Time Out"},
+        {"prop": "texture_collection_rate", "text": "Garbage Collection Rate"},
+        {"separator": true},
+        {"prop": "vbo_time_out", "text": "VBO Time Out"},
+        {"prop": "vbo_collection_rate", "text": "Garbage Collection Rate"},
+        {"separator": true},
+        {"prop": "nodes_stack_limit"}
+      ]
+    },
+    {
+      "id": "USERPREF_PT_system_video_sequencer", "title": "Video Sequencer", "closed": false, "data": "preferences.system",
+      "rows": [
+        {"prop": "memory_cache_limit"},
+        {"separator": true},
+        {"prop": "sequencer_proxy_setup"},
+        {"separator": true},
+        {"prop": "use_hardware_video_decoding"}
+      ]
+    },
+    {
+      "id": "USERPREF_PT_system_sound", "title": "Sound", "closed": true, "data": "preferences.system",
+      "rows": [
+        {"prop": "audio_device"},
+        {"prop": "audio_channels", "text": "Channels", "active": "audio_device not in {'SOUND_NONE', 'NONE', 'None', ''}"},
+        {"prop": "audio_mixing_buffer", "text": "Mixing Buffer", "active": "audio_device not in {'SOUND_NONE', 'NONE', 'None', ''}"},
+        {"prop": "audio_sample_rate", "text": "Sample Rate", "active": "audio_device not in {'SOUND_NONE', 'NONE', 'None', ''}"},
+        {"prop": "audio_sample_format", "text": "Sample Format", "active": "audio_device not in {'SOUND_NONE', 'NONE', 'None', ''}"}
+      ]
+    }
+  ]
+}
+)JSON";
+
+static const char *const k_prefs_save_load = R"JSON(
+{
+  "root": "preferences",
+  "sections": [
+    {
+      "id": "USERPREF_PT_saveload_blend", "title": "Blend Files", "closed": false, "data": "preferences.filepaths",
+      "rows": [
+        {"prop": "preferences.view.use_save_prompt", "heading": "Save"},
+        {"prop": "save_modified_images"},
+        {"prop": "save_version"},
+        {"prop": "recent_files"},
+        {"separator": true},
+        {"prop": "use_auto_save_temporary_files", "text": "Auto-Save"},
+        {"prop": "auto_save_time", "text": "Timer (Minutes)", "active": "use_auto_save_temporary_files"},
+        {"separator": true},
+        {"prop": "file_preview_type"},
+        {"separator": true},
+        {"prop": "use_relative_paths", "heading": "Default To"},
+        {"prop": "use_file_compression"},
+        {"prop": "use_load_ui"},
+        {"prop": "preferences.use_project_remember", "heading": "Startup"},
+        {"prop": "use_tabs_as_spaces", "heading": "Text Files"}
+      ]
+    },
+    {
+      "id": "USERPREF_PT_saveload_file_browser", "title": "File Browser", "closed": false, "data": "preferences.filepaths",
+      "rows": [
+        {"prop": "show_recent_locations", "text": "Recent", "heading": "Show Locations"},
+        {"prop": "show_system_bookmarks", "text": "System"},
+        {"prop": "use_filter_files", "heading": "Defaults"},
+        {"prop": "show_hidden_files_datablocks"}
+      ]
+    }
+  ]
+}
+)JSON";
+
+/** Preferences > File Paths (`space_userpref.py`, the `USERPREF_PT_file_paths_*` panels): every
+ * path a path row (the field and the system picker's folder button). Script Directories: one
+ * item per directory, its Remove by the item's place (Blender's `.index = i`). Development only
+ * with Developer Extras, as its poll. */
+static const char *const k_prefs_file_paths = R"JSON(
+{
+  "root": "preferences",
+  "sections": [
+    {
+      "id": "USERPREF_PT_file_paths_data", "title": "Data", "closed": false, "data": "preferences.filepaths",
+      "rows": [
+        {"prop": "font_directory", "text": "Fonts"},
+        {"prop": "texture_directory", "text": "Textures"},
+        {"prop": "sound_directory", "text": "Sounds"},
+        {"prop": "temporary_directory", "text": "Temporary Files"}
+      ],
+      "children": [
+        {
+          "id": "USERPREF_PT_file_paths_render", "title": "Render", "closed": false,
+          "rows": [
+            {"prop": "texture_cache_directory", "text": "Texture Cache"},
+            {"prop": "render_output_directory", "text": "Render Output"},
+            {"prop": "render_cache_directory", "text": "Render Cache"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "USERPREF_PT_file_paths_script_directories", "title": "Script Directories", "closed": false, "data": "preferences.filepaths",
+      "rows": [
+        {"operator": "preferences.script_directory_add", "text": "Add", "icon": "ADD"}
+      ],
+      "children": [
+        {
+          "id": "SHARIT_PT_script_directory", "title": "Script Directory",
+          "each": "script_directories",
+          "rows": [
+            {"prop": "name", "text": "Name"},
+            {"prop": "directory", "text": "Path"},
+            {"operator": "preferences.script_directory_remove", "text": "Remove", "icon": "X", "props": {"index": "@each_index"}}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "USERPREF_PT_file_paths_applications", "title": "Applications", "closed": true, "data": "preferences.filepaths",
+      "rows": [
+        {"prop": "image_editor", "text": "Image Editor"},
+        {"prop": "animation_player_preset", "text": "Animation Player"},
+        {"prop": "animation_player", "text": "Player", "when": "animation_player_preset == 'CUSTOM'"}
+      ],
+      "children": [
+        {
+          "id": "USERPREF_PT_text_editor", "title": "Text Editor", "closed": false,
+          "header_preset": {"subdir": "text_editor", "menu": "USERPREF_PT_text_editor_presets", "add": "text_editor.preset_add"},
+          "rows": [
+            {"prop": "text_editor", "text": "Program"},
+            {"prop": "text_editor_args", "text": "Arguments"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "USERPREF_PT_file_paths_development", "title": "Development", "closed": true, "data": "preferences.filepaths",
+      "when": "preferences.view.show_developer_ui",
+      "rows": [
+        {"prop": "i18n_branches_directory", "text": "I18n Branches"}
+      ]
+    }
+  ]
+}
+)JSON";
+
+/** Preferences > Lights (`space_userpref.py`, `StudioLightPanelMixin` and its panels): MatCaps,
+ * HDRIs and Studio Lights, each with Blender's Install... and the user's own lights of its kind
+ * (`is_user_defined`), each by its name with its Remove (and Studio's Copy Settings); then the
+ * Studio Lights Editor (`USERPREF_PT_studiolight_light_editor`). (The lights' preview pictures
+ * and the "No custom ... configured" lines are not shown: names only.) */
+static const char *const k_prefs_lights = R"JSON(
+{
+  "root": "preferences",
+  "sections": [
+    {
+      "id": "USERPREF_PT_studiolight_matcaps", "title": "MatCaps", "closed": false, "data": "preferences",
+      "rows": [
+        {"operator": "preferences.studiolight_install", "text": "Install...", "icon": "IMPORT", "props": {"type": "MATCAP"}}
+      ],
+      "children": [
+        {
+          "id": "SHARIT_PT_studiolight_matcap", "title": "MatCap", "each": "studio_lights",
+          "when": "is_user_defined and type == 'MATCAP'",
+          "rows": [
+            {"operator": "preferences.studiolight_uninstall", "text": "Remove", "icon": "REMOVE", "props": {"index": "@data:index"}}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "USERPREF_PT_studiolight_world", "title": "HDRIs", "closed": false, "data": "preferences",
+      "rows": [
+        {"operator": "preferences.studiolight_install", "text": "Install...", "icon": "IMPORT", "props": {"type": "WORLD"}}
+      ],
+      "children": [
+        {
+          "id": "SHARIT_PT_studiolight_world", "title": "HDRI", "each": "studio_lights",
+          "when": "is_user_defined and type == 'WORLD'",
+          "rows": [
+            {"operator": "preferences.studiolight_uninstall", "text": "Remove", "icon": "REMOVE", "props": {"index": "@data:index"}}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "USERPREF_PT_studiolight_lights", "title": "Studio Lights", "closed": false, "data": "preferences",
+      "rows": [
+        {"operator": "preferences.studiolight_install", "text": "Install...", "icon": "IMPORT", "props": {"type": "STUDIO", "filter_glob": ".sl"}}
+      ],
+      "children": [
+        {
+          "id": "SHARIT_PT_studiolight_studio", "title": "Studio Light", "each": "studio_lights",
+          "when": "is_user_defined and type == 'STUDIO'",
+          "rows": [
+            {"operator": "preferences.studiolight_uninstall", "text": "Remove", "icon": "REMOVE", "props": {"index": "@data:index"}},
+            {"operator": "preferences.studiolight_copy_settings", "text": "Copy Settings", "icon": "IMPORT", "props": {"index": "@data:index"}}
+          ]
+        },
+        {
+          "id": "USERPREF_PT_studiolight_light_editor", "title": "Editor", "closed": true, "data": "preferences.system",
+          "rows": [
+            {"prop": "use_studio_light_edit"},
+            {"operator": "preferences.studiolight_new", "text": "Save as Studio light", "icon": "FILE_TICK"},
+            {"prop": "light_ambient"}
+          ],
+          "children": [
+            {
+              "id": "SHARIT_PT_studiolight_solid_light", "title": "Light", "each": "solid_lights",
+              "rows": [
+                {"prop": "use", "text": "Use Light"},
+                {"prop": "diffuse_color", "text": "Diffuse", "active": "use"},
+                {"prop": "specular_color", "text": "Specular", "active": "use"},
+                {"prop": "smooth", "active": "use"},
+                {"prop": "direction", "active": "use"}
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+)JSON";
+
+/** Preferences > Buy Me Coffee (`space_userpref.py`, `USERPREF_PT_donate`): its sentence, the
+ * button (`wm.sharit_support_open`: the link, greyed out while there is none; its name is the
+ * section's, `BLI_sharit_support.hh`) and the Apple Pay way (`sharit.donate_apple_pay`, in a build
+ * with it; greyed out while it can't pay). */
+static const char *const k_prefs_donate = R"JSON(
+{
+  "root": "preferences",
+  "sections": [
+    {
+      "id": "USERPREF_PT_donate", "title": "Support -=S=-", "closed": false, "data": "preferences",
+      "rows": [
+        {"label": "-=S=- is free and open source. If it helps your work, you can support its development."},
+        {"operator": "wm.sharit_support_open", "icon": "FUND"},
+        {"operator": "sharit.donate_apple_pay"}
+      ]
+    }
+  ]
+}
+)JSON";
+
+/** Preferences > Navigation (`space_userpref.py`, `USERPREF_PT_navigation_*`): Orbit & Pan,
+ * Zoom, Fly & Walk (Walk and Gravity while Walk), and Gamepad (its switch in the header, the
+ * controller and its battery live, its settings, and what the controller does in Touch: since
+ * 12-07 the right side mirrors the left). */
+static const char *const k_prefs_navigation = R"JSON(
+{
+  "root": "preferences",
+  "sections": [
+    {
+      "id": "USERPREF_PT_navigation_orbit", "title": "Orbit & Pan", "closed": false, "data": "preferences.inputs",
+      "rows": [
+        {"prop": "view_rotate_method", "expand": true, "text": "-"},
+        {"prop": "view_rotate_sensitivity_turntable", "when": "view_rotate_method == 'TURNTABLE'"},
+        {"prop": "view_rotate_sensitivity_trackball", "when": "view_rotate_method != 'TURNTABLE'"},
+        {"prop": "use_rotate_around_active"},
+        {"separator": true},
+        {"prop": "use_auto_perspective", "text": "Perspective", "heading": "Auto"},
+        {"prop": "use_mouse_depth_navigate", "text": "Depth"},
+        {"prop": "preferences.view.smooth_view"},
+        {"prop": "preferences.view.rotation_angle"}
+      ]
+    },
+    {
+      "id": "USERPREF_PT_navigation_zoom", "title": "Zoom", "closed": false, "data": "preferences.inputs",
+      "rows": [
+        {"prop": "view_zoom_method", "text": "Zoom Method"},
+        {"prop": "view_zoom_axis", "when": "view_zoom_method in {'DOLLY', 'CONTINUE'}"},
+        {"prop": "use_zoom_to_mouse"},
+        {"prop": "invert_mouse_zoom", "text": "Mouse", "heading": "Invert Zoom Direction", "when": "view_zoom_method in {'DOLLY', 'CONTINUE'}"},
+        {"prop": "invert_zoom_wheel", "text": "Wheel", "when": "view_zoom_method in {'DOLLY', 'CONTINUE'}"},
+        {"prop": "invert_zoom_wheel", "text": "Invert Wheel Zoom Direction", "when": "view_zoom_method not in {'DOLLY', 'CONTINUE'}"}
+      ]
+    },
+    {
+      "id": "USERPREF_PT_navigation_fly_walk", "title": "Fly & Walk", "closed": false, "data": "preferences.inputs",
+      "rows": [
+        {"prop": "navigation_mode", "expand": true, "text": "-"}
+      ],
+      "children": [
+        {
+          "id": "USERPREF_PT_navigation_fly_walk_navigation", "title": "Walk", "closed": true, "data": "preferences.inputs.walk_navigation",
+          "when": "preferences.inputs.navigation_mode == 'WALK'",
+          "rows": [
+            {"prop": "use_mouse_reverse"},
+            {"prop": "mouse_speed"},
+            {"prop": "teleport_time"},
+            {"prop": "walk_speed"},
+            {"prop": "walk_speed_factor"}
+          ]
+        },
+        {
+          "id": "USERPREF_PT_navigation_fly_walk_gravity", "title": "Gravity", "closed": true, "data": "preferences.inputs.walk_navigation",
+          "when": "preferences.inputs.navigation_mode == 'WALK'", "header_prop": "use_gravity",
+          "rows": [
+            {"prop": "view_height", "active": "use_gravity"},
+            {"prop": "jump_height", "active": "use_gravity"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "USERPREF_PT_navigation_gamepad", "title": "Gamepad", "closed": false, "data": "preferences.inputs.gamepad_navigation",
+      "header_prop": "use_gamepad",
+      "rows": [
+        {"auto": "gamepad_status"},
+        {"prop": "orbit_speed", "active": "use_gamepad"},
+        {"prop": "deadzone", "active": "use_gamepad"},
+        {"prop": "use_orbit_selection", "text": "Around Selection", "heading": "Orbit", "active": "use_gamepad"},
+        {"prop": "invert_x", "active": "use_gamepad"},
+        {"prop": "invert_y", "active": "use_gamepad"},
+        {"label": "Left Stick: Orbit"},
+        {"label": "Select (-): Frame Selected"},
+        {"label": "D-Pad Up: Shift (Smooth)"},
+        {"label": "D-Pad Right: Ctrl (Invert)"},
+        {"label": "D-Pad Down: Alt"},
+        {"label": "D-Pad Left: Quick Menu (hold: the mode's pie)"},
+        {"label": "Hold L1 / L2 / both + left stick: Size / Falloff / Strength"},
+        {"label": "Stick Click: commit the tool, or open the pie"},
+        {"label": "Pie: Left Stick points, Bottom Button picks, Right Button back"},
+        {"label": "Pie: L1 / L2 next / previous palette"},
+        {"label": "The right side mirrors the left: R1, R2, R3, the right stick, and the face buttons by position as the D-pad"}
       ]
     }
   ]
@@ -8169,6 +8896,43 @@ StringRef panel_set_builtin(StringRef name)
   }
   if (name == "sharit_last_operator") {
     return k_sharit_last_operator;
+  }
+  if (name == "prefs_interface") {
+    return k_prefs_interface;
+  }
+  if (name == "prefs_viewport") {
+    return k_prefs_viewport;
+  }
+  if (name == "prefs_editing") {
+    return k_prefs_editing;
+  }
+  if (name == "prefs_animation") {
+    return k_prefs_animation;
+  }
+  if (name == "prefs_input") {
+    return k_prefs_input;
+  }
+  if (name == "prefs_system") {
+    return k_prefs_system;
+  }
+  if (name == "prefs_save_load") {
+    return k_prefs_save_load;
+  }
+  if (name == "prefs_file_paths") {
+    return k_prefs_file_paths;
+  }
+  if (name == "prefs_navigation") {
+    return k_prefs_navigation;
+  }
+  if (name == "prefs_donate") {
+    return k_prefs_donate;
+  }
+  if (name == "prefs_lights") {
+    return k_prefs_lights;
+  }
+  if (name == "prefs_themes") {
+    /* Made from Blender's theme structs (`sharit_preferences.mm`), as its panels are made. */
+    return prefs_themes_json();
   }
   return header_set_builtin(name);
 }

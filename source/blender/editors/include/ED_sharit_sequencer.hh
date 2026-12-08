@@ -5,8 +5,8 @@
 /** \file
  * \ingroup editors
  *
- * SHARiT's native Video Sequencer timeline (Classic Touch), behind the
- * development switch `sharit_seq_`. Called from the timeline region's draw in `space_sequencer.cc`.
+ * SHARiT's native Video Sequencer timeline (Touch). Called from the timeline region's draw in
+ * `space_sequencer.cc`.
  */
 
 #pragma once
@@ -18,7 +18,7 @@ struct bContext;
 
 namespace blender::ed::sharit {
 
-/** Whether the native timeline draws `region` (Touch, the timeline region, the switch). When it
+/** Whether the native timeline draws `region` (Touch, the timeline region). When it
  * stops doing so, its canvas host is removed once and Blender draws the region again. */
 bool seq_region_native(const bContext *C, const ARegion *region);
 /** The canvas host draws the region; false when it refuses it (Blender draws it then). */

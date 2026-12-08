@@ -171,13 +171,17 @@ class TOPBAR_MT_editor_menus(Menu):
             row.scale_y = 1.35
             # The orange S is drawn by the button itself (interface_widgets.cc), from vectors.
             row.menu("TOPBAR_MT_blender", text="", icon='BLENDER')
+            if _sharit_classic_desktop_ios(context):
+                # -=S=- (the user, 12-06): Touch's Menus button beside the S, with the same menus
+                # (File, Edit, Render, Window, Help), now that the S menu holds only the app's.
+                row.menu("TOPBAR_MT_sharit_menus", text="", icon='COLLAPSEMENU')
             return
 
         # Allow calling this menu directly (this might not be a header area).
         if getattr(context.area, "show_menus", False):
             layout.menu("TOPBAR_MT_blender", text="", icon='BLENDER')
         else:
-            layout.menu("TOPBAR_MT_blender", text="SHARiT")
+            layout.menu("TOPBAR_MT_blender", text="-=S=-")
 
         layout.menu("TOPBAR_MT_file")
         layout.menu("TOPBAR_MT_edit")
@@ -192,24 +196,15 @@ class TOPBAR_MT_editor_menus(Menu):
 
 
 class TOPBAR_MT_blender(Menu):
-    bl_label = "SHARiT"
+    bl_label = "-=S=-"
 
     def draw(self, context):
         layout = self.layout
 
-        if _sharit_classic_ios(context):
-            layout.menu("TOPBAR_MT_file")
-            layout.menu("TOPBAR_MT_edit")
-            layout.menu("TOPBAR_MT_render")
-            if bpy.data.project:
-                layout.menu("TOPBAR_MT_project")
-            layout.menu("TOPBAR_MT_window")
-            layout.menu("TOPBAR_MT_help")
-            layout.separator()
-            # A second way between the interfaces besides Preferences (it asks, then restarts).
-            layout.menu("TOPBAR_MT_sharit_interface")
-            layout.separator()
-
+        # -=S=- (the user, 12-06): the app menu holds only Splash Screen, About, Install
+        # Application Template and System. File, Edit, Render, Window and Help are in Touch's
+        # Menus (the window bar's menu button) and in Classic Desktop's, beside the S
+        # (`TOPBAR_MT_sharit_menus`); the interface switch is in Preferences.
         layout.operator("wm.splash")
         layout.operator("wm.splash_about")
 
@@ -220,6 +215,23 @@ class TOPBAR_MT_blender(Menu):
         layout.separator()
 
         layout.menu("TOPBAR_MT_blender_system")
+
+
+class TOPBAR_MT_sharit_menus(Menu):
+    # -=S=- (the user, 12-06): Classic Desktop's Menus button beside the S, as Touch's window bar
+    # has (`sharit_touch_layout.mm`): File, Edit, Render, Window and Help. (Touch's Puck Size,
+    # Reports and Statistics are Touch's own: Desktop has no puck, and its status bar shows those.)
+    bl_label = "Menus"
+
+    def draw(self, _context):
+        layout = self.layout
+        layout.menu("TOPBAR_MT_file")
+        layout.menu("TOPBAR_MT_edit")
+        layout.menu("TOPBAR_MT_render")
+        if bpy.data.project:
+            layout.menu("TOPBAR_MT_project")
+        layout.menu("TOPBAR_MT_window")
+        layout.menu("TOPBAR_MT_help")
 
 
 class TOPBAR_MT_sharit_interface(Menu):
@@ -235,7 +247,7 @@ class TOPBAR_MT_sharit_interface(Menu):
         layout = self.layout
         layout.operator_context = 'INVOKE_DEFAULT'
         current = context.preferences.view.interface_style
-        for style, name in (('CLASSIC', "Desktop"), ('TOUCH', "Touch"), ('NATIVE_IOS', "SHARiT")):
+        for style, name in (('CLASSIC', "Desktop"), ('TOUCH', "Touch"), ('NATIVE_IOS', "-=S=-")):
             props = layout.operator(
                 "wm.ios_switch_interface",
                 text=name,
@@ -450,7 +462,7 @@ class TOPBAR_MT_file_defaults(Menu):
         layout.operator("wm.save_homefile")
         if app_template:
             display_name = bpy.path.display_name(iface_(app_template))
-            props = layout.operator("wm.read_factory_settings", text="Load Factory SHARiT Settings")
+            props = layout.operator("wm.read_factory_settings", text="Load Factory -=S=- Settings")
             props.app_template = app_template
             props = layout.operator(
                 "wm.read_factory_settings",
@@ -579,6 +591,15 @@ class TOPBAR_MT_file_import(Menu):
             )
 
 
+def _sharit_usd_share_exists():
+    # -=S=- (usd U4): Share as USDZ is built with USD on the iPad only.
+    try:
+        bpy.ops.wm.usd_share.get_rna_type()
+    except (AttributeError, KeyError):
+        return False
+    return True
+
+
 class TOPBAR_MT_file_export(Menu):
     bl_idname = "TOPBAR_MT_file_export"
     bl_label = "Export"
@@ -586,6 +607,12 @@ class TOPBAR_MT_file_export(Menu):
 
     def draw(self, context):
         FileHandler = bpy.types.FileHandler
+
+        # -=S=- hook (usd U4): Touch's Export menu starts with Share as USDZ (its share sheet
+        # opens from the Export button).
+        if context.preferences.view.interface_style == 'TOUCH' and _sharit_usd_share_exists():
+            self.layout.operator("wm.usd_share", text="Share as USDZ\u2026", icon='EXPORT')
+            self.layout.separator()
 
         row = self.layout.row()
         row.operator("wm.collection_export_all")
@@ -843,7 +870,7 @@ class TOPBAR_MT_help(Menu):
 
         # SHARiT: Blender's own pages are labeled as Blender's; support goes to SHARiT, not blender.org.
         layout.operator("wm.url_open_preset", text="Blender Manual", icon='URL').type = 'MANUAL'
-        layout.operator("wm.url_open_preset", text="SHARiT Website").type = 'SHARIT'
+        layout.operator("wm.url_open_preset", text="-=S=- Website").type = 'SHARIT'
         layout.operator("wm.url_open_preset", text="Source Code").type = 'SHARIT_SOURCE'
         layout.operator("wm.url_open_preset", text="Blender Release Notes").type = 'RELEASE_NOTES'
 
@@ -1085,6 +1112,7 @@ classes = (
     TOPBAR_MT_workspace_menu,
     TOPBAR_MT_editor_menus,
     TOPBAR_MT_blender,
+    TOPBAR_MT_sharit_menus,
     TOPBAR_MT_sharit_interface,
     TOPBAR_MT_blender_system,
     TOPBAR_MT_file,

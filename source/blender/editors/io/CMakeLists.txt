@@ -114,6 +114,11 @@ if(WITH_ALEMBIC)
 endif()
 
 if(WITH_USD)
+  # -=S=-: Share as USDZ (the system's share sheet).
+  if(APPLE_TARGET_IOS)
+    list(APPEND SRC io_usd_share_ios.mm)
+    set_source_files_properties(io_usd_share_ios.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+  endif()
   list(APPEND LIB
     bf_io_usd
     PRIVATE bf::dependencies::optional::usd

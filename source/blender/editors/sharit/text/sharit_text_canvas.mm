@@ -47,13 +47,13 @@
 
 #include "WM_api.hh"
 
+#include "BLI_sharit_dev_switch.hh"
 #include "../sharit_editor_canvas.hh"
 #include "../sharit_internal.hh" /* next_turn, documents_dir. */
 #include "../node/sharit_node_intern.hh" /* find_region. */
 #include "text_format.hh" /* (The colours trace: ED_text_format_get.) */
 #include "sharit_text_intern.hh"
 
-extern "C" bool GPU_ios_dev_switch(const char *name);
 
 using namespace blender;
 using namespace blender::ed::sharit;
@@ -439,7 +439,7 @@ NSUInteger position_of(const TextSnapshot &snap, const int line, const int col)
 
 void dev_log(const std::string &line)
 {
-  if (!GPU_ios_dev_switch("sharit_text_log_")) {
+  if (!SHARIT_DEV_SWITCH("sharit_text_log_")) {
     return;
   }
   std::ofstream(documents_dir() + "/run/sharit_text.txt", std::ios::app) << line << "\n";
@@ -454,7 +454,7 @@ void in_region(const ARegion *region_ptr, std::function<void(bContext &, SpaceTe
 
 void dev_requests(const std::shared_ptr<TextShared> &shared)
 {
-  if (!GPU_ios_dev_switch("sharit_text_log_")) {
+  if (!SHARIT_DEV_SWITCH("sharit_text_log_")) {
     return;
   }
   const std::string path = documents_dir() + "/sharit_text_request";
@@ -547,7 +547,7 @@ void dev_requests(const std::shared_ptr<TextShared> &shared)
 /** Development (`sharit_text_log_`): the draw's time and what it did, one line a draw. */
 void timing_log(const std::chrono::steady_clock::time_point t0, const char *path, const int lines)
 {
-  if (!GPU_ios_dev_switch("sharit_text_log_")) {
+  if (!SHARIT_DEV_SWITCH("sharit_text_log_")) {
     return;
   }
   const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -561,7 +561,7 @@ void dev_requests(const std::shared_ptr<TextShared> &shared);
 /** A draw that changed nothing still answers the device checks' requests. */
 void dev_requests_later(const std::shared_ptr<TextShared> &shared)
 {
-  if (!GPU_ios_dev_switch("sharit_text_log_") || shared->text_view == nil) {
+  if (!SHARIT_DEV_SWITCH("sharit_text_log_") || shared->text_view == nil) {
     return;
   }
   std::shared_ptr<TextShared> keep = shared;
@@ -822,7 +822,7 @@ class TextDrawer final : public canvas::ContentDrawer {
     const TextQuickStamp quick = text_quick_stamp(text);
     const bool full = !shared->has_quick || !(quick == shared->shown_quick) ||
                       settings_key != shared->settings_key;
-    if (GPU_ios_dev_switch("sharit_text_diag_")) {
+    if (SHARIT_DEV_SWITCH("sharit_text_diag_")) {
       /* Diagnosis (A5's colours, 11-25): every draw's decision and why. */
       dev_log(std::string("decide: ") + (full ? "full" : "not full") + ", has_quick " +
               std::to_string(int(shared->has_quick)) + ", stamp changed " +
@@ -898,7 +898,7 @@ class TextDrawer final : public canvas::ContentDrawer {
         }
         NSMutableAttributedString *styled = [attributed(*snap, font, text_color, syntax) mutableCopy];
         [styled addAttribute:NSParagraphStyleAttributeName value:para range:NSMakeRange(0, styled.length)];
-        const bool diag = GPU_ios_dev_switch("sharit_text_diag_");
+        const bool diag = SHARIT_DEV_SWITCH("sharit_text_diag_");
         auto colour_at = [&](NSUInteger i) -> std::string {
           if (i >= tv.textStorage.length) {
             return "past end";
@@ -989,7 +989,7 @@ bool text_region_native(const bContext *C, const ARegion *region)
     return false;
   }
   const SpaceText *st = CTX_wm_space_text(C);
-  const bool on = st != nullptr && st->text != nullptr && GPU_ios_dev_switch("sharit_text_") &&
+  const bool on = st != nullptr && st->text != nullptr && SHARIT_DEV_SWITCH("sharit_text_") &&
                   U.interface_style.style == USER_INTERFACE_STYLE_TOUCH && frame_active();
   static bool hosted = false;
   if (on) {

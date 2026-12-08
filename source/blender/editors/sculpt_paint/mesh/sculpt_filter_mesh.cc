@@ -2342,6 +2342,11 @@ static void sculpt_mesh_filter_apply(bContext *C, wmOperator *op, bool is_replay
   const Sculpt &sd = *CTX_data_tool_settings(C)->sculpt;
   const MeshFilterType filter_type = MeshFilterType(RNA_enum_get(op->ptr, "type"));
   const float strength = RNA_float_get(op->ptr, "strength");
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* -=S=-: the filter moves vertices in place: the frame still being drawn from them first
+   * (#bke::pbvh::direct_draw_wait, 12-07). */
+  bke::pbvh::direct_draw_wait();
+#endif
 
   vert_random_access_ensure(ob);
 
@@ -2352,8 +2357,8 @@ static void sculpt_mesh_filter_apply(bContext *C, wmOperator *op, bool is_replay
     ss.filter_cache->automasking->calc_cavity_factor(depsgraph, ob, node_mask);
   }
 #ifdef WITH_APPLE_CROSSPLATFORM
-  /* SHARiT: Smooth, Scale, Inflate, Sphere and Random on the GPU when it can take them (the node bounds are made
-   * there too). */
+  /* SHARiT: Smooth, Scale, Inflate, Sphere, Random, Sharpen, Surface Smooth, Enhance Details, Relax and
+   * Relax Face Sets on the GPU when it can take them (the node bounds are made there too). */
   bool gpu_done = false;
   if (bke::object::pbvh_get(ob)->type() == bke::pbvh::Type::Mesh &&
       ELEM(filter_type,
@@ -2361,7 +2366,12 @@ static void sculpt_mesh_filter_apply(bContext *C, wmOperator *op, bool is_replay
            MeshFilterType::Scale,
            MeshFilterType::Inflate,
            MeshFilterType::Sphere,
-           MeshFilterType::Random))
+           MeshFilterType::Random,
+           MeshFilterType::Sharpen,
+           MeshFilterType::SurfaceSmooth,
+           MeshFilterType::EnhanceDetails,
+           MeshFilterType::Relax,
+           MeshFilterType::RelaxFaceSets))
   {
     gpu_done = gpu_sculpt::mesh_filter(
         depsgraph,
@@ -2370,6 +2380,11 @@ static void sculpt_mesh_filter_apply(bContext *C, wmOperator *op, bool is_replay
         filter_type == MeshFilterType::Scale  ? gpu_sculpt::MeshFilterKind::Scale :
         filter_type == MeshFilterType::Sphere ? gpu_sculpt::MeshFilterKind::Sphere :
         filter_type == MeshFilterType::Random ? gpu_sculpt::MeshFilterKind::Random :
+        filter_type == MeshFilterType::Sharpen ? gpu_sculpt::MeshFilterKind::Sharpen :
+        filter_type == MeshFilterType::SurfaceSmooth ? gpu_sculpt::MeshFilterKind::SurfaceSmooth :
+        filter_type == MeshFilterType::EnhanceDetails ? gpu_sculpt::MeshFilterKind::EnhanceDetails :
+        filter_type == MeshFilterType::Relax ? gpu_sculpt::MeshFilterKind::Relax :
+        filter_type == MeshFilterType::RelaxFaceSets ? gpu_sculpt::MeshFilterKind::RelaxFaceSets :
                                                 gpu_sculpt::MeshFilterKind::Inflate,
         strength,
         is_replay && ss.filter_cache->iteration_count == 0,
@@ -2840,6 +2855,11 @@ static void sculpt_filter_specific_init(const Depsgraph &depsgraph,
             [&](const int i) { slot_grids.extend(grids_nodes[i].grids()); });
         detail_gpu_done = gpu_sculpt::grids_detail_directions_step(
             *ss.subdiv_ccg, slot_grids, ss.filter_cache->detail_directions);
+      }
+      /* SHARiT (F6): on a dense mesh with the neighbors found once a filter run, as for Sharpen. */
+      if (!detail_gpu_done) {
+        detail_gpu_done = sharit::smooth_translations_mesh(
+            depsgraph, object, *ss.filter_cache, ss.filter_cache->detail_directions);
       }
       if (!detail_gpu_done)
 #endif

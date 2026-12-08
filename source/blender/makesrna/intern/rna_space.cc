@@ -1538,7 +1538,7 @@ static IDProperty **rna_View3DShading_idprops(PointerRNA *ptr)
 }
 
 #  ifdef WITH_APPLE_CROSSPLATFORM
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
+#  include "BLI_sharit_dev_switch.hh"
 
 /**
  * SHARiT (iOS): whether \a ob draws through its pbvh::Tree with or without an external render
@@ -1580,7 +1580,7 @@ static bool sharit_shading_recalc_needed(const Object &ob,
                                          const Scene *scene,
                                          const bool was_external)
 {
-  if (GPU_ios_dev_switch("sharit_shading_recalc_all_")) {
+  if (SHARIT_DEV_SWITCH("sharit_shading_recalc_all_")) {
     return true;
   }
   const bool external = shading.type == OB_RENDER && !BKE_scene_uses_blender_eevee(scene) &&

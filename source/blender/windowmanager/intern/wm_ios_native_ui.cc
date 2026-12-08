@@ -35,8 +35,17 @@
 #  include <cmath>
 #  include <optional>
 #  include <sstream>
+#  include <cstring>
 #  include <string>
+#  include <string_view>
 #  include <vector>
+
+/* SHARiT (editors, 12-06): the script runner's gate reads the app's own profile and signature. */
+#  include <CoreFoundation/CoreFoundation.h>
+#  include <mach-o/dyld.h>
+#  include <mach-o/loader.h>
+
+#  include "wm_ios_script_runner_gate.hh"
 
 #  include "DNA_brush_types.h"
 #  include "DNA_image_types.h"
@@ -100,6 +109,7 @@
 
 #  include "ED_mesh.hh"
 #  include "ED_screen.hh"
+#  include "ED_screen_types.hh"
 #  include "ED_sharit_sculpt.hh"
 #  include "ED_sharit_sculpt_rail.hh"
 #  include "UI_interface_icons.hh"
@@ -416,11 +426,15 @@ struct NativeUIState {
   double workspace_mode_time = 0.0;
   /** The config directory was passed to the native side. */
   bool config_dir_sent = false;
-  /** A new (untitled) file starts in the Modeling workspace. */
+  /** Every file opens in the Sculpting workspace (-=S=-, the user, 12-06: "only sculpting
+   * interface in S" for now). */
   bool startup_workspace_pending = true;
-  /** The knife was confirmed from the controller: leave its tool once its cut is done. */
+  /** A tool was committed (the squeeze or L3, decision 41; the knife's confirm too): once its
+   * operation is done, the selection tool last used. */
   bool knife_exit_pending = false;
   double knife_exit_time = 0.0;
+  /** The selection tool last active in Object or Edit Mode (decision 41's "back to selection"). */
+  std::string last_selection_tool = "builtin.select_box";
   /** Touch: the pie system was told it stands alone (without the SHARiT style's controls). */
   bool pie_alone = false;
 };
@@ -519,11 +533,28 @@ static void recovery_keep_earlier()
 
 static void lifecycle_log(const std::string &line);
 
-void WM_ios_recent_files_rebase()
+bool WM_ios_recent_files_rebase()
 {
-  const char *home = getenv("HOME");
-  if (home == nullptr || home[0] == '\0') {
-    return;
+  std::string home = getenv("HOME") ? getenv("HOME") : "";
+  while (home.size() > 1 && home.back() == '/') {
+    home.pop_back();
+  }
+  const size_t home_slash = home.rfind('/');
+  if (home.empty() || home_slash == std::string::npos || home_slash == 0) {
+    return false;
+  }
+  /* The folder that holds the app's data containers, as the path may spell it: on the iPad
+   * `/private/var/mobile/Containers/Data/Application/` (also recorded without `/private`), each
+   * container a `<UUID>` folder there. -=S=- (12-05): taken from the present home rather than
+   * written out, so the same code serves the Mac's bench copies (their home is
+   * `~/Library/Containers/<bundle>/Data`), where a check makes an old container's path. */
+  const std::string parent = home.substr(0, home_slash + 1);
+  std::vector<std::string> roots = {parent};
+  if (parent.compare(0, 9, "/private/") == 0) {
+    roots.push_back(parent.substr(8));
+  }
+  else {
+    roots.push_back("/private" + parent);
   }
   int rebased = 0, dropped = 0;
   std::vector<std::string> seen;
@@ -532,16 +563,13 @@ void WM_ios_recent_files_rebase()
     /* Only entries under a data container of an app, and not the present one (no file is
      * looked at for any other entry: Blender doesn't check its recent files when it reads them,
      * for slow drives). */
-    for (const char *root : {"/private/var/mobile/Containers/Data/Application/",
-                             "/var/mobile/Containers/Data/Application/"})
-    {
-      const size_t root_len = strlen(root);
-      if (path.compare(0, root_len, root) != 0) {
+    for (const std::string &root : roots) {
+      if (path.compare(0, root.size(), root) != 0) {
         continue;
       }
-      const size_t slash = path.find('/', root_len);
+      const size_t slash = path.find('/', root.size());
       if (slash != std::string::npos) {
-        const std::string here = std::string(home) + path.substr(slash);
+        const std::string here = home + path.substr(slash);
         if (here != path && !BLI_exists(path.c_str()) && BLI_exists(here.c_str())) {
           MEM_delete(recent.filepath);
           recent.filepath = BLI_strdup(here.c_str());
@@ -566,6 +594,7 @@ void WM_ios_recent_files_rebase()
                   " found under this install's container, " + std::to_string(dropped) +
                   " doubles dropped");
   }
+  return rebased || dropped;
 }
 
 void WM_ios_script_driven_mark();
@@ -618,8 +647,144 @@ static void lifecycle_log(const std::string &line)
   log << when << " " << line << "\n";
 }
 
+/* -------------------------------------------------------------------- */
+/** \name Sound and the iPad's audio session (plan decision 36, step A4)
+ *
+ * The system can take the sound away while the timeline plays: a call, Siri or another app's
+ * audio interrupts it, headphones are pulled out, -=S=- leaves the screen. As Apple's audio
+ * session guide asks of playback apps, the timeline then stops (as Pause: the frame stays), so
+ * its frames don't run on without sound; after an interruption it plays on only when it was
+ * playing and the system says it should resume (`AVAudioSessionInterruptionOptionShouldResume`).
+ * \{ */
+
+/** What `GHOST_SystemIOS.mm` passes on from the audio session's notifications. */
+enum {
+  WM_IOS_AUDIO_INTERRUPTION_BEGAN = 1,
+  /** `value`: whether the system says to resume. */
+  WM_IOS_AUDIO_INTERRUPTION_ENDED = 2,
+  /** The device it played through is gone (`AVAudioSessionRouteChangeReasonOldDeviceUnavailable`). */
+  WM_IOS_AUDIO_ROUTE_LOST = 3,
+  WM_IOS_AUDIO_SERVICES_RESET = 4,
+};
+
+static struct {
+  /** The timeline was stopped by an interruption and plays on when the system says so. */
+  bool resume = false;
+  int sync = -1;
+  int mode = 1;
+} g_audio_pause;
+
+/** The window whose screen plays (not a scrub), or null. */
+static wmWindow *audio_playing_window(wmWindowManager *wm)
+{
+  bScreen *screen = ED_screen_animation_no_scrub(wm);
+  if (screen == nullptr) {
+    return nullptr;
+  }
+  for (wmWindow &win : wm->windows) {
+    if (WM_window_get_active_screen(&win) == screen) {
+      return &win;
+    }
+  }
+  return nullptr;
+}
+
+/** Runs `fn` with `win` as the context's window (and no area or region), as a press of Play in
+ * that window's timeline would. */
+static void audio_in_window(bContext *C, wmWindow *win, FunctionRef<void()> fn)
+{
+  wmWindow *prev_win = CTX_wm_window(C);
+  ScrArea *prev_area = CTX_wm_area(C);
+  ARegion *prev_region = CTX_wm_region(C);
+  CTX_wm_window_set(C, win);
+  CTX_wm_area_set(C, nullptr);
+  CTX_wm_region_set(C, nullptr);
+  fn();
+  CTX_wm_window_set(C, prev_win);
+  CTX_wm_area_set(C, prev_area);
+  CTX_wm_region_set(C, prev_region);
+}
+
+/** Stops the timeline's playback where it is; false when nothing played. Notes how it played
+ * (forward or back, with or without Sync) for a resume. */
+static bool audio_pause_playback(bContext *C, const char *why)
+{
+  wmWindowManager *wm = CTX_wm_manager(C);
+  wmWindow *win = wm ? audio_playing_window(wm) : nullptr;
+  bScreen *screen = win ? WM_window_get_active_screen(win) : nullptr;
+  if (screen == nullptr || screen->animtimer == nullptr) {
+    return false;
+  }
+  if (const ScreenAnimData *sad = static_cast<const ScreenAnimData *>(
+          screen->animtimer->customdata))
+  {
+    g_audio_pause.mode = (sad->flag & ANIMPLAY_FLAG_REVERSE) ? -1 : 1;
+    g_audio_pause.sync = (sad->flag & ANIMPLAY_FLAG_SYNC) ?
+                             1 :
+                             ((sad->flag & ANIMPLAY_FLAG_NO_SYNC) ? 0 : -1);
+  }
+  /* (Play toggles: while playing it stops, the frame kept.) */
+  audio_in_window(C, win, [&]() { ED_screen_animation_play(C, 0, 0); });
+  lifecycle_log(std::string("audio: playback stopped: ") + why);
+  return true;
+}
+
+void WM_ios_audio_event(bContext *C, const int kind, const int value)
+{
+  wmWindowManager *wm = CTX_wm_manager(C);
+  if (wm == nullptr) {
+    return;
+  }
+  switch (kind) {
+    case WM_IOS_AUDIO_INTERRUPTION_BEGAN:
+      g_audio_pause.resume = audio_pause_playback(C, "interrupted");
+      break;
+    case WM_IOS_AUDIO_INTERRUPTION_ENDED: {
+      const bool should_resume = value != 0;
+      if (g_audio_pause.resume && should_resume && audio_playing_window(wm) == nullptr &&
+          !BLI_listbase_is_empty(&wm->windows))
+      {
+        wmWindow *win = CTX_wm_window(C) ? CTX_wm_window(C) : wm->windows.first();
+        audio_in_window(C, win, [&]() {
+          ED_screen_animation_play(C, g_audio_pause.sync, g_audio_pause.mode);
+        });
+        lifecycle_log("audio: interruption ended: playback resumed");
+      }
+      else {
+        lifecycle_log(should_resume ? "audio: interruption ended (nothing to resume)" :
+                                      "audio: interruption ended, not to resume");
+      }
+      g_audio_pause.resume = false;
+      break;
+    }
+    case WM_IOS_AUDIO_ROUTE_LOST:
+      /* The headphones (or AirPods, a speaker) it played through are gone: no sound jumps to
+       * the iPad's speaker. */
+      audio_pause_playback(C, "the audio route was lost");
+      g_audio_pause.resume = false;
+      break;
+    case WM_IOS_AUDIO_SERVICES_RESET:
+      /* The system's audio server started again: every audio object of the app is gone. Blender
+       * opens its sound device again, as when the Audio Device preference changes. */
+      audio_pause_playback(C, "the audio services were reset");
+      g_audio_pause.resume = false;
+      ED_reset_audio_device(C);
+      lifecycle_log("audio: sound device opened again");
+      break;
+    default:
+      break;
+  }
+}
+
+/** \} */
+
 void WM_ios_app_entered_background(bContext *C)
 {
+  /* No sound plays in the background (-=S=- has no background audio): the timeline stops, and
+   * the audio session is released at once (`CoreAudioSessionIOS.mm`), so other apps' audio
+   * comes back. Nothing resumes on return. */
+  audio_pause_playback(C, "the app left the screen");
+  g_audio_pause.resume = false;
   /* iOS ends apps without a quit, so save changed preferences here as Blender does on quit. */
   if ((U.pref_flag & USER_PREF_FLAG_SAVE) && (G.f & G_FLAG_USERPREF_NO_SAVE_ON_EXIT) == 0 &&
       U.runtime.is_dirty)
@@ -1421,6 +1586,7 @@ static void add_current_entry(bContext *C, serialize::DictionaryValue &state, Pa
 }
 
 static bool knife_running(wmWindow *win);
+static bool commit_wanted(bContext *C, wmWindow *win, const ViewTarget &target);
 
 static std::string build_state(bContext *C, wmWindow *win, const ViewTarget &target)
 {
@@ -1434,24 +1600,12 @@ static std::string build_state(bContext *C, wmWindow *win, const ViewTarget &tar
   state.append_str("workspace", workspace ? workspace->id.name + 2 : "");
   std::shared_ptr<serialize::ArrayValue> workspaces = state.append_array("workspaces");
   {
-    /* Model and Sculpt first (the workspaces set up so far), the rest after them in order. */
-    Vector<std::string> names;
-    for (WorkSpace &ws : bmain->workspaces) {
-      names.append(ws.id.name + 2);
-    }
-    std::stable_partition(names.begin(), names.end(), [](const std::string &name) {
-      return name == "Modeling" || name == "Sculpting";
-    });
-    /* Model, Sculpt. */
-    auto rank = [](const std::string &name) {
-      return name == "Modeling" ? 0 : (name == "Sculpting" ? 1 : 2);
-    };
-    std::stable_sort(names.begin(), names.end(), [&](const std::string &a, const std::string &b) {
-      return rank(a) < rank(b);
-    });
-    for (const std::string &name : names) {
-      workspaces->append_str(name);
-    }
+    /* -=S=- (the user, 12-06): "only sculpting interface in S" for now. The switcher offers
+     * Sculpting alone (shown as its name, not a menu), or the workspace showing when the file has
+     * no Sculpting. */
+    const bool has_sculpting = BKE_libblock_find_name(bmain, ID_WS, "Sculpting") != nullptr;
+    workspaces->append_str(has_sculpting ? "Sculpting" :
+                                           (workspace ? workspace->id.name + 2 : ""));
   }
   /* The left tool palette is off (the sculpt pie picks tools). */
   state.append_array("tools");
@@ -1558,6 +1712,8 @@ static std::string build_state(bContext *C, wmWindow *win, const ViewTarget &tar
   state.append_bool("edit_mesh", edit_mesh);
   /* The knife is cutting: the Pencil squeeze ends the cut line, L3 finishes. */
   state.append_bool("knife", edit_mesh && knife_running(win));
+  /* Decision 41: a squeeze or L3 commits the tool (else the pie, as before). */
+  state.append_bool("commit", commit_wanted(C, win, target));
   state.append_str("pie_context",
                    mode == OB_MODE_SCULPT ? "sculpt" :
                    edit_mesh             ? "edit_mesh" :
@@ -1650,7 +1806,7 @@ static void set_tool(bContext *C, Object *ob, const char *idname)
 }
 
 /** The knife's cut is under way (its modal operator runs in the window). */
-static bool knife_running(wmWindow *win)
+static const wmOperator *knife_operator(wmWindow *win)
 {
   for (wmEventHandler &handler : win->runtime->modalhandlers) {
     if (handler.type != WM_HANDLER_TYPE_OP) {
@@ -1658,11 +1814,69 @@ static bool knife_running(wmWindow *win)
     }
     const wmOperator *op = reinterpret_cast<wmEventHandler_Op &>(handler).op;
     if (op && op->type && STREQ(op->type->idname, "MESH_OT_knife_tool")) {
-      return true;
+      return op;
     }
   }
-  return false;
+  return nullptr;
 }
+
+static bool knife_running(wmWindow *win)
+{
+  return knife_operator(win) != nullptr;
+}
+
+/* -------------------------------------------------------------------- */
+/** \name Committing a tool (decision 41)
+ *
+ * The user, 12-06: "L3 and Squeeze should both be able to commit any modeling tool ... commit
+ * the tool and exit and go back to selection mode". In Touch, outside Sculpt Mode: a running
+ * tool operation is confirmed as Blender's Enter does (Enter is the confirm of the Transform,
+ * Bevel and Knife modal keymaps, `blender_default.py`, and of the inset and loop cut modals,
+ * `editmesh_inset.cc`, `editmesh_loopcut.cc`); then, or when a tool is merely active, the
+ * selection tool last used. With a selection tool active and nothing running, the pie as before.
+ * \{ */
+
+static bool is_selection_tool(const char *idname)
+{
+  return STREQ(idname, "builtin.select") || STREQ(idname, "builtin.select_box") ||
+         STREQ(idname, "builtin.select_circle") || STREQ(idname, "builtin.select_lasso");
+}
+
+/** A tool's operation running in the window (an undoable modal operator: transform, extrude,
+ * bevel, inset, loop cut and slide, the knife...; not the view's navigation). */
+static const wmOperator *tool_operation(wmWindow *win)
+{
+  for (wmEventHandler &handler : win->runtime->modalhandlers) {
+    if (handler.type != WM_HANDLER_TYPE_OP) {
+      continue;
+    }
+    const wmOperator *op = reinterpret_cast<wmEventHandler_Op &>(handler).op;
+    if (op && op->type && (op->type->flag & OPTYPE_UNDO)) {
+      return op;
+    }
+  }
+  return nullptr;
+}
+
+/** Whether a squeeze or L3 commits now (else they open the pie or the picker as before). */
+static bool commit_wanted(bContext *C, wmWindow *win, const ViewTarget &target)
+{
+  Object *ob = active_object(win);
+  if (ob && !ELEM(ob->mode, OB_MODE_OBJECT, OB_MODE_EDIT)) {
+    return false; /* Sculpt Mode keeps its squeeze and L3 (and the paint modes theirs). */
+  }
+  if (tool_operation(win)) {
+    return true;
+  }
+  if (target.area == nullptr) {
+    return false;
+  }
+  ContextOverride override(C, win, target.area, target.region);
+  const bToolRef *tref = WM_toolsystem_ref_from_context(C);
+  return tref && !is_selection_tool(tref->idname);
+}
+
+/** \} */
 
 /** A key or button pressed and released, as if typed or clicked where the Pencil is. */
 static void send_press(wmWindow *win, const short type)
@@ -1926,8 +2140,16 @@ static bool run_command(bContext *C,
     }
   }
   else if (cmd == "knife") {
-    if (knife_running(win)) {
-      if (json_string(command, "action") == "confirm") {
+    if (const wmOperator *knife = knife_operator(win)) {
+      std::string action = json_string(command, "action");
+      if (action == "squeeze") {
+        /* -=S=- (the user, 12-06): the Pencil's squeeze ends the line being drawn, as Blender's
+         * right click; with no line being drawn it confirms, as the Joy-Con's L3 does (a right
+         * click then left the knife without the cut: Blender's NEW_CUT exits when nothing was
+         * cut yet, `editmesh_knife.cc`). */
+        action = EDBM_knife_is_drawing_cut(knife) ? "new_cut" : "confirm";
+      }
+      if (action == "confirm") {
         /* Enter: the cut is made and the knife ends; then back to the tool before it. */
         send_press(win, EVT_RETKEY);
         g_ui.knife_exit_pending = true;
@@ -1938,6 +2160,15 @@ static bool run_command(bContext *C,
         send_press(win, RIGHTMOUSE);
       }
     }
+  }
+  else if (cmd == "commit") {
+    /* Decision 41: the running operation confirmed as Enter does; then (in the tick, once it
+     * finished) the selection tool last used. With nothing running, that tool at once. */
+    if (tool_operation(win)) {
+      send_press(win, EVT_RETKEY);
+    }
+    g_ui.knife_exit_pending = true;
+    g_ui.knife_exit_time = BLI_time_now_seconds();
   }
   else if (cmd == "tool_previous") {
     ed::sharit_sculpt::tool_previous(C, ob);
@@ -2080,6 +2311,11 @@ struct GamepadNavState {
   /** Edit Mesh's component asked for by L1 / L2 (0 none, 1 vertex, 2 edge, 3 face). */
   int component = 0;
   bool prev_left = false;
+  /** (editors, 12-07) D-pad left as the puck's Quick Menu key: when it went down, and whether its
+   * hold opened the mode's pie (then the stick points in it, and letting go or A picks). */
+  double left_down_at = 0.0;
+  bool left_pie = false;
+  bool prev_a = false;
 };
 
 /** L1: vertex, L1 + L2: edge, L2: face (0: neither held). */
@@ -2255,11 +2491,27 @@ static void gamepad_orbit(wmWindow *win, PointerRNA &rv3d_ptr, const float2 stic
 static void gamepad_tick(bContext *C, wmWindowManager *wm)
 {
   wmGamepadState pad;
-  if (!WM_gamepad_state_get(&pad) || !pad.connected) {
+  const bool have_pad = WM_gamepad_state_get(&pad) && pad.connected;
+  /* (-=S=- editors, 12-07) Touch's puck and its on-screen controller light up what the controller
+   * holds, each turn, from the state read here (the user: "So if I'm doing instructional
+   * tutorials, the viewer can see what I'm pressing when I'm pressing it"). */
+  ed::sharit::touch_pad_mirror(have_pad,
+                               have_pad ? pad.buttons : 0u,
+                               have_pad ? pad.left_x : 0.0f,
+                               have_pad ? pad.left_y : 0.0f,
+                               have_pad ? pad.left_trigger : 0.0f);
+  if (!have_pad) {
     gamepad_set_modifiers(false, false, false);
     g_pad.last_time = -1.0;
     g_pad.orbiting = false;
     g_pad.pivot.reset();
+    /* (editors, 12-07) Nothing held any more: Touch's on-screen controller is a controller only
+     * while a finger is on it, so it goes with the last button's lift; the next press is a press
+     * (L1 after L1 picks vertex again). */
+    g_pad.component = 0;
+    g_pad.prev_left = false;
+    g_pad.prev_a = false;
+    g_pad.left_pie = false;
     return;
   }
   const double now = BLI_time_now_seconds();
@@ -2274,16 +2526,71 @@ static void gamepad_tick(bContext *C, wmWindowManager *wm)
     return;
   }
 
-  /* D-pad: modifier keys. Up = Shift (smooth), Right = Ctrl (invert), Down = Alt. */
+  /* D-pad: the puck's four, where the puck has them (-=S=- editors, 12-07, the user: "the top
+   * should be Shift, the right should be Control, the bottom should be Alt, and then the left
+   * still stay quick menu"): Up = Shift (smooth), Right = Ctrl (invert), Down = Alt; Left opens
+   * the Quick Menu (below). */
   gamepad_set_modifiers((pad.buttons & GHOST_kGamepadButtonUp) != 0,
                         (pad.buttons & GHOST_kGamepadButtonRight) != 0,
                         (pad.buttons & GHOST_kGamepadButtonDown) != 0);
+
+  /* (editors, 12-07) D-pad left works as the puck's Quick Menu key (the user: "they both work the
+   * same"): a press let go before the puck's hold time (0.35 s, `SKPuck` #k_hold_time) opens the
+   * Quick Menu, as the key's tap; held, the mode's pie opens where the puck's hold opens it, the
+   * left stick points in it as the finger drags, and letting go of D-pad left picks the entry
+   * pointed at (at the centre, none), as the finger's lift; A picks too (the sculpt pie's own
+   * confirm). Touch only (the pie and the menu are Touch's); meanwhile the view stays put. */
+  {
+    const bool left = (pad.buttons & GHOST_kGamepadButtonLeft) != 0;
+    const bool a = (pad.buttons & GHOST_kGamepadButtonA) != 0;
+    constexpr double k_quick_hold = 0.35;
+    if (left && !g_pad.prev_left) {
+      g_pad.left_down_at = now;
+    }
+    if (left && !g_pad.left_pie && now - g_pad.left_down_at >= k_quick_hold) {
+      g_pad.left_pie = ed::sharit::touch_quick_pie_open();
+    }
+    if (g_pad.left_pie) {
+      const bool pick = !left || (a && !g_pad.prev_a);
+      if (pick && std::hypot(pad.left_x, pad.left_y) < 0.3f) {
+        /* Let go at the middle: nothing picked, the pie closed. */
+        ed::sharit::touch_quick_pie_cancel(C);
+      }
+      else {
+        ed::sharit::touch_quick_pie_point(pad.left_x, pad.left_y, pick);
+      }
+      if (pick) {
+        g_pad.left_pie = false;
+        g_pad.left_down_at = -1.0; /* (Its release was the pick: no Quick Menu after it.) */
+      }
+      g_pad.prev_left = left;
+      g_pad.prev_a = a;
+      g_pad.orbiting = false;
+      g_pad.pivot.reset();
+      return;
+    }
+    if (!left && g_pad.prev_left && g_pad.left_down_at >= 0.0 &&
+        now - g_pad.left_down_at < k_quick_hold)
+    {
+      /* Quick Favorites, as the puck's key's tap: Touch's own path (native); else Blender's. */
+      if (!ed::sharit::touch_quick_menu_open()) {
+        const GamepadTarget quick = gamepad_target(wm);
+        if (quick.view.area) {
+          ContextOverride override(C, quick.win, quick.view.area, quick.view.region);
+          call_operator(C, "WM_OT_call_menu", wm::OpCallContext::InvokeDefault, [](PointerRNA &p) {
+            RNA_string_set(&p, "name", "SCREEN_MT_user_menu");
+          });
+        }
+      }
+    }
+    g_pad.prev_left = left;
+    g_pad.prev_a = a;
+  }
 
   /* The sculpt pie or a quick meter has the controller: don't move the view meanwhile. */
   if (WM_ios_native_ui_is_modal()) {
     /* L1 / L2 belong to the pie meanwhile (its palettes): no component switch after it. */
     g_pad.component = gamepad_component(pad);
-    g_pad.prev_left = (pad.buttons & GHOST_kGamepadButtonLeft) != 0;
     g_pad.prev_select = select;
     g_pad.orbiting = false;
     g_pad.pivot.reset();
@@ -2303,7 +2610,7 @@ static void gamepad_tick(bContext *C, wmWindowManager *wm)
   PointerRNA rv3d_ptr = RNA_pointer_create_discrete(&screen->id, RNA_RegionView3D, rv3d);
 
   /* Modeling: L1 vertex, L1 + L2 edge, L2 face, following the held buttons as they change (like
-   * the sculpt meters); D-pad left: Object Mode (and back into Edit Mode). */
+   * the sculpt meters). (D-pad left: the puck's Quick Menu key, above.) */
   {
     Object *ob = active_object(target.win);
     const bool modeling = ob && ob->type == OB_MESH &&
@@ -2314,17 +2621,6 @@ static void gamepad_tick(bContext *C, wmWindowManager *wm)
       set_select_mode(C, ob, wanted == 1 ? "VERT" : (wanted == 2 ? "EDGE" : "FACE"));
     }
     g_pad.component = wanted;
-    const bool left = (pad.buttons & GHOST_kGamepadButtonLeft) != 0;
-    if (left && !g_pad.prev_left && ob && ob->type == OB_MESH) {
-      ContextOverride override(C, target.win, target.view.area, target.view.region);
-      if (ob->mode & OB_MODE_EDIT) {
-        set_mode(C, "OBJECT");
-      }
-      else if (ob->mode == OB_MODE_OBJECT) {
-        set_mode(C, "EDIT");
-      }
-    }
-    g_pad.prev_left = left;
   }
 
   /* Frame the selection on the Select (-) button press. */
@@ -2376,7 +2672,7 @@ static void gamepad_tick(bContext *C, wmWindowManager *wm)
  *
  * Classic is Blender's own interface and keeps Blender's own preferences, starting from its
  * factory settings; SHARiT's interface keeps its own. `userpref.blend` always holds the set in
- * use (so a launch starts with the style and preferences last used); the other waits beside it
+ * use (a launch then switches to Touch's, 12-07, #preferences_follow_style); the other waits beside it
  * as `userpref_classic.blend` or `userpref_sharit.blend`. Switching style swaps them through
  * Blender's own preferences loading, which also enables and disables add-ons.
  * \{ */
@@ -2443,9 +2739,8 @@ static void preferences_swap(bContext *C, const int from, const int to)
  * restart. A script changing the style (test harnesses) switches directly, without asking.
  * \{ */
 
-/** The interface the user chose (a number, in the config directory). A development script that
- * switches the interface doesn't write it, so whatever a test leaves behind, the next launch is
- * in the user's interface. */
+/** The interface the user chose last (a number, in the config directory; written, no longer read:
+ * every launch starts in Touch, #preferences_follow_style). */
 static std::string interface_choice_path()
 {
   const std::optional<std::string> dir = BKE_appdir_folder_id_create(BLENDER_USER_CONFIG,
@@ -2462,26 +2757,11 @@ static void interface_choice_write(const int style)
   }
 }
 
-/** -1: none written yet. */
-static int interface_choice_read()
-{
-  std::ifstream in(interface_choice_path());
-  int style = -1;
-  if (!(in >> style) || !ELEM(style,
-                              USER_INTERFACE_STYLE_CLASSIC,
-                              USER_INTERFACE_STYLE_TOUCH,
-                              USER_INTERFACE_STYLE_NATIVE_IOS))
-  {
-    return -1;
-  }
-  return style;
-}
-
 static const char *interface_name(const int style)
 {
   switch (style) {
     case USER_INTERFACE_STYLE_NATIVE_IOS:
-      return "SHARiT";
+      return "-=S=-";
     case USER_INTERFACE_STYLE_TOUCH:
       return "Touch";
     default:
@@ -2540,7 +2820,7 @@ static wmOperatorStatus ios_switch_interface_invoke(bContext *C,
   char title[96], message[256];
   SNPRINTF(title, "Switch to %s?", interface_name(to));
   SNPRINTF(message,
-           "SHARiT saves your file and restarts its interface in %s.",
+           "Your file is saved and the interface restarts in %s.",
            interface_name(to));
   return WM_operator_confirm_ex(
       C, op, title, message, "Save and Restart", ui::AlertIcon::Question, false);
@@ -2550,13 +2830,13 @@ void WM_OT_ios_switch_interface(wmOperatorType *ot)
 {
   ot->name = "Switch Interface";
   ot->idname = "WM_OT_ios_switch_interface";
-  ot->description = "Save the file and restart SHARiT's interface in another style";
+  ot->description = "Save the file and restart the interface in another style";
   ot->invoke = ios_switch_interface_invoke;
   ot->exec = ios_switch_interface_exec;
   static const EnumPropertyItem styles[] = {
       {USER_INTERFACE_STYLE_CLASSIC, "CLASSIC", 0, "Desktop", ""},
       {USER_INTERFACE_STYLE_TOUCH, "TOUCH", 0, "Touch", ""},
-      {USER_INTERFACE_STYLE_NATIVE_IOS, "NATIVE_IOS", 0, "SHARiT", ""},
+      {USER_INTERFACE_STYLE_NATIVE_IOS, "NATIVE_IOS", 0, "-=S=-", ""},
       {0, nullptr, 0, nullptr, nullptr},
   };
   RNA_def_enum(ot->srna, "style", styles, USER_INTERFACE_STYLE_NATIVE_IOS, "Style", "");
@@ -2712,20 +2992,7 @@ static void preferences_follow_style(bContext *C)
 {
   const int style = U.interface_style.style;
   if (!g_ui.prefs_style) {
-    /* SHARiT opens in the interface used last (the user, 2026-11-18); a new install's
-     * preferences start in SHARiT's. */
     g_ui.prefs_style = style;
-    /* A test that was cut short may have left another interface saved: the user's comes back. */
-    const int choice = interface_choice_read();
-    if (choice == -1) {
-      interface_choice_write(style);
-    }
-    else if (choice != style) {
-      preferences_swap(C, style, choice);
-      g_ui.prefs_style = int(U.interface_style.style);
-      lifecycle_log("launch: the user's interface restored (a script left another saved)");
-      return;
-    }
     /* The preferences from before they were separate are SHARiT's. Started in Classic: Classic
      * gets Blender's own. */
     if (style == USER_INTERFACE_STYLE_CLASSIC &&
@@ -2735,6 +3002,20 @@ static void preferences_follow_style(bContext *C)
       preferences_swap(C, USER_INTERFACE_STYLE_NATIVE_IOS, USER_INTERFACE_STYLE_CLASSIC);
       g_ui.prefs_style = int(U.interface_style.style);
     }
+    /* (-=S=- editors, 12-07) Every launch starts in Touch, whatever interface was used last (the
+     * user: "Touch should be default start interface every time ... no matter what, you save the
+     * file as it always starts in touch. And if they want to go to another interface, they
+     * can"). The interface left last keeps its own preferences beside Touch's (the switch, as a
+     * person's switch does), so switching to it in the session finds them; a file holds no
+     * style, so opening or saving one never changes it. */
+    if (*g_ui.prefs_style != USER_INTERFACE_STYLE_TOUCH) {
+      const int left = *g_ui.prefs_style;
+      preferences_swap(C, left, USER_INTERFACE_STYLE_TOUCH);
+      g_ui.prefs_style = int(U.interface_style.style);
+      lifecycle_log(std::string("launch: Touch, the start interface (") + interface_name(left) +
+                    " was used last)");
+    }
+    interface_choice_write(USER_INTERFACE_STYLE_TOUCH);
     return;
   }
   if (*g_ui.prefs_style == style) {
@@ -2976,26 +3257,35 @@ static void native_ui_tick(bContext *C, wmWindowManager *wm)
       g_ui.desktop_sizes_pending = false;
     }
   }
-  if (g_ui.touch_gizmo_pending) {
+  /* (-=S=- editors, 12-07) Applied once Touch is the style: since every launch starts in Touch,
+   * the launch's file is loaded before its first turn switches to Touch, so the file's load
+   * can't wait on the style. */
+  if (g_ui.touch_gizmo_pending && U.interface_style.style == USER_INTERFACE_STYLE_TOUCH) {
     g_ui.touch_gizmo_pending = false;
-    if (U.interface_style.style == USER_INTERFACE_STYLE_TOUCH) {
-      /* Every 3D view of every workspace's screen, once: the user's toggle afterwards stands. */
-      int views = 0;
-      for (bScreen &screen : CTX_data_main(C)->screens) {
-        for (ScrArea &area : screen.areabase) {
-          for (SpaceLink &sl : area.spacedata) {
-            if (sl.spacetype == SPACE_VIEW3D) {
-              reinterpret_cast<View3D &>(sl).gizmo_flag |= V3D_GIZMO_HIDE_NAVIGATE;
-              views++;
-            }
+    /* Every 3D view of every workspace's screen, once: the user's toggle afterwards stands.
+     * (12-07, the user's default startup: "I have the navigation turned off for the gizmos, so I
+     * don't want to see navigation ... turn off ... under viewport overlays ... text": Viewport
+     * Overlays > Text Info off too; and "turn off the 3D cursor ... in the modes and turn off
+     * origins as well ... keep them off when we start it up": 3D Cursor and Origins off.) */
+    int views = 0;
+    for (bScreen &screen : CTX_data_main(C)->screens) {
+      for (ScrArea &area : screen.areabase) {
+        for (SpaceLink &sl : area.spacedata) {
+          if (sl.spacetype == SPACE_VIEW3D) {
+            View3D &v3d = reinterpret_cast<View3D &>(sl);
+            v3d.gizmo_flag |= V3D_GIZMO_HIDE_NAVIGATE;
+            v3d.overlay.flag |= V3D_OVERLAY_HIDE_TEXT | V3D_OVERLAY_HIDE_CURSOR |
+                                V3D_OVERLAY_HIDE_OBJECT_ORIGINS;
+            views++;
           }
-          ED_area_tag_redraw(&area);
         }
+        ED_area_tag_redraw(&area);
       }
-      lifecycle_log(("classic touch: navigation gizmos off in the new file's " +
-                     std::to_string(views) + " 3D views")
-                        .c_str());
     }
+    lifecycle_log(("classic touch: navigation gizmos, text info, 3D cursor and origins off in the "
+                   "new file's " +
+                   std::to_string(views) + " 3D views")
+                      .c_str());
   }
   if (!want && win && g_ui.classic_repair_pending) {
     g_ui.classic_repair_pending = false;
@@ -3023,25 +3313,29 @@ static void native_ui_tick(bContext *C, wmWindowManager *wm)
     apply_canvas(C, win);
   }
 
-  /* A new file starts in the Modeling workspace (and its mode). */
+  /* Every file opens in the Sculpting workspace and its mode (-=S=-, the user, 12-06: Sculpting
+   * only for now; the switcher offers nothing else: the state's "workspaces"). */
   if (want && g_ui.startup_workspace_pending && !others_open) {
     g_ui.startup_workspace_pending = false;
-    WorkSpace *modeling = reinterpret_cast<WorkSpace *>(
-        BKE_libblock_find_name(CTX_data_main(C), ID_WS, "Modeling"));
-    if (modeling && modeling != WM_window_get_active_workspace(win)) {
-      {
+    WorkSpace *sculpting = reinterpret_cast<WorkSpace *>(
+        BKE_libblock_find_name(CTX_data_main(C), ID_WS, "Sculpting"));
+    if (sculpting) {
+      const bool switching = sculpting != WM_window_get_active_workspace(win);
+      if (switching) {
         /* The window in the context: a switch frees the old screen's popups, which writes the
          * window's status bar (crashed without one). */
         wmWindow *prev_win = CTX_wm_window(C);
         CTX_wm_window_set(C, win);
-        WM_window_set_active_workspace(C, win, modeling);
+        WM_window_set_active_workspace(C, win, sculpting);
         CTX_wm_window_set(C, prev_win);
       }
-      g_ui.workspace_mode_pending = "Modeling";
-      g_ui.workspace_mode_object = true;
+      g_ui.workspace_mode_pending = "Sculpting";
+      g_ui.workspace_mode_object = false;
       g_ui.workspace_mode_time = BLI_time_now_seconds();
       g_ui.last_state_json.clear();
-      return; /* The new screen settles first. */
+      if (switching) {
+        return; /* The new screen settles first. */
+      }
     }
   }
 
@@ -3050,22 +3344,29 @@ static void native_ui_tick(bContext *C, wmWindowManager *wm)
     apply_workspace_mode(C, win, target);
   }
 
-  /* The knife was finished from the controller: once its cut is made, the tool before it. */
-  if (g_ui.knife_exit_pending && target.area && !knife_running(win)) {
+  /* A tool committed (decision 41; the knife's confirm too): once its operation finished, the
+   * selection tool last used (Select Box at first). */
+  if (g_ui.knife_exit_pending && target.area && !knife_running(win) && !tool_operation(win)) {
     g_ui.knife_exit_pending = false;
     ContextOverride override(C, win, target.area, target.region);
     Object *ob = active_object(win);
     const bToolRef *tref = WM_toolsystem_ref_from_context(C);
-    if (tref && STREQ(tref->idname, "builtin.knife")) {
-      const std::string previous = ed::sharit_sculpt::tool_previous_idname(ob);
-      const std::string idname = (!previous.empty() && previous != "builtin.knife") ?
-                                     previous :
-                                     "builtin.select_box";
-      WM_toolsystem_ref_set_by_id(C, idname.c_str());
+    if (tref && !is_selection_tool(tref->idname) &&
+        (ob == nullptr || ELEM(ob->mode, OB_MODE_OBJECT, OB_MODE_EDIT)))
+    {
+      WM_toolsystem_ref_set_by_id(C, g_ui.last_selection_tool.c_str());
     }
   }
   else if (g_ui.knife_exit_pending && BLI_time_now_seconds() - g_ui.knife_exit_time > 3.0) {
     g_ui.knife_exit_pending = false;
+  }
+  /* The selection tool last active (decision 41's "back to selection"). */
+  if (target.area) {
+    ContextOverride override(C, win, target.area, target.region);
+    const bToolRef *tref = WM_toolsystem_ref_from_context(C);
+    if (tref && is_selection_tool(tref->idname) && g_ui.last_selection_tool != tref->idname) {
+      g_ui.last_selection_tool = tref->idname;
+    }
   }
 
   /* Development: `Documents/native_command_request` holds one command as the native controls send
@@ -3155,6 +3456,184 @@ static void native_ui_tick(bContext *C, wmWindowManager *wm)
 }
 
 static void run_dropped_scripts(bContext *C);
+
+/* -------------------------------------------------------------------- */
+/** \name The script runner's gate (SHARiT, editors, 12-06)
+ *
+ * The facts #blender::wm::ios_script_runner::decide judges, read from the running app itself:
+ * its embedded profile and its own code signature's entitlements (not Info.plist, which anyone
+ * re-signing the app could leave as it was).
+ * \{ */
+
+namespace script_runner_gate {
+
+static std::string cf_string(CFTypeRef value)
+{
+  if (value == nullptr || CFGetTypeID(value) != CFStringGetTypeID()) {
+    return "";
+  }
+  char text[256];
+  return CFStringGetCString(CFStringRef(value), text, sizeof(text), kCFStringEncodingUTF8) ? text :
+                                                                                            "";
+}
+
+/** The XML property list inside `bytes` (a profile's CMS envelope, or an entitlements blob). */
+static CFDictionaryRef plist_in(const char *bytes, const size_t size)
+{
+  const std::string_view all(bytes, size);
+  const size_t start = all.find("<?xml");
+  const size_t end = all.find("</plist>", start == std::string_view::npos ? 0 : start);
+  if (start == std::string_view::npos || end == std::string_view::npos) {
+    return nullptr;
+  }
+  const size_t length = end + strlen("</plist>") - start;
+  CFDataRef data = CFDataCreate(nullptr, reinterpret_cast<const UInt8 *>(bytes + start), length);
+  if (data == nullptr) {
+    return nullptr;
+  }
+  CFPropertyListRef plist = CFPropertyListCreateWithData(
+      nullptr, data, kCFPropertyListImmutable, nullptr, nullptr);
+  CFRelease(data);
+  if (plist && CFGetTypeID(plist) != CFDictionaryGetTypeID()) {
+    CFRelease(plist);
+    return nullptr;
+  }
+  return CFDictionaryRef(plist);
+}
+
+/** `embedded.mobileprovision` in the app's bundle: there, and its `get-task-allow`. */
+static void read_profile(blender::wm::ios_script_runner::Facts &facts)
+{
+  CFURLRef url = CFBundleCopyResourceURL(
+      CFBundleGetMainBundle(), CFSTR("embedded"), CFSTR("mobileprovision"), nullptr);
+  if (url == nullptr) {
+    return;
+  }
+  char path[FILE_MAX];
+  const bool have_path = CFURLGetFileSystemRepresentation(
+      url, true, reinterpret_cast<UInt8 *>(path), sizeof(path));
+  CFRelease(url);
+  if (!have_path) {
+    return;
+  }
+  std::ifstream file(path, std::ios::binary);
+  const std::string bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+  facts.has_profile = !bytes.empty();
+  if (CFDictionaryRef profile = plist_in(bytes.data(), bytes.size())) {
+    CFTypeRef ents = CFDictionaryGetValue(profile, CFSTR("Entitlements"));
+    if (ents && CFGetTypeID(ents) == CFDictionaryGetTypeID()) {
+      CFTypeRef allow = CFDictionaryGetValue(CFDictionaryRef(ents), CFSTR("get-task-allow"));
+      facts.get_task_allow = allow && CFGetTypeID(allow) == CFBooleanGetTypeID() &&
+                             CFBooleanGetValue(CFBooleanRef(allow));
+    }
+    CFRelease(profile);
+  }
+}
+
+static uint32_t be32(const uint8_t *p)
+{
+  return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | uint32_t(p[3]);
+}
+
+/**
+ * The team in the running executable's own code signature: its entitlements blob
+ * (`CSSLOT_ENTITLEMENTS` in the signature's SuperBlob, in `__LINKEDIT`, mapped with the
+ * executable), `com.apple.developer.team-identifier`, else the `application-identifier`'s prefix.
+ */
+static void read_signed_team(blender::wm::ios_script_runner::Facts &facts)
+{
+  const mach_header_64 *header = nullptr;
+  intptr_t slide = 0;
+  for (uint32_t i = 0; i < _dyld_image_count(); i++) {
+    const mach_header *h = _dyld_get_image_header(i);
+    if (h && h->magic == MH_MAGIC_64 && h->filetype == MH_EXECUTE) {
+      header = reinterpret_cast<const mach_header_64 *>(h);
+      slide = _dyld_get_image_vmaddr_slide(i);
+      break;
+    }
+  }
+  if (header == nullptr) {
+    return;
+  }
+  const segment_command_64 *linkedit = nullptr;
+  const linkedit_data_command *signature = nullptr;
+  const uint8_t *cmd = reinterpret_cast<const uint8_t *>(header + 1);
+  for (uint32_t i = 0; i < header->ncmds; i++) {
+    const load_command *lc = reinterpret_cast<const load_command *>(cmd);
+    if (lc->cmd == LC_SEGMENT_64 &&
+        strncmp(reinterpret_cast<const segment_command_64 *>(lc)->segname, "__LINKEDIT", 16) == 0)
+    {
+      linkedit = reinterpret_cast<const segment_command_64 *>(lc);
+    }
+    else if (lc->cmd == LC_CODE_SIGNATURE) {
+      signature = reinterpret_cast<const linkedit_data_command *>(lc);
+    }
+    cmd += lc->cmdsize;
+  }
+  if (linkedit == nullptr || signature == nullptr || signature->dataoff < linkedit->fileoff ||
+      uint64_t(signature->dataoff) + signature->datasize > linkedit->fileoff + linkedit->filesize)
+  {
+    return;
+  }
+  const uint8_t *blob = reinterpret_cast<const uint8_t *>(
+      linkedit->vmaddr + slide + (signature->dataoff - linkedit->fileoff));
+  const uint32_t size = signature->datasize;
+  /* The SuperBlob (big-endian): magic, length, count, then (type, offset) pairs. */
+  constexpr uint32_t k_super_blob = 0xfade0cc0, k_entitlements_blob = 0xfade7171;
+  constexpr uint32_t k_slot_entitlements = 5;
+  if (size < 12 || be32(blob) != k_super_blob) {
+    return;
+  }
+  const uint32_t count = be32(blob + 8);
+  for (uint32_t i = 0; i < count && 12 + (i + 1) * 8 <= size; i++) {
+    const uint32_t type = be32(blob + 12 + i * 8), offset = be32(blob + 16 + i * 8);
+    if (type != k_slot_entitlements || offset + 8 > size) {
+      continue;
+    }
+    const uint32_t length = be32(blob + offset + 4);
+    if (be32(blob + offset) != k_entitlements_blob || length < 8 || offset + length > size) {
+      return;
+    }
+    if (CFDictionaryRef ents = plist_in(reinterpret_cast<const char *>(blob + offset + 8),
+                                        length - 8))
+    {
+      std::string team = cf_string(
+          CFDictionaryGetValue(ents, CFSTR("com.apple.developer.team-identifier")));
+      if (team.empty()) {
+        const std::string app_id = cf_string(
+            CFDictionaryGetValue(ents, CFSTR("application-identifier")));
+        team = app_id.substr(0, app_id.find('.'));
+      }
+      facts.team = team;
+      CFRelease(ents);
+    }
+    return;
+  }
+}
+
+/** Decided once per launch (the app's signature and profile don't change while it runs). */
+static bool runner_allowed()
+{
+  static const bool allowed = []() {
+    blender::wm::ios_script_runner::Facts facts;
+    read_profile(facts);
+    read_signed_team(facts);
+    const blender::wm::ios_script_runner::Decision decision =
+        blender::wm::ios_script_runner::decide(facts);
+#  ifndef WITH_SHARIT_IPAD
+    /* Bench builds: one line at launch (the bench's test reads it from the app's stdout). */
+    printf("SHARiT script runner: %s (%s)\n", decision.on ? "on" : "off", decision.why.c_str());
+    fflush(stdout);
+#  endif
+    return decision.on;
+  }();
+  return allowed;
+}
+
+}  // namespace script_runner_gate
+
+/** \} */
+
 /** Seconds between looks for a dropped script (shorter while the test bench is in use). */
 static double g_script_look_interval = 2.0;
 
@@ -3249,11 +3728,16 @@ void WM_ios_native_ui_main_loop_tick(bContext *C)
  * device can't be replaced or removed, so each run is a new file) runs once inside the running
  * app, with the full bpy API and the main window's context, like a script run from the Text
  * Editor. Its output and errors go to `Documents/run/<name>.log`, then the script moves to
- * `Documents/run/done/`. Looked for every two seconds.
+ * `Documents/run/done/`. Looked for every two seconds. Only in our own development installs
+ * (#script_runner_gate: `Documents` is open to the Files app; 12-06).
  */
 static void run_dropped_scripts(bContext *C)
 {
 #  ifdef WITH_PYTHON
+  /* SHARiT (editors, 12-06): only in our own development installs (#script_runner_gate). */
+  if (!script_runner_gate::runner_allowed()) {
+    return;
+  }
   static double next_check = 0.0;
   const double now = BLI_time_now_seconds();
   if (now < next_check) {
@@ -3331,8 +3815,8 @@ void WM_ios_native_ui_file_loaded()
   g_ui.workspace_mode_object = false;
   /* The Brushes popover's shelf (Blender's, for the whole session): on All, no search. */
   blender::ed::sharit::asset_shelf_file_loaded();
-  /* A new (untitled) file starts in the Modeling workspace. */
-  g_ui.startup_workspace_pending = BKE_main_blendfile_path_from_global()[0] == '\0';
+  /* Every file opens in the Sculpting workspace (-=S=-, 12-06). */
+  g_ui.startup_workspace_pending = true;
   /* Classic Desktop's sizes, over Blender's factory startup only: an untitled file while the
    * user has no startup file of their own (File > Defaults > Save Startup File writes one, and
    * that is theirs to keep as it is). */
@@ -3349,8 +3833,7 @@ void WM_ios_native_ui_file_loaded()
    * 11-22: "i want the navigate gizmos turned off by default in touch, the user can turn them on
    * if they want"): Blender's factory startup only, loaded in Classic Touch; a file the user
    * saved or opened, or their own startup file, keeps its setting. */
-  g_ui.touch_gizmo_pending = g_ui.desktop_sizes_pending &&
-                             U.interface_style.style == USER_INTERFACE_STYLE_TOUCH;
+  g_ui.touch_gizmo_pending = g_ui.desktop_sizes_pending; /* (Applied once Touch is the style.) */
   g_pad.orbiting = false;
   g_pad.pivot.reset();
   ED_mesh_ios_highlight_file_loaded();

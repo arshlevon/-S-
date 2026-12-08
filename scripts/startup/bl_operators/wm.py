@@ -1128,15 +1128,42 @@ class WM_OT_url_open(Operator):
 
 
 # -=S=-'s project pages, used by the Help menu, the splash and About: the public repository
-# (named -S-, as GitHub allows no "=").
+# (named -S-, as GitHub allows no "=") for the source and issues, and the maker's website.
 SHARIT_PROJECT_URL = "https://github.com/arshlevon/-S-"
 SHARIT_SOURCE_URL = SHARIT_PROJECT_URL
+# The maker's website (the user, 12-06): "-=S=- Website" opens it; the source code stays on GitHub.
+SHARIT_WEBSITE_URL = "https://www.arshlevon.com"
 SHARIT_ISSUES_URL = SHARIT_PROJECT_URL + "/issues"
 
 # SHARiT's donation page (Preferences > Donate): the project's Stripe Payment Link, opened in
 # Safari by wm.url_open. The only place it is kept; while it is empty the Donate button is greyed
 # out.
 SHARIT_DONATE_URL = "https://buy.stripe.com/28E4gz2j55w1cJS1kn8k800"
+
+
+def _sharit_support_label():
+    # -=S=-: what supporting it is called ("Buy Me Coffee"), the Preferences section's own name
+    # (`BLI_sharit_support.hh` through `rna_userdef.cc`).
+    try:
+        return bpy.types.Preferences.bl_rna.properties["active_section"].enum_items["DONATE"].name
+    except (AttributeError, KeyError):
+        return "Buy Me Coffee"
+
+
+class WM_OT_sharit_support_open(Operator):
+    """Open the page to support -=S=- in the web browser"""
+    # -=S=- (12-07): the Buy Me Coffee button of Touch's native Preferences: the link above, by
+    # wm.url_open; not available (greyed out) while there is no link.
+    bl_idname = "wm.sharit_support_open"
+    bl_label = _sharit_support_label()
+    bl_options = {'INTERNAL'}
+
+    @classmethod
+    def poll(cls, _context):
+        return bool(SHARIT_DONATE_URL)
+
+    def execute(self, _context):
+        return bpy.ops.wm.url_open(url=SHARIT_DONATE_URL)
 
 
 class WM_OT_url_open_preset(Operator):
@@ -1179,10 +1206,10 @@ class WM_OT_url_open_preset(Operator):
     preset_items = [
         # Dynamic URL's.
         (('BUG', iface_("Bug"),
-          tip_("Report a SHARiT bug")),
+          tip_("Report a bug")),
          _url_from_bug),
         (('RELEASE_NOTES', iface_("Release Notes"),
-          tip_("Read about what's new in the Blender version SHARiT is based on")),
+          tip_("Read about what's new in the Blender version this app is based on")),
          _url_from_release_notes),
         (('MANUAL', iface_("User Manual"),
           tip_("The reference manual for this version of Blender")),
@@ -1206,17 +1233,17 @@ class WM_OT_url_open_preset(Operator):
          "https://extensions.blender.org/"),
 
         # SHARiT's own pages.
-        (('SHARIT', iface_("SHARiT Website"),
-          tip_("SHARiT's website")),
-         SHARIT_PROJECT_URL),
+        (('SHARIT', iface_("-=S=- Website"),
+          tip_("The app's website")),
+         SHARIT_WEBSITE_URL),
         (('SHARIT_SOURCE', iface_("Source Code"),
-          tip_("SHARiT's complete source code, under the GNU GPL")),
+          tip_("The complete source code, under the GNU GPL")),
          SHARIT_SOURCE_URL),
         (('GPL', iface_("License"),
           tip_("The GNU General Public License, version 3")),
          "https://www.gnu.org/licenses/gpl-3.0.html"),
         (('THIRD_PARTY_LICENSES', iface_("Third-Party Licenses"),
-          tip_("Licenses of the libraries and fonts SHARiT includes (also in the app, under text/license)")),
+          tip_("Licenses of the libraries and fonts included (also in the app, under text/license)")),
          SHARIT_SOURCE_URL + "/blob/main/release/license/license.md"),
     ]
 
@@ -3664,7 +3691,7 @@ class WM_MT_splash(Menu):
             col2_title.label(text="Getting Started")
 
             col2.operator("wm.url_open_preset", text="Blender Manual", icon='URL').type = 'MANUAL'
-            col2.operator("wm.url_open_preset", text="SHARiT Website", icon='URL').type = 'SHARIT'
+            col2.operator("wm.url_open_preset", text="-=S=- Website", icon='URL').type = 'SHARIT'
             col2.operator("wm.url_open_preset", text="Report a Bug", icon='URL').type = 'BUG'
 
         col_sep = layout.column()
@@ -3726,7 +3753,7 @@ class WM_MT_splash_about(Menu):
         # The GPL's "Appropriate Legal Notices" (GPLv3 section 0 and 5): copyright, the license,
         # no warranty, where to get the source, plus the notice that this is a modified version.
         col.separator(factor=2.0)
-        col.label(text="Copyright © Blender Authors and SHARiT contributors", translate=False)
+        col.label(text="Copyright © Blender Authors and -=S=- contributors", translate=False)
         col.label(text="A modified version of Blender, adapted for iPad (2026)")
         col.label(text="Free software under the GNU GPL, version 3 or later")
         col.label(text="It comes with ABSOLUTELY NO WARRANTY")
@@ -3741,7 +3768,7 @@ class WM_MT_splash_about(Menu):
         col.separator(factor=2.0)
         col.operator("wm.url_open_preset", text="Blender Credits", icon='URL').type = 'CREDITS'
         col.operator("wm.url_open_preset", text="What's New in Blender", icon='URL').type = 'RELEASE_NOTES'
-        col.operator("wm.url_open_preset", text="SHARiT Website", icon='URL').type = 'SHARIT'
+        col.operator("wm.url_open_preset", text="-=S=- Website", icon='URL').type = 'SHARIT'
 
 
 class WM_MT_region_toggle_pie(Menu):
@@ -3985,6 +4012,7 @@ classes = (
     WM_OT_owner_disable,
     WM_OT_owner_enable,
     WM_OT_url_open,
+    WM_OT_sharit_support_open,
     WM_OT_url_open_preset,
     WM_OT_tool_set_by_id,
     WM_OT_tool_set_by_id_hold,

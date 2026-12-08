@@ -285,9 +285,11 @@ def test_the_tallest_drawer_leaves_the_3d_view_a_tool_in_reach(b):
     """Above a 3D view the tallest drawer is two thirds of the room less what the view's tool
     column needs: at a full two thirds of an iPad's height the column was a sliver over Undo and
     Redo and no tool could be reached. More than half (the limit before), and at least one whole
-    tool in reach; the others by scrolling (`test_frame`)."""
+    tool in reach; the others by scrolling (`test_frame`). (12-06: the column starts under its
+    Tools button, 60.5 pt lower, so the room it needs is that much more: 528 of 917 pt at the
+    bench's size, where it was 0.6 of the room and more before the button.)"""
     drawer_pt, room_pt, state = _tallest(b, "Shading")
-    assert room_pt * 0.6 <= drawer_pt <= room_pt * 2.0 / 3.0 + 12.0, (drawer_pt, room_pt)
+    assert room_pt * 0.5 < drawer_pt <= room_pt * 2.0 / 3.0 + 12.0, (drawer_pt, room_pt)
     shown = {a["ui_type"]: a["rect"] for a in state["areas"] if _on_screen(a, state["window"])}
     assert "VIEW_3D" in shown and shown["VIEW_3D"][3] / b.scale >= 250.0, shown
     tools = [v for v in b.find(cls="SKButton") if (v.get("id") or "").startswith("builtin")]

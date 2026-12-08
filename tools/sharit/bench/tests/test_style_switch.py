@@ -12,6 +12,7 @@ after closed the question."""
 
 import os
 import time
+import prefs_steps as prefs
 
 
 def test_a_script_switches_the_style_after_the_pointer_moved(b):
@@ -28,13 +29,16 @@ def test_a_script_switches_the_style_after_the_pointer_moved(b):
     assert b.find(text="Undo", cls="SKButton"), "the Touch frame is not there"
 
 
-def _style_button(b, name):
-    """The Interface Style row's segment `name` in Preferences (Blender draws its content)."""
-    for block in b.blender_ui():
-        for but in block.get("buttons", []):
-            if but.get("prop") == "interface_style" and but.get("text") == name:
-                return but
-    return None
+def _header_step(b, step, timeout=10.0):
+    """One step of the app's header request (`sharit_touch_layout_check.mm`): its answer."""
+    answer = os.path.join(b.run, "touch_header.txt")
+    b._remove(answer)
+    b._write(os.path.join(b.docs, "touch_header_request"), "bench|" + step)
+    b._wait_file(answer, timeout, "the answer to %r" % step)
+    time.sleep(0.1)
+    with open(answer) as f:
+        line = f.read().strip().split("\n")[-1]
+    return line.split(" " + step + ": ", 1)[-1]
 
 
 def _lifecycle(b):
@@ -52,13 +56,19 @@ def test_a_persons_style_choice_is_asked_first(b):
     seen = len(_lifecycle(b))
     # (Preferences opens on the section last shown: the Interface Style row is in Interface.)
     b.py("bpy.context.preferences.active_section = 'INTERFACE'\n")
-    b.tap(b.one(text="Preferences", cls="SKButton"))
-    b.wait_for(text="Done", cls="UIButton")
-    b.wait_until(lambda: _style_button(b, "Desktop"), timeout=6.0, what="the Interface Style row")
-    x, y, w, h = _style_button(b, "Desktop")["f"]
-    b.tap((x + w / 2.0, y + h / 2.0), settle=0.8)
+    # (Touch's native Preferences, -=S=- 12-06: the Interface Style row's segment.)
+    prefs.open_native(b)
+    segment = b.wait_for(text="Desktop", cls="SKSegmentView", timeout=6.0)
+    b.tap(segment, settle=0.8)
     b.wait_until(lambda: any("chosen by a person (Desktop)" in line for line in _lifecycle(b)[seen:]),
                  timeout=4.0, what="the choice taken as a person's")
     new = _lifecycle(b)[seen:]
     assert not any("set by a script" in line for line in new), new
     assert b.py("result = bpy.context.preferences.view.interface_style") == "TOUCH"
+    # The question is up over the sheet (an alert out of the bench's sight on the Mac): Cancel,
+    # through the app's own step, as a person would; the style stays Touch.
+    assert _header_step(b, "dialog:cancel") == "pressed"
+    time.sleep(0.5)
+    assert b.py("result = bpy.context.preferences.view.interface_style") == "TOUCH"
+    if b.find(ident=prefs.SIDEBAR):
+        prefs.close_native(b)

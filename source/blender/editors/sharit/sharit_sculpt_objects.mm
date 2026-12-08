@@ -120,7 +120,12 @@ const CGFloat k_icon_button = 38.0;
 /** A row's picture: the object's own render, or a big folder (the user, 12-03: "a little render
  * of the actual object", "the folders look like big folders"), and the row that holds it. */
 const CGFloat k_thumb = 38.0;
-const CGFloat k_row_height = 54.0;
+/* (editors, 12-06) 64 (was 54): room for the large eye (#k_eye_scale). */
+const CGFloat k_row_height = 64.0;
+/** The eye's glyph at 2.5 times the kit's icons (the user, 12-06: "the visibility eye ... far too
+ * small ... double or triple the size ... it should be pretty big"); its column never under
+ * 44 pt (#SHOutlinerRowView.eyeScale). */
+const CGFloat k_eye_scale = 2.5;
 
 /* -------------------------------------------------------------------- */
 /** \name SHARiT's own properties on an object or a collection
@@ -1082,6 +1087,7 @@ static __weak SHSculptObjectsPanel *g_objects_panel = nil;
   /* The picture (the user, 12-03): an object's own render, on the field's fill while Blender
    * draws it (Blender's mesh icon meanwhile); a folder as a big folder in the accent colour. */
   v.largeIconSize = k_thumb;
+  v.eyeScale = k_eye_scale;
   if (row.folder) {
     v.icon.image = [UIImage systemImageNamed:@"folder.fill"
                            withConfiguration:[UIImageSymbolConfiguration

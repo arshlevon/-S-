@@ -33,6 +33,10 @@ struct Sculpt;
 struct Brush;
 }  // namespace blender
 
+namespace blender::ed::sculpt_paint::pose {
+struct IKChain;
+}
+
 namespace blender::ed::sculpt_paint::gpu_sculpt {
 
 /** Draw: each vertex moves by `offset` times its factor (mask, hide, front faces, distance,
@@ -166,6 +170,16 @@ bool mesh_elastic_deform_brush(const Depsgraph &depsgraph,
                                const float3 &grab_delta,
                                const IndexMask &node_mask);
 
+/** Pose (`sculpt_pose.cc`, #calc_mesh): each vertex to its original position plus the IK chain's
+ * translation by its hide, mask and auto-masking factor (#POSE_GPU_MSL, shared with multires);
+ * Grab's minimum. The geometry deform target only. Off switch `gpu_dense_nopose_`. */
+bool mesh_pose_brush(const Depsgraph &depsgraph,
+                     const Sculpt &sd,
+                     Object &object,
+                     const Brush &brush,
+                     const pose::IKChain &chain,
+                     const IndexMask &node_mask);
+
 /** Snake Hook: the grab delta by the factor and strength, the pinch and the rake rotation; in the
  * elastic mode those at factor 1, scaled by the Kelvinlet (as `snake_hook.cc`). */
 bool mesh_snake_hook_brush(const Depsgraph &depsgraph,
@@ -254,7 +268,76 @@ bool mesh_mask_brush(const Depsgraph &depsgraph,
                      MutableSpan<float> mask,
                      const IndexMask &node_mask);
 
-enum class MeshFilterKind { Inflate, Scale, Smooth, Sphere, Random };
+/**
+ * Draw Vector Displacement on a dense mesh (`draw_vector_displacement.cc`, #calc_faces): each vertex
+ * moves by the brush texture's color (area plane mapping) times its brush factor, through
+ * #calc_vertex_displacement. False: run the CPU path (radial symmetry passes, textures the GPU
+ * can't sample exactly or other mappings, the dab's refusals, small dabs).
+ */
+bool mesh_vdm_brush(const Depsgraph &depsgraph,
+                    const Sculpt &sd,
+                    Object &object,
+                    const Brush &brush,
+                    const IndexMask &node_mask);
+
+/**
+ * Draw Face Sets on a dense mesh (`draw_face_sets.cc`, #calc_faces): per face of the dab's nodes, the
+ * factor from its hide flag and mean mask, the brush falloff at its center, times `strength`;
+ * `face_set_id` written into `face_sets` (by face) where it is over #face_set::FACE_SET_MIN_FADE.
+ * False: run the CPU path (front face, auto-masking, textures, the dab's refusals, small dabs, the
+ * switch `gpu_dense_nofacesets_`); a failed GPU run has written nothing or the same faces the CPU
+ * writes, so the CPU path may run after it.
+ */
+bool mesh_face_set_brush(const Depsgraph &depsgraph,
+                         const Sculpt &sd,
+                         Object &object,
+                         const Brush &brush,
+                         float strength,
+                         int face_set_id,
+                         MutableSpan<int> face_sets,
+                         const IndexMask &node_mask);
+
+/**
+ * The Enhance Details brush on a dense mesh (`enhance_details.cc`, #calc_faces): each vertex moves by
+ * the stroke's detail direction (`detail_directions`, by vertex, made on the CPU at the stroke's first
+ * dab) times its brush factor times `strength` (the clamped brush strength). False: run the CPU path
+ * (the dab's refusals, the switch `gpu_dense_noenhance_`).
+ */
+bool mesh_enhance_details_brush(const Depsgraph &depsgraph,
+                                const Sculpt &sd,
+                                Object &object,
+                                const Brush &brush,
+                                float strength,
+                                Span<float3> detail_directions,
+                                const IndexMask &node_mask);
+
+/**
+ * Smooth Mask on a dense mesh (`smooth_mask.cc`, #do_smooth_brush_mesh): per iteration strength
+ * (its #iteration_strengths), every vertex's neighbors' average mask from the masks before the
+ * iteration, then the mask moved toward it by the brush factor times the strength, clamped; the
+ * nodes' mask flags too. False: run the CPU path (brush textures, the dab's refusals, the switch
+ * `gpu_dense_nosmoothmask_`).
+ */
+bool mesh_smooth_mask_brush(const Depsgraph &depsgraph,
+                            const Sculpt &sd,
+                            Object &object,
+                            const Brush &brush,
+                            Span<float> strengths,
+                            MutableSpan<float> mask,
+                            const IndexMask &node_mask);
+
+enum class MeshFilterKind {
+  Inflate,
+  Scale,
+  Smooth,
+  Sphere,
+  Random,
+  Sharpen,
+  SurfaceSmooth,
+  EnhanceDetails,
+  Relax,
+  RelaxFaceSets,
+};
 
 /**
  * One step of the Mesh Filter (`sculpt_filter_mesh.cc`: #calc_inflate_filter, #calc_scale_filter,
@@ -262,7 +345,13 @@ enum class MeshFilterKind { Inflate, Scale, Smooth, Sphere, Random };
  * their bounds. Smooth moves every vertex from
  * the positions before the step (the CPU reads neighbors other threads are moving). False: run the
  * CPU path (auto-masking, some axes off, shape keys, deforming modifiers, mesh boundaries for
- * Smooth, small meshes, the switch).
+ * Smooth, small meshes, the switch). Sharpen (#calc_sharpen_filter) reads the filter cache's sharpen
+ * factors and detail directions, made by #mesh_filter_sharpen_init on the CPU; also from the
+ * positions before the step (off: `gpu_dense_nosharpen_`). Surface Smooth (#calc_surface_smooth_filter)
+ * writes the cache's Laplacian displacements (off: `gpu_dense_nofiltersurf_`). Enhance Details
+ * (#calc_enhance_details_filter) reads the cache's detail directions (off: `gpu_dense_noenhance_`).
+ * Relax and Relax Face Sets (#calc_relax_filter, #calc_relax_face_sets_filter): not with mesh
+ * boundaries in the nodes (off: `gpu_dense_nofilterrelax_`).
  */
 bool mesh_filter(const Depsgraph &depsgraph,
                  Object &object,

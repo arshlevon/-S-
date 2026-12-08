@@ -385,6 +385,14 @@ bool GPU_vertbuf_wrap_host_memory(gpu::VertBuf &verts, const void *data, uint ve
  * the same address) before its next use.
  */
 bool GPU_vertbuf_host_memory_freed(const gpu::VertBuf &verts);
+/**
+ * -=S=-: call before writing, in place, memory that #GPU_vertbuf_wrap_host_memory buffers read
+ * (a sculpt step moving vertices): waits for the GPU work already submitted, so a frame still being
+ * drawn doesn't read a mix of the old and the new positions (seen on the iPad, 12-07: a Grab drag
+ * on a 25M face Multires mesh tore between tiles while it moved). Returns the milliseconds waited,
+ * or -1 when nothing is wrapped or nothing was in flight (the usual case: no cost).
+ */
+double GPU_vertbuf_host_memory_write_wait();
 
 /**
  * XXX: do not use!

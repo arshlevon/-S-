@@ -56,6 +56,9 @@ typedef NS_ENUM(NSInteger, SKButtonStyle) {
 @property(nonatomic, nullable, copy) NSString *symbol;
 /** Blender's icon category tint (object orange, modifier blue); nil = label color. */
 @property(nonatomic, nullable, copy) UIColor *iconColor;
+/** Draws even an icon with its own colours (a Blender tool's) as a template, tinted with
+ * #iconColor or the content colour (-=S=- editors, 12-06: the tool in use, white on its glow). */
+@property(nonatomic) BOOL iconTemplate;
 /** A destructive action (Delete, Delete Higher): the icon and title in the system's red, as
  * #SKMenuItem.destructive draws a menu row. No confirmation is implied: an action that is one
  * undo step asks nothing (Apple: Undo instead of an alert). */
@@ -64,8 +67,10 @@ typedef NS_ENUM(NSInteger, SKButtonStyle) {
  * row uses more). */
 @property(nonatomic) CGFloat iconScale;
 
-/** Called on a hold (0.4 s) instead of a tap; also sends #SKControlEventHoldTriggered. Setting
- * it turns #holdEnabled on. */
+/** Called on a hold instead of a tap; also sends #SKControlEventHoldTriggered. Setting it turns
+ * #holdEnabled on. The hold is the system's long press (`UILongPressGestureRecognizer`'s own
+ * duration, as Apple's controls use) and is felt (a medium impact, as a context menu's); a hold
+ * never also runs the tap. */
 @property(nonatomic, nullable, copy) void (^holdAction)(SKButton *button);
 /** Hold sends #SKControlEventHoldTriggered and shows the corner triangle. */
 @property(nonatomic) BOOL holdEnabled;

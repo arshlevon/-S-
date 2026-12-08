@@ -78,7 +78,6 @@
 #include "../../space_node/node_intern.hh" /* NODE_SOCKSIZE */
 #include "sharit_node_intern.hh"
 
-extern "C" bool GPU_ios_dev_switch(const char *name);
 
 namespace blender::ed::sharit::node {
 

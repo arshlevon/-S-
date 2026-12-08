@@ -162,7 +162,16 @@ def run_once(b, tests, verbose):
                 # A bare `assert`: the line that failed says it.
                 frame = traceback.extract_tb(e.__traceback__)[-1]
                 said = "line %d: %s" % (frame.lineno, frame.line)
-            if b.alive() and b.in_background():
+            alive = b.alive()
+            if alive and b.screen_locked():
+                # (The Mac, not SHARiT: its screen locked, every scene in the background.)
+                print("BENCH  %-52s the Mac's screen was locked: void, run it again when it is "
+                      "unlocked; evidence: %s" % (name, where), flush=True)
+                print("       the test said: %s" % said[:220], flush=True)
+                failed.append((name, "bench"))
+                continue
+            background = b.in_background() if alive else False
+            if background:
                 # (The Mac, not SHARiT: the window out of sight, e.g. under another bench's.)
                 # What the test said is printed too: a void that hides a real fault is found by
                 # its words (12-03, a whole build's failures read as void).
@@ -177,9 +186,17 @@ def run_once(b, tests, verbose):
             if verbose:
                 traceback.print_exc()
             print("       evidence: %s" % where, flush=True)
+            if background is None:
+                print("       (whether the app was in the background is unknown: the bench "
+                      "couldn't ask it)", flush=True)
             failed.append((name, "hang" if frozen(b, name) else "fail"))
         except bench.BenchError as e:
             print("BENCH  %-52s %s" % (name, e), flush=True)
+            # (Its reason in the evidence folder too: a filtered output cuts the line, 12-06.)
+            out = os.path.join(bench.RESULTS_DIR, name)
+            os.makedirs(out, exist_ok=True)
+            with open(os.path.join(out, "bench_error.txt"), "w") as f:
+                f.write("%s\n" % e)
             failed.append((name, "hang" if frozen(b, name) else "bench"))
         except Exception as e:
             # Anything else (a mistake in a test or in the bench's own code): that test fails and

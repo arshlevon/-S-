@@ -66,7 +66,7 @@
   _label = [label copy];
   _label_view.text = _labelHidden ? nil : label;
   if (_control.accessibilityLabel.length == 0 && label.length) {
-    _control.accessibilityLabel = label;
+    _control.accessibilityLabel = SKSpoken(label);
   }
 }
 
@@ -319,7 +319,7 @@
 
   _header = [[SKSectionHeader alloc] init];
   _header.titleLabel.text = title;
-  _header.accessibilityLabel = title;
+  _header.accessibilityLabel = SKSpoken(title);
   _header.translatesAutoresizingMaskIntoConstraints = NO;
   [_header addTarget:self
                 action:@selector(sk_headerTapped)
@@ -389,7 +389,7 @@
 {
   _title = [title copy];
   _header.titleLabel.text = title;
-  _header.accessibilityLabel = title;
+  _header.accessibilityLabel = SKSpoken(title);
 }
 
 /** The card behind the section: solid on a page, a faint fill on glass (#onGlass). */

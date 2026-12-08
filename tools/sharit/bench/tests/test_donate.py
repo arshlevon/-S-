@@ -17,6 +17,7 @@ duration with a recorder (`_sharit_frame.open_url_record`), so the tap reaches t
 link for the greyed-out case and puts the shipped one back. Both are restored at the end."""
 
 import time
+import prefs_steps as prefs
 
 # The shipped link, read from where it is kept (`bl_operators.wm`).
 SHIPPED = "import bl_operators.wm\nresult = bl_operators.wm.SHARIT_DONATE_URL"
@@ -40,13 +41,13 @@ def _buttons(b):
 
 def _nav_button(b):
     found = [but for but in _buttons(b)
-             if but.get("prop") == "active_section" and but.get("text") == "Donate"]
+             if but.get("prop") == "active_section" and but.get("text") == "Buy Me Coffee"]
     return found[0] if found else None
 
 
 def _donate_button(b):
     found = [but for but in _buttons(b)
-             if but.get("op") == "wm.url_open" and but.get("text") == "Donate"]
+             if but.get("op") == "wm.url_open" and but.get("text") == "Buy Me Coffee"]
     return found[0] if found else None
 
 
@@ -56,8 +57,11 @@ def _tap(b, but):
 
 
 def _open_donate(b):
-    b.tap(b.one(text="Preferences", cls="SKButton"))
-    b.wait_for(text="Done", cls="UIButton")
+    # (Donate isn't native yet: Blender's own Preferences, by the native sheet's sidebar; then
+    # Blender's own list's Donate, as before.)
+    # (Buy Me Coffee is native in the sheet since 12-07: Blender's own panel, opened by script at
+    # another section, then its own list's Buy Me Coffee, as before.)
+    prefs.open_blender_by_script(b, "INTERFACE")
     b.wait_until(lambda: _nav_button(b), timeout=6.0, what="the Donate section in the list")
     _scroll_to_the_lists_end(b)
     _tap(b, _nav_button(b))
@@ -82,8 +86,7 @@ def _scroll_to_the_lists_end(b):
 
 
 def _close(b):
-    b.tap(b.one(text="Done", cls="UIButton"))
-    b.wait_gone(text="Done", cls="UIButton")
+    prefs.close_blender(b)
 
 
 def test_preferences_has_a_donate_section_whose_button_opens_the_link(b):

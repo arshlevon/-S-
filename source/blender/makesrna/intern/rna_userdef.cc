@@ -9,6 +9,7 @@
 #include <climits>
 #include <cstdlib>
 
+#include "BLI_sharit_support.hh" /* -=S=- */
 #include "DNA_scene_types.h"
 #include "DNA_sequence_types.h"
 #include "DNA_userdef_types.h"
@@ -80,7 +81,8 @@ const EnumPropertyItem rna_enum_preference_section_items[] = {
     {USER_SECTION_EXPERIMENTAL, "EXPERIMENTAL", 0, "Experimental", ""},
     /* SHARiT: support for the project, last in the list. */
     RNA_ENUM_ITEM_SEPR,
-    {USER_SECTION_DONATE, "DONATE", 0, "Donate", "Support SHARiT's development"},
+    /* -=S=- (the user, 12-07): "Buy Me Coffee", not "Donate" (`BLI_sharit_support.hh`). */
+    {USER_SECTION_DONATE, "DONATE", 0, SHARIT_SUPPORT_LABEL, "Support its development"},
     {0, nullptr, 0, nullptr, nullptr},
 };
 
@@ -5351,8 +5353,8 @@ static void rna_def_userdef_view(BlenderRNA *brna)
       {USER_INTERFACE_STYLE_NATIVE_IOS,
        "NATIVE_IOS",
        0,
-       "SHARiT",
-       "SHARiT's own interface: native iPadOS controls over the 3D Viewport"},
+       "-=S=-",
+       "The app's own interface: native iPadOS controls over the 3D Viewport"},
       {0, nullptr, 0, nullptr, nullptr},
   };
   prop = RNA_def_property(srna, "interface_style", PROP_ENUM, PROP_NONE);
@@ -5360,6 +5362,16 @@ static void rna_def_userdef_view(BlenderRNA *brna)
   RNA_def_property_enum_items(prop, interface_style_items);
   RNA_def_property_ui_text(prop, "Interface Style", "Which interface the app shows");
   RNA_def_property_update(prop, 0, "rna_userdef_interface_style_update");
+
+  /* -=S=- (editors, 12-06): Touch's puck shown or hidden, a choice kept with the preferences. */
+  prop = RNA_def_property(srna, "show_touch_puck", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_negative_sdna(
+      prop, nullptr, "interface_style.flag", USER_INTERFACE_STYLE_HIDE_PUCK);
+  RNA_def_property_ui_text(prop,
+                           "Puck",
+                           "Show the puck in the Touch interface: Shift, Alt, Ctrl and the Quick "
+                           "Menu, at the lower left");
+  RNA_def_property_update(prop, 0, "rna_userdef_update");
 
   /* View. */
   prop = RNA_def_property(srna, "ui_scale", PROP_FLOAT, PROP_NONE);

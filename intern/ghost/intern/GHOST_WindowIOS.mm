@@ -25,6 +25,10 @@
 
 #include <unordered_map>
 
+/* -=S=- (usd U3): `GHOST_DropIOS.mm`. */
+extern "C" void GHOST_iosDropAttach(void *view);
+
+
 /** Panel windows open now (see #GHOST_WindowIOS::is_panel_window_). */
 static int ghost_ios_panel_count = 0;
 
@@ -375,6 +379,8 @@ typedef struct UserInputEvent {
 /* Frame pacing (GHOST_SystemIOS.mm). */
 extern "C" bool GHOST_iosPerfLegacy();
 extern "C" void GHOST_iosPerfWake();
+/* -=S=-: a window's own pause of its view, told to the idle stop (F7 step 4). */
+extern "C" void GHOST_iosLoopViewPauseSet(MTKView *view, bool paused);
 extern "C" void GHOST_iosSharitFrameInputBegin();
 extern "C" void GHOST_iosHaptic(int kind);
 extern "C" void GHOST_iosTouchLog(const char *what);
@@ -3592,6 +3598,10 @@ GHOST_WindowIOS::GHOST_WindowIOS(GHOST_SystemIOS *system_ios,
   uiview_ = uiview_controller_.view;
   GHOST_ASSERT(uiview_, "uiview not valid");
 
+  /* -=S=- hook (usd U3): files of the app's document types dropped on the window
+   * (`GHOST_DropIOS.mm`). */
+  GHOST_iosDropAttach(uiview_);
+
   /* Initialize Metal device. */
   metal_view_.device = MTLCreateSystemDefaultDevice();
 
@@ -4177,6 +4187,7 @@ bool GHOST_WindowIOS::makeKeyWindow()
   [rootWindow makeKeyAndVisible];
   /* Enable the drawInMTKView() calls for this window. */
   metal_view_.paused = NO;
+  GHOST_iosLoopViewPauseSet(metal_view_, false);
 
   IOS_WINDOW_LOG(@"Key Window: (ui_View)%p (mtkView)%p con(%p) (win=%p)",
                  uiview_,
@@ -4201,6 +4212,7 @@ void GHOST_WindowIOS::resignKeyWindow()
 
   /* Disable the drawInMTKView() calls for this window. */
   metal_view_.paused = YES;
+  GHOST_iosLoopViewPauseSet(metal_view_, true);
   /* Wait until any outstanding presents in flight are done. */
   while (uiview_controller_.beingPresented) {
   }

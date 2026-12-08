@@ -9,6 +9,7 @@ Seen 11-29: the search field over the sections and the first panel's title sat c
 title bar: both lists opened scrolled 47 and 54 pixels down."""
 
 import time
+import prefs_steps as prefs
 
 # The Preferences window's lists: how far each is scrolled from its top when read (pixels; 0: its
 # first row is at the list's top edge).
@@ -25,15 +26,15 @@ result = out
 
 
 def _open(b):
-    b.tap(b.one(text="Preferences", cls="SKButton"))
-    b.wait_for(text="Done", cls="UIButton")
+    # (Blender's own Preferences window: a section not native yet, by the native sheet's
+    # sidebar, -=S=- 12-06.)
+    prefs.open_blender(b, "Add-ons")
     b.wait_until(lambda: len(b.py(TOPS)) == 2, timeout=5.0, what="the Preferences' two lists")
     time.sleep(1.0)  # (Its first draws.)
 
 
 def _close(b):
-    b.tap(b.one(text="Done", cls="UIButton"))
-    b.wait_gone(text="Done", cls="UIButton")
+    prefs.close_blender(b)
 
 
 def test_preferences_opens_with_its_lists_at_their_top(b):

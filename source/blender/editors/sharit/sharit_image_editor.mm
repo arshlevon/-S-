@@ -9,8 +9,7 @@
  * (`sharit_editor_canvas`) over Blender's image, drawn with Blender's GPU texture of it and
  * Blender's OCIO display processor, with native navigation. Blender keeps all logic: the image and
  * its buffers, color management, every operator. On by default in Touch for what S1 covers (since
- * 2026-11-23, with the native Image Editor header in `sharit_header.mm`); the
- * development switch `sharit_image_native_off_` "on" brings Blender's own drawing back.
+ * 2026-11-23, with the native Image Editor header in `sharit_header.mm`).
  *
  * S2 (UV mode): the UV overlay drawn natively; Blender's own UV tools get one-finger and Pencil
  * gestures whole through the canvas's hand-over to GHOST; what those tools draw while they run
@@ -132,7 +131,6 @@
 
 #include "sharit_editor_canvas.hh"
 
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
 
 namespace blender::ed::sharit::canvas {
 
@@ -3232,21 +3230,19 @@ class ImageDrawer : public ContentDrawer {
    * read). */
   bool wants_viewport(const bContext &C) override
   {
-    return !GPU_ios_dev_switch("sharit_image_native_linear_off_") && CTX_wm_space_image(&C) &&
-           CTX_data_scene(&C);
+    return CTX_wm_space_image(&C) && CTX_data_scene(&C);
   }
 
   /**
    * The content by Blender's own draw manager (v1.7, 2026-11-25): `DRW_draw_view` into the
    * region's bound GPUViewport, as `image_main_region_draw` runs it (the image engine and the
    * overlay engine, the region's PRE_VIEW and POST_VIEW callbacks, annotations), then its two
-   * textures copied into the host's targets. False (the native content is drawn instead) with
-   * `sharit_image_drw_off_` on, or without a bound viewport of the targets' size.
+   * textures copied into the host's targets. False (the native content is drawn instead) without
+   * a bound viewport of the targets' size.
    */
   static bool drw_content(const bContext &C, const SpaceImage *sima, const DrawInfo &info)
   {
-    if (GPU_ios_dev_switch("sharit_image_drw_off_") || info.color_tx == nullptr ||
-        info.overlay_tx == nullptr)
+    if (info.color_tx == nullptr || info.overlay_tx == nullptr)
     {
       return false;
     }
@@ -3379,7 +3375,7 @@ class ImageDrawer : public ContentDrawer {
       ImageDrawParams params;
       params.channels = sima->flag & (SI_USE_ALPHA | SI_SHOW_ALPHA | SI_SHOW_ZBUF | SI_SHOW_R |
                                       SI_SHOW_G | SI_SHOW_B);
-      params.channels_as_blender = !GPU_ios_dev_switch("sharit_image_native_channels_off_");
+      params.channels_as_blender = true;
       params.alpha_checker = (sima->flag & SI_USE_ALPHA) != 0;
       params.repeat = (sima->flag & SI_DRAW_TILE) != 0;
       each_picture(
@@ -3497,23 +3493,11 @@ static bool s1_covers(const bContext *C)
     return false;
   }
   /* View (S1), UV (S2), Paint (S3) and Mask (S4) are native, the last three with Blender's own
-   * tools through the hand-over. Paint is on by default since 2026-11-23 (after its checks and a
-   * frame-pace run): the development switch
-   * `sharit_image_native_paint_off_` "on" brings Blender's drawing of Paint mode back, as
-   * `sharit_image_native_off_` does for the whole editor. */
-  if (sima->mode == SI_MODE_PAINT) {
-    if (GPU_ios_dev_switch("sharit_image_native_paint_off_")) {
-      return false;
-    }
-  }
-  else if (sima->mode == SI_MODE_MASK) {
-    /* S4: on by default since 2026-11-23 (after its checks); the development switch
-     * `sharit_image_native_mask_off_` "on" brings Blender's drawing of Mask mode back. */
-    if (GPU_ios_dev_switch("sharit_image_native_mask_off_")) {
-      return false;
-    }
-  }
-  else if (!ELEM(sima->mode, SI_MODE_VIEW, SI_MODE_UV)) {
+   * tools through the hand-over (Paint on by default since 2026-11-23, after its checks and a
+   * frame-pace run; Mask after its checks). The development switches back to Blender's drawing
+   * (the whole editor, Paint, Mask, the channels, UDIM, the draw manager's content, the linear
+   * targets) are gone with F6, 12-05. */
+  if (!ELEM(sima->mode, SI_MODE_VIEW, SI_MODE_UV, SI_MODE_PAINT, SI_MODE_MASK)) {
     return false;
   }
   /* The other display channels: Alpha, Red, Green and Blue (and Color of an image with alpha as
@@ -3525,27 +3509,15 @@ static bool s1_covers(const bContext *C)
   if (sima->flag & SI_SHOW_ZBUF) {
     return false;
   }
-  if ((sima->flag & (SI_SHOW_ALPHA | SI_SHOW_R | SI_SHOW_G | SI_SHOW_B)) &&
-      GPU_ios_dev_switch("sharit_image_native_channels_off_"))
-  {
-    return false;
-  }
   /* Tiled images (UDIM): native, on by default since 2026-11-23 (after the UDIM check); the
    * development switch `sharit_image_native_udim_off_` "on" brings Blender's drawing of a tiled
    * image back (`sharit_image_native_udim_` is no longer read). */
-  Image *image = ED_space_image(sima);
-  if (image && image->source == IMA_SRC_TILED &&
-      GPU_ios_dev_switch("sharit_image_native_udim_off_"))
-  {
-    return false;
-  }
   return true;
 }
 
 bool image_editor_region_draw(const bContext *C, ARegion *region)
 {
-  const bool native = U.interface_style.style == USER_INTERFACE_STYLE_TOUCH && frame_active() &&
-                      !GPU_ios_dev_switch("sharit_image_native_off_") && s1_covers(C);
+  const bool native = U.interface_style.style == USER_INTERFACE_STYLE_TOUCH && frame_active() && s1_covers(C);
   return region_draw(*C, *region, native, make_client);
 }
 

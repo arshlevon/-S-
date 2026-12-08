@@ -44,6 +44,8 @@
 #include "BLI_listbase.hh"
 #include "BLI_listbase_iterator.hh"
 #include "BLI_rect.hh"
+#include "BLI_sharit_dev_switch.hh"
+#include "BLI_time.hh"
 
 #include "DNA_screen_types.h"
 #include "DNA_userdef_types.h"
@@ -90,8 +92,6 @@
 #  error "This file must be compiled with ARC."
 #endif
 
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
-
 
 using namespace blender;
 using namespace blender::ed::sharit;
@@ -99,14 +99,159 @@ using namespace blender::ed::sharit::popups_private;
 
 namespace {
 
-/** One popup SHARiT presents: Blender's handle and region, and the native menu. */
+/**
+ * A popup's region by name (F2, `keys::TempRegion`: its own serial, which Blender never gives
+ * another region, where its address goes to the next popup at once). Compared by that serial;
+ * used as the region, it is found now among the screens' temporary regions: null once the popup
+ * closed. Nothing of Blender's is kept.
+ */
+class RegionRef {
+ public:
+  RegionRef() = default;
+  RegionRef(std::nullptr_t) {}
+  RegionRef(const ARegion *region)
+  {
+    *this = region;
+  }
+  RegionRef &operator=(const ARegion *region)
+  {
+    key_ = keys::TempRegion::of(nullptr, region);
+    return *this;
+  }
+  RegionRef &operator=(std::nullptr_t)
+  {
+    key_ = keys::TempRegion();
+    return *this;
+  }
+  /** Something is named (it may have closed since: #get). */
+  bool is_set() const
+  {
+    return key_.is_set();
+  }
+  /** The popup's serial (0: names nothing): what the native menus are kept by. */
+  uint32_t serial() const
+  {
+    return key_.serial;
+  }
+  /** The region now; null when it closed. Use at once. */
+  ARegion *get() const
+  {
+    const std::optional<keys::TempRegionFound> found = key_.resolve(door::context());
+    return found ? found->region : nullptr;
+  }
+  operator ARegion *() const
+  {
+    return get();
+  }
+  ARegion *operator->() const
+  {
+    return get();
+  }
+  /** The same popup (by serial; whatever addresses). */
+  bool operator==(const ARegion *region) const
+  {
+    return key_.is_set() && region != nullptr && region->runtime != nullptr &&
+           region->runtime->serial == key_.serial;
+  }
+  bool operator!=(const ARegion *region) const
+  {
+    return !(*this == region);
+  }
+  /* (The same for a non-const region: an exact match, so the comparison is never taken for the
+   * built-in one between pointers through #get.) */
+  bool operator==(ARegion *region) const
+  {
+    return *this == static_cast<const ARegion *>(region);
+  }
+  bool operator!=(ARegion *region) const
+  {
+    return !(*this == static_cast<const ARegion *>(region));
+  }
+  bool operator==(const RegionRef &other) const
+  {
+    return key_ == other.key_;
+  }
+  bool operator!=(const RegionRef &other) const
+  {
+    return !(key_ == other.key_);
+  }
+  /** "Names nothing" (not "closed": that is #get). */
+  bool operator==(std::nullptr_t) const
+  {
+    return !key_.is_set();
+  }
+  bool operator!=(std::nullptr_t) const
+  {
+    return key_.is_set();
+  }
+
+ private:
+  keys::TempRegion key_;
+};
+
+inline bool operator==(const ARegion *region, const RegionRef &ref)
+{
+  return ref == region;
+}
+inline bool operator!=(const ARegion *region, const RegionRef &ref)
+{
+  return ref != region;
+}
+inline bool operator==(ARegion *region, const RegionRef &ref)
+{
+  return ref == region;
+}
+inline bool operator!=(ARegion *region, const RegionRef &ref)
+{
+  return ref != region;
+}
+
+/** A window by its id (F2): found now; null when it closed (a file load frees the windows). */
+class WinRef {
+ public:
+  WinRef() = default;
+  WinRef &operator=(const wmWindow *win)
+  {
+    winid_ = win ? win->winid : 0;
+    return *this;
+  }
+  wmWindow *get() const
+  {
+    bContext *C = door::context();
+    wmWindowManager *wm = C ? CTX_wm_manager(C) :
+                          G_MAIN ? static_cast<wmWindowManager *>(G_MAIN->wm.first()) :
+                                   nullptr;
+    if (wm == nullptr || winid_ == 0) {
+      return nullptr;
+    }
+    for (wmWindow &win : wm->windows) {
+      if (win.winid == winid_) {
+        return &win;
+      }
+    }
+    return nullptr;
+  }
+  operator wmWindow *() const
+  {
+    return get();
+  }
+  wmWindow *operator->() const
+  {
+    return get();
+  }
+
+ private:
+  int winid_ = 0;
+};
+
+/** One popup SHARiT presents: Blender's popup (its region and window, by name), and the native
+ * menu. */
 struct NativePopup {
-  ui::PopupBlockHandle *handle = nullptr;
-  ARegion *region = nullptr;
-  wmWindow *win = nullptr;
+  RegionRef region;
+  WinRef win;
   int xy[2] = {0, 0};
   /** A submenu opened from a native menu's item: the parent's (hidden) region. */
-  ARegion *parent = nullptr;
+  RegionRef parent;
   /** This menu opened a submenu: the pointer and the door's "popup that is open" are the
    * child's. Its own native menu is gone when the child is not a native menu (a search, a
    * dialog); it stays, with the child beside it, when it is (#keeps_menu). */
@@ -114,12 +259,12 @@ struct NativePopup {
   /** Its native menu stays shown beside its native submenu: when the submenu goes (the pointer
    * rested on another row, another submenu was asked for) this menu is the one open again. */
   bool keeps_menu = false;
-  /** The block shown (a freed popup's region address can come back for the next popup: the
-   * block tells them apart). */
-  const ui::Block *block = nullptr;
   /** A submenu asked of Blender (its button made active, Return queued), not open yet: the
    * main-loop ticks waited so far. The pointer stays held meanwhile. */
   int opening_ticks = 0;
+  /** When it was asked (`BLI_time_now_seconds`): it closes 4 s later if the submenu never opened
+   * (time, not ticks: the main loop stops while nothing happens, F7 step 4). */
+  double opening_time = 0.0;
   /** Where the native menu hangs (the native control that opened it), in the container's
    * points; null: at the pointer. A submenu takes its parent's. */
   CGRect anchor = CGRectNull;
@@ -129,9 +274,18 @@ struct NativePopup {
    * handler runs the button's function on its next pass and the function closes the popup; a
    * pointer move is let through for that pass. */
   int executed_ticks = 0;
-  /** Development: the block the popup was made with (a dialog's is rebuilt when it refreshes;
-   * #popups_rebuilt_count says how many shown now have been). Never used to judge a popup. */
-  const ui::Block *made_block = nullptr;
+  /** Development: the address of the block the popup was made with, a number never read
+   * through (a dialog's block is rebuilt when it refreshes; #popups_rebuilt_count says how many
+   * shown now have been). Never used to judge a popup. */
+  uintptr_t made_block = 0;
+  /** Blender's handle of the popup now (its region's data, `interface_region_popup.cc`); null
+   * once it closed. Use at once. */
+  ui::PopupBlockHandle *handle() const
+  {
+    ARegion *r = region.get();
+    ui::PopupBlockHandle *h = r ? static_cast<ui::PopupBlockHandle *>(r->regiondata) : nullptr;
+    return (h != nullptr && h->region == r) ? h : nullptr;
+  }
   /** That pointer move reached Blender's popup handler: the handler runs the button's function
    * at the end of that same pass. Before this is seen the popup must not be closed (Blender
    * would free it and then run the function on what was freed). */
@@ -140,10 +294,13 @@ struct NativePopup {
 
 std::vector<NativePopup> g_native;
 /** Set while a native menu's item opens Blender's own submenu (the next popup is its child). */
-ARegion *g_opening_child_of = nullptr;
+RegionRef g_opening_child_of;
 std::string g_opening_title;
 /** Which of the parent's buttons asked for it (the native item's identifier). */
 size_t g_opening_index = 0;
+/** The popup asked for is that button's context menu (Blender's right click), not a submenu:
+ * beside its row though the row opens no submenu (-=S=- 12-07, the Pencil's squeeze). */
+bool g_opening_context = false;
 /** The native control whose action is opening a Blender menu (set just before, for a moment). */
 __weak UIView *g_anchor_view = nil;
 CFTimeInterval g_anchor_time = 0.0;
@@ -152,40 +309,24 @@ CFTimeInterval g_anchor_time = 0.0;
 bool popups_active()
 {
   return U.interface_style.style == USER_INTERFACE_STYLE_TOUCH && frame_active() &&
-         !GPU_ios_dev_switch("touch_popups_off_");
+         !SHARIT_DEV_SWITCH("touch_popups_off_");
 }
 
-/** Whether `region` is still one of the window's popups, showing the same block (Blender may
- * have closed it, and a new popup may have its address now). */
+/** Whether the popup is still open (its region found by its serial, its handle its data). */
 bool region_alive(const NativePopup &p)
 {
-  if (!p.win) {
-    return false;
-  }
-  /* The window is still one of the window manager's. A file load frees the windows from before
-   * (`wm_file_read_setup_wm_use_new`), and the record of a dialog whose own button loaded the
-   * file ("Save changes before closing?", Don't Save) still named one: read here, a freed
-   * window crashed the app now and then (11-23). */
-  wmWindowManager *wm = G_MAIN ? static_cast<wmWindowManager *>(G_MAIN->wm.first()) : nullptr;
-  bool known = false;
-  if (wm != nullptr) {
-    for (const wmWindow &win : wm->windows) {
-      known = known || &win == p.win;
+  return p.handle() != nullptr;
+}
+
+/** The record of a popup by its name (no region read: it may have closed). */
+NativePopup *find(const RegionRef &region)
+{
+  for (NativePopup &p : g_native) {
+    if (p.region == region) {
+      return &p;
     }
   }
-  if (!known) {
-    return false;
-  }
-  bScreen *screen = WM_window_get_active_screen(p.win);
-  if (!screen) {
-    return false;
-  }
-  for (ARegion &region : screen->regionbase) {
-    if (&region == p.region) {
-      return p.block == nullptr || region.runtime->uiblocks.first() == p.block;
-    }
-  }
-  return false;
+  return nullptr;
 }
 
 NativePopup *find(const ARegion *region)
@@ -279,9 +420,10 @@ bool supported(const ui::Block &block)
     }
     return false;
   }
-  bool any_item = false;
+  bool any_item = false, any_text = false;
   for (const std::unique_ptr<ui::Button> &but : block.buttons_ptrs) {
     const Kind k = kind_of(*but);
+    any_text = any_text || k == Kind::Heading;
     if (k == Kind::Skip && !(but->type == ui::ButtonType::Label)) {
       trace_unsupported(*but);
       return false; /* A property, search field, preview...: Blender's for now. */
@@ -296,12 +438,36 @@ bool supported(const ui::Block &block)
       any_item = true;
     }
   }
-  return any_item;
+  /* -=S=- (12-06, decision 40): a menu of text only (Quick Favorites with none yet: "No menu
+   * items found") is the native menu too, its lines dimmed rows (#items_for), not Blender's. */
+  return any_item || any_text;
 }
 
-void picked_question(ARegion *region, size_t index);
-void picked_confirm(ARegion *region);
-void cancelled(ARegion *region);
+/** Quick Favorites with none yet (`screen_user_menu.cc`: its "No menu items found" line). */
+static bool quick_favorites_empty(const ui::Block &block)
+{
+  for (const std::unique_ptr<ui::Button> &but : block.buttons_ptrs) {
+    if (but->type == ui::ButtonType::Label && but->str == RPT_("No menu items found")) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Whether the menu has nothing to pick, only text (#supported). */
+static bool text_only(const ui::Block &block)
+{
+  for (const std::unique_ptr<ui::Button> &but : block.buttons_ptrs) {
+    if (ELEM(kind_of(*but), Kind::Item, Kind::Toggle, Kind::Submenu)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+void picked_question(RegionRef region, size_t index);
+void picked_confirm(RegionRef region);
+void cancelled(RegionRef region);
 
 /** A question Blender draws as a dialog ("Save changes before closing?"): a popup that stays
  * open, of text and one to three push buttons and nothing else (a check box, a field: Blender's
@@ -353,7 +519,7 @@ bool button_named(const ui::Button &but, std::initializer_list<const char *> nam
 }
 
 /** Asks the question natively; false when it can't be (it stays Blender's dialog). */
-bool present_question(bContext *C, const ui::Block &block, ARegion *region)
+bool present_question(bContext *C, const ui::Block &block, RegionRef region)
 {
   std::string title, message;
   std::vector<AlertButton> buttons;
@@ -389,7 +555,7 @@ bool present_question(bContext *C, const ui::Block &block, ARegion *region)
 }
 
 /** The popup SHARiT shows as a native search list now (its hidden region), if any. */
-ARegion *g_search_region = nullptr;
+RegionRef g_search_region;
 /** What the list last showed (the typed text, the rows, the active one): shown again only when
  * Blender's box holds something else. */
 std::string g_search_stamp;
@@ -433,7 +599,7 @@ const ui::ButtonSearch *search_button(const ui::Block &block)
   /* A preview grid (a data-block picker with pictures: brushes, materials, matcaps) is shown as
    * the native grid unless its switch says otherwise. */
   const bool grid_ok = found != nullptr &&
-                       (found->preview_rows == 0 || !GPU_ios_dev_switch("touch_preview_grid_off_"));
+                       (found->preview_rows == 0 || !SHARIT_DEV_SWITCH("touch_preview_grid_off_"));
   return (found != nullptr && grid_ok && found->items_update_fn != nullptr) ?
              found :
              nullptr;
@@ -507,6 +673,26 @@ static void search_picture(const int icon_id, SearchRow &row, std::string &stamp
   stamp += "\x1e" + std::to_string(icon_id) + ":" + std::to_string(pic.stamp);
 }
 
+/** Hides one of Blender's popup regions behind a native one for good (by its flag: Blender's
+ * refresh of a floating region evaluates `visible` again from the flags,
+ * `ED_region_floating_init`), and when it showed, the window is drawn again: hiding tags
+ * nothing, so the window kept the picture with the region in it (the user, 12-06: Blender's
+ * search rows behind the native list, "it looks like an error"). */
+static void popup_region_hide(wmWindow *win, ARegion *region)
+{
+  if (region == nullptr) {
+    return;
+  }
+  const bool was_shown = !(region->flag & RGN_FLAG_HIDDEN) || region->runtime->visible;
+  region->flag |= RGN_FLAG_HIDDEN;
+  region->runtime->visible = false;
+  if (was_shown && win != nullptr) {
+    if (bScreen *screen = WM_window_get_active_screen(win)) {
+      screen->do_draw = true; /* (What `wm_draw_region_clear` does for a closed popup.) */
+    }
+  }
+}
+
 /** Each tick while a search shows natively: Blender's box (made when its field takes the
  * keyboard) stays unseen, and the list shows what the box holds when that changed. */
 void search_tick()
@@ -528,9 +714,10 @@ void search_tick()
   int active = -1;
   bool more = false;
   if (box != nullptr) {
-    box->runtime->visible = false;
+    popup_region_hide(p->win, box);
     ui::searchbox_native_items(box, names, icons, flags, &active, &more);
   }
+  popup_region_hide(p->win, g_search_region);
   std::string stamp = query + "\x1f" + std::to_string(active) + (more ? "+" : "-");
   std::vector<SearchRow> rows;
   std::vector<int> ask;
@@ -561,7 +748,7 @@ void search_tick()
 
 /** The search shown natively: the list in SHARiT's overlay, the pick and the cancel given back
  * to Blender as its own keys. */
-void present_search(const ui::Block &block, ARegion *region, const CGRect anchor)
+void present_search(const ui::Block &block, RegionRef region, const CGRect anchor)
 {
   const ui::ButtonSearch *but = search_button(block);
   std::string title;
@@ -577,6 +764,13 @@ void present_search(const ui::Block &block, ARegion *region, const CGRect anchor
     title = IFACE_("Search");
   }
   g_search_region = region;
+  /* Blender's search popup stays unseen through its refreshes (see #search_tick). */
+  if (ARegion *popup = region) {
+    NativePopup *np = find(region);
+    wmWindow *win = np ? np->win : nullptr;
+    popup_region_hide(win, popup);
+    popup_region_hide(win, ui::region_searchbox_region_get(popup));
+  }
   g_search_stamp.clear();
   g_search_grid = (but && but->preview_rows > 0) ? std::max(but->preview_cols, 1) : 0;
   g_search_pictures.clear();
@@ -701,7 +895,7 @@ std::string json_text(const std::string &text)
 }
 
 /** The dialog shown as a settings sheet now (its hidden region), if any. */
-ARegion *g_settings_region = nullptr;
+RegionRef g_settings_region;
 
 /**
  * The dialog as a settings sheet: its title (the first line), its settings in the block's own
@@ -786,10 +980,10 @@ void present_settings(bContext * /*C*/,
   const std::string set_name = "sharit_operator_dialog_" +
                                std::to_string(std::hash<std::string>{}(set));
   panel_set_register(set_name, set);
-  ARegion *region = p.region;
+  RegionRef region = p.region;
   wmWindow *win = p.win;
-  ScrArea *ctx_area = p.handle->ctx_area;
-  ARegion *ctx_region = p.handle->ctx_region;
+  ScrArea *ctx_area = p.handle()->ctx_area;
+  ARegion *ctx_region = p.handle()->ctx_region;
   g_settings_region = region;
   described = "settings [" + described + "]";
   trace("popup: an operator's settings, native sheet (\"%s\", %s)", title.c_str(),
@@ -888,25 +1082,33 @@ bool supported_info(const ui::Block &block)
 }
 
 /** The information dialog shown natively now (its hidden region), if any. */
-ARegion *g_info_region = nullptr;
+RegionRef g_info_region;
 
-void picked(ARegion *region, size_t index, bool at_valid = false, int at_x = 0, int at_y = 0);
-void cancelled(ARegion *region);
+void picked(RegionRef region, size_t index, bool at_valid = false, int at_x = 0, int at_y = 0);
+void cancelled(RegionRef region);
 
-/** The block's text and links to the sheet: the first line is its title, a separator starts a
- * new paragraph, a link's id is its button's index in the block. */
-void present_info(const ui::Block &block, ARegion *region)
+/** The block's text and links to the sheet: the first line is its title (or, when an image heads
+ * the block, About's S mark, the mark is: -=S=-), a separator starts a new paragraph, a link's id
+ * is its button's index in the block. */
+void present_info(const ui::Block &block, RegionRef region)
 {
   std::string title;
+  bool marked = false;
   std::vector<std::string> paragraphs(1);
   std::vector<InfoSheetLink> links;
   for (size_t i = 0; i < size_t(block.buttons_ptrs.size()); i++) {
     const ui::Button &but = *block.buttons_ptrs[int64_t(i)];
+    if (but.type == ui::ButtonType::Image && title.empty() && paragraphs.size() == 1 &&
+        paragraphs.back().empty())
+    {
+      marked = true;
+      continue;
+    }
     if (but.type == ui::ButtonType::Label) {
       if (but.str.empty()) {
         continue;
       }
-      if (title.empty() && paragraphs.size() == 1 && paragraphs.back().empty()) {
+      if (!marked && title.empty() && paragraphs.size() == 1 && paragraphs.back().empty()) {
         title = but.str;
         continue;
       }
@@ -927,12 +1129,12 @@ void present_info(const ui::Block &block, ARegion *region)
     paragraphs.pop_back();
   }
   g_info_region = region;
-  trace("popup: an information dialog, native sheet (\"%s\", %d paragraphs, %d links)",
-        title.c_str(), int(paragraphs.size()), int(links.size()));
+  trace("popup: an information dialog, native sheet (\"%s\"%s, %d paragraphs, %d links)",
+        title.c_str(), marked ? ", the S mark" : "", int(paragraphs.size()), int(links.size()));
   /* UIKit work outside Blender's event handling. */
   dispatch_async(dispatch_get_main_queue(), ^{
     const bool shown = info_sheet_show(
-        title, paragraphs, links,
+        title, marked, paragraphs, links,
         [region](const int id) { picked(region, size_t(id), false, 0, 0); },
         [region]() { cancelled(region); });
     if (!shown) {
@@ -999,11 +1201,34 @@ SKEnumItem *item_for(ui::Button &but, const size_t i, const Kind k)
 NSArray<SKEnumItem *> *items_for(bContext *C, ui::Block &block)
 {
   NSMutableArray<SKEnumItem *> *items = [NSMutableArray array];
+  const bool only_text = text_only(block);
+  if (only_text) {
+    for (const std::unique_ptr<ui::Button> &but : block.buttons_ptrs) {
+      if (but->type == ui::ButtonType::Label && but->str == RPT_("No menu items found")) {
+        /* Quick Favorites with none yet (`screen_user_menu.cc`). Its second line says "Right
+         * click on buttons", which Touch has no way to do (and no Add to Quick Favorites in its
+         * hold menus): the state only, in Touch's words (the master, 12-06; HIG). */
+        SKEnumItem *line = [SKEnumItem itemWithIdentifier:@""
+                                                     name:@"No Quick Favorites Yet"
+                                                     icon:nil];
+        line.enabled = NO;
+        [items addObject:line];
+        return items;
+      }
+    }
+  }
   for (size_t i = 0; i < size_t(block.buttons_ptrs.size()); i++) {
     ui::Button &but = *block.buttons_ptrs[int64_t(i)];
     const Kind k = kind_of(but);
     if (k == Kind::Separator) {
       [items addObject:[SKEnumItem separatorWithName:nil]];
+      continue;
+    }
+    if (k == Kind::Heading && only_text) {
+      /* Nothing to pick: its text as dimmed rows (a tap on one does nothing). */
+      SKEnumItem *line = [SKEnumItem itemWithIdentifier:@"" name:ns(but.str) icon:nil];
+      line.enabled = NO;
+      [items addObject:line];
       continue;
     }
     if (k == Kind::Heading) {
@@ -1023,7 +1248,7 @@ NSArray<SKEnumItem *> *items_for(bContext *C, ui::Block &block)
 void close_through_blender(NativePopup &p, const int retval)
 {
   trace("popup: closing through Blender (%s)", retval == ui::RETURN_OK ? "ok" : "cancel");
-  p.handle->menuretval = retval;
+  p.handle()->menuretval = retval;
   if (p.win) {
     WM_event_add_mousemove(p.win);
   }
@@ -1033,17 +1258,17 @@ void close_through_blender(NativePopup &p, const int retval)
 void in_popup_context(bContext *C, NativePopup &p, const std::function<void()> &fn)
 {
   const door::Scope scope(
-      C, door::Where::given(p.win, p.handle->ctx_area, p.handle->ctx_region, p.region));
+      C, door::Where::given(p.win, p.handle()->ctx_area, p.handle()->ctx_region, p.region));
   fn();
 }
 
 /** The native menu's pick: Blender's button, as a click on it in the menu would run it. */
-void picked(ARegion *region, const size_t index, const bool at_valid, const int at_x,
+void picked(RegionRef region, const size_t index, const bool at_valid, const int at_x,
             const int at_y)
 {
   enqueue_edit(nullptr, [region, index, at_valid, at_x, at_y](bContext *C) {
     NativePopup *p = find(region);
-    if (p == nullptr || !region_alive(*p) || p->handle->region == nullptr) {
+    if (p == nullptr || !region_alive(*p) || p->handle()->region == nullptr) {
       return;
     }
     if (at_valid && p->win) {
@@ -1077,6 +1302,7 @@ void picked(ARegion *region, const size_t index, const bool at_valid, const int 
       g_opening_title = but->str.substr(0, but->str.find(UI_SEP_CHAR));
       g_opening_index = index;
       p->opening_ticks = 1;
+      p->opening_time = BLI_time_now_seconds();
       /* In the popup's window and context (this runs between events, with no window set:
        * leaving a button clears its tooltip, which needs one). */
       in_popup_context(C, *p, [&]() {
@@ -1116,6 +1342,17 @@ void picked(ARegion *region, const size_t index, const bool at_valid, const int 
       if (but->optype != nullptr && but->optype->modal != nullptr) {
         door::tool_start(C);
       }
+      /* A menu a native control opened (the window bar's, the header's) stands in for the menu
+       * Blender's header button opens, which runs its rows' operators with invoke. Opened by
+       * `wm.call_menu` (no button), Blender's popup menu gives its rows exec (`popup_menu`'s
+       * default for menus of an operator's options): an operator with only an invoke (About,
+       * Splash Screen) then ran nothing, and one with both skipped its invoke (a confirmation, a
+       * file browser). Only that default is changed; a context the menu's draw set stays. */
+      if (!CGRectIsNull(p->anchor) && but->optype != nullptr &&
+          but->opcontext == wm::OpCallContext::ExecRegionWin)
+      {
+        but->opcontext = wm::OpCallContext::InvokeRegionWin;
+      }
       ui::button_execute(C, region, but);
     });
     close_through_blender(*p, ui::RETURN_OK);
@@ -1125,11 +1362,11 @@ void picked(ARegion *region, const size_t index, const bool at_valid, const int 
 /** A question's button picked in the native alert: Blender's button is run as a click runs it.
  * Its function is run by Blender's handler on that handler's next pass, and closes the popup
  * itself (closing it first would free what the function is given), so nothing is closed here. */
-void picked_question(ARegion *region, const size_t index)
+void picked_question(RegionRef region, const size_t index)
 {
   enqueue_edit(nullptr, [region, index](bContext *C) {
     NativePopup *p = find(region);
-    if (p == nullptr || !region_alive(*p) || p->handle->region == nullptr) {
+    if (p == nullptr || !region_alive(*p) || p->handle()->region == nullptr) {
       return;
     }
     ui::Block *block = region->runtime->uiblocks.first();
@@ -1152,7 +1389,7 @@ void picked_question(ARegion *region, const size_t index)
 /** A settings sheet's confirm button: Blender's own confirm button of the dialog as it is now
  * (its block is rebuilt on every refresh, so the button is looked up then, not kept): the
  * default one, else the first that isn't Cancel. No such button: cancelled. */
-void picked_confirm(ARegion *region)
+void picked_confirm(RegionRef region)
 {
   enqueue_edit(nullptr, [region](bContext * /*C*/) {
     NativePopup *p = find(region);
@@ -1183,11 +1420,11 @@ void picked_confirm(ARegion *region)
 
 /** The native menu's open submenu is to close (the pointer rested on another of its rows):
  * Blender closes a submenu when its button stops being the active one. The menu stays. */
-void submenu_close(ARegion *region)
+void submenu_close(RegionRef region)
 {
   enqueue_edit(nullptr, [region](bContext *C) {
     NativePopup *p = find(region);
-    if (p == nullptr || !region_alive(*p) || p->handle->region == nullptr || p->handle->menuretval)
+    if (p == nullptr || !region_alive(*p) || p->handle()->region == nullptr || p->handle()->menuretval)
     {
       return;
     }
@@ -1207,7 +1444,7 @@ void submenu_close(ARegion *region)
 
 /** A submenu Blender opened that gets no native menu (its row is no longer the one asked for):
  * it closes alone; its parent's menu stays. */
-void cancelled_submenu_only(ARegion *region)
+void cancelled_submenu_only(RegionRef region)
 {
   enqueue_edit(nullptr, [region](bContext *C) {
     NativePopup *p = find(region);
@@ -1215,7 +1452,7 @@ void cancelled_submenu_only(ARegion *region)
       return;
     }
     NativePopup *pp = p->parent ? find(p->parent) : nullptr;
-    if (pp != nullptr && region_alive(*pp) && pp->handle->region != nullptr) {
+    if (pp != nullptr && region_alive(*pp) && pp->handle()->region != nullptr) {
       pp->keeps_menu = true;
       ARegion *parent_region = pp->region;
       in_popup_context(C, *pp, [&]() {
@@ -1230,12 +1467,12 @@ void cancelled_submenu_only(ARegion *region)
   });
 }
 
-void cancelled(ARegion *region)
+void cancelled(RegionRef region)
 {
   enqueue_edit(nullptr, [region](bContext *) {
     NativePopup *p = find(region);
     if (p && region_alive(*p)) {
-      ARegion *parent = p->parent;
+      RegionRef parent = p->parent;
       close_through_blender(*p, ui::RETURN_CANCEL);
       /* A cancelled submenu: Blender would go back to its parent, which is hidden here (its
        * native menu went when the item was picked). The parent closes too. */
@@ -1258,7 +1495,7 @@ void cancelled(ARegion *region)
  * \{ */
 
 /** The pie shown natively now (one at a time): Blender's own pie's region. */
-ARegion *g_pie_region = nullptr;
+RegionRef g_pie_region;
 __weak SKPieMenu *g_pie_view = nil;
 /** The direction the native pie pointed at when last looked at (#pie_tick): the kit's, -1 none. */
 int g_pie_pointed = -1;
@@ -1305,7 +1542,7 @@ bool supported_pie(const ui::Block &block, int r_buttons[8], const bool say_why 
   std::fill_n(r_buttons, 8, -1);
   if (!ui::block_is_pie_menu(&block) || block.pie_data == nullptr ||
       (block.flag & (ui::BLOCK_POPOVER | ui::BLOCK_SEARCH_MENU)) ||
-      GPU_ios_dev_switch("touch_pies_off_"))
+      SHARIT_DEV_SWITCH("touch_pies_off_"))
   {
     return false;
   }
@@ -1340,11 +1577,11 @@ bool supported_pie(const ui::Block &block, int r_buttons[8], const bool say_why 
 }
 
 /** The native pie's pick: Blender's button, as a click on it in the pie runs it. */
-void picked_pie(ARegion *region, const size_t index)
+void picked_pie(RegionRef region, const size_t index)
 {
   enqueue_edit(nullptr, [region, index](bContext *C) {
     NativePopup *p = find(region);
-    if (p == nullptr || !region_alive(*p) || p->handle->region == nullptr) {
+    if (p == nullptr || !region_alive(*p) || p->handle()->region == nullptr) {
       return;
     }
     ui::Block *block = region->runtime->uiblocks.first();
@@ -1387,7 +1624,7 @@ void present_pie(ui::Block &block, const NativePopup &p, const int buttons[8])
   }
   const char *pie_title = block.pie_data->title;
   NSString *title = (pie_title && pie_title[0]) ? ns(std::string(pie_title)) : nil;
-  ARegion *region = p.region;
+  RegionRef region = p.region;
   UIWindow *blender = blender_window();
   /* Where: the place given (the puck's hold), else the pointer, where Blender opens its own. */
   const bool at_given = CACurrentMediaTime() - g_pie_at_time < 1.5;
@@ -1447,10 +1684,10 @@ void pie_tick()
     return;
   }
   g_pie_pointed = pointed;
-  ARegion *region = g_pie_region;
+  RegionRef region = g_pie_region;
   enqueue_edit(nullptr, [region, pointed](bContext *C) {
     NativePopup *p = find(region);
-    if (p == nullptr || region != g_pie_region || !region_alive(*p) || p->handle->menuretval) {
+    if (p == nullptr || region != g_pie_region || !region_alive(*p) || p->handle()->menuretval) {
       return;
     }
     ui::Block *block = region->runtime->uiblocks.first();
@@ -1525,10 +1762,18 @@ void pie_view_close()
 
 }  // namespace
 
-/** The native menus shown, by Blender region (so Blender closing one closes it). */
-static NSMutableDictionary<NSValue *, SKMenuPopover *> *g_menus;
+/** The native menus shown, by their Blender region's serial (so Blender closing one closes it;
+ * the address would name the next popup made there). */
+static NSMutableDictionary<NSNumber *, SKMenuPopover *> *g_menus;
+
+static NSNumber *menu_key(const RegionRef &region)
+{
+  return @(region.serial());
+}
 
 namespace blender::ed::sharit {
+
+static void context_menu_for_item(NSNumber *key, SKMenuPopover *menu, SKEnumItem *item);
 
 /** Registers the file-load callback once (below, with what it calls). */
 void watch_loads_once();
@@ -1598,7 +1843,7 @@ static bool skips_text_entry_on_open(const bContext *C,
   /* Once the user taps the field in this popup it is Blender's own again (in text entry from
    * then on, the list filtering on every keystroke), until the popup closes. The tap is read
    * from the window's last press: one made after the popup was first seen, on the field. */
-  static const ARegion *seen_region = nullptr;
+  static uint32_t seen_serial = 0; /* (The popup's region by its serial: F2.) */
   static int seen_press[2] = {0, 0};
   static bool tapped = false;
   wmWindow *win = CTX_wm_window(C);
@@ -1609,8 +1854,8 @@ static bool skips_text_entry_on_open(const bContext *C,
   const wmEvent *state = win->runtime->eventstate;
   /* This is only asked while the field isn't in text entry, so after a tap the same address
    * here again is a new popup at a freed one's place. */
-  if (region != seen_region || tapped) {
-    seen_region = region;
+  if (region->runtime->serial != seen_serial || tapped) {
+    seen_serial = region->runtime->serial;
     seen_press[0] = state->prev_press_xy[0];
     seen_press[1] = state->prev_press_xy[1];
     tapped = false;
@@ -1842,10 +2087,83 @@ bool popups_dev_pick(const char *label)
   return false;
 }
 
+/* Development (the bench's popup key test, `test_popup_keys.py`): a native popup's key kept
+ * across its close and the next popup, to show the next one is never taken for it. */
+static RegionRef g_dev_remembered;
+static uintptr_t g_dev_remembered_address = 0;
+
+static NativePopup *dev_newest()
+{
+  for (auto it = g_native.rbegin(); it != g_native.rend(); ++it) {
+    if (!it->handed_off && region_alive(*it)) {
+      return &*it;
+    }
+  }
+  return nullptr;
+}
+
+std::string popups_dev_key_probe(const std::string &op)
+{
+  if (op == "remember") {
+    NativePopup *p = dev_newest();
+    if (p == nullptr) {
+      return "none";
+    }
+    g_dev_remembered = p->region;
+    g_dev_remembered_address = uintptr_t(p->region.get());
+    return "remembered";
+  }
+  if (op == "cancel") {
+    return popups_dev_cancel_last() ? "cancelled" : "none";
+  }
+  if (op.rfind("pick_remembered:", 0) == 0) {
+    /* The item of that label in the newest popup, picked through the remembered key: as a tap
+     * on the remembered popup's native menu would, had it stayed up after its popup closed. */
+    const std::string label = op.substr(16);
+    NativePopup *p = dev_newest();
+    ui::Block *block = p ? p->region->runtime->uiblocks.first() : nullptr;
+    if (block == nullptr) {
+      return "none";
+    }
+    for (size_t i = 0; i < size_t(block->buttons_ptrs.size()); i++) {
+      const ui::Button &but = *block->buttons_ptrs[int64_t(i)];
+      if (kind_of(but) != Kind::Skip && but.str.rfind(label, 0) == 0) {
+        picked(g_dev_remembered, i);
+        return "asked";
+      }
+    }
+    return "no item";
+  }
+  /* "state" */
+  NativePopup *p = dev_newest();
+  const uintptr_t newest = p ? uintptr_t(p->region.get()) : 0;
+  return std::string("remembered_resolves ") + (g_dev_remembered.get() != nullptr ? "1" : "0") +
+         " same_address " +
+         (newest != 0 && newest == g_dev_remembered_address ? "1" : "0") + " newest_is_remembered " +
+         (p != nullptr && p->region == g_dev_remembered ? "1" : "0") + " open " +
+         std::to_string(p != nullptr ? 1 : 0);
+}
+
 void popups_pie_at_next(const double x, const double y)
 {
   g_pie_at = CGPointMake(x, y);
   g_pie_at_time = CACurrentMediaTime();
+}
+
+bool popups_pie_frame(double r_rect[4])
+{
+  /* (editors, 12-07) The native pie up now, in its window's points (x, y from the top left,
+   * width, height): a game controller points in it from its middle (#touch_quick_pie_point). */
+  SKPieMenu *pie = g_pie_view;
+  if (pie == nil || g_pie_region == nullptr || pie.window == nil) {
+    return false;
+  }
+  const CGRect f = [pie convertRect:pie.bounds toView:nil];
+  r_rect[0] = f.origin.x;
+  r_rect[1] = f.origin.y;
+  r_rect[2] = f.size.width;
+  r_rect[3] = f.size.height;
+  return true;
 }
 
 void popups_pie_touch(const double x, const double y, const bool ended)
@@ -1979,10 +2297,10 @@ void popups_close_blender(bContext *C)
 
 /* (Defined below, with the self-test's helpers; declared in `sharit_popups_private.hh`.) */
 using popups_private::close_all_blender_popups;
-static ARegion *g_popover_region = nullptr;
+static RegionRef g_popover_region;
 /** The block the rows were made from (an undescribed panel's: made again when Blender rebuilds
  * the block), the set shown, the panel. */
-static const ui::Block *g_popover_block = nullptr;
+static uintptr_t g_popover_block = 0; /* (Its address, a number never read through.) */
 static std::string g_popover_set, g_popover_panel;
 /** Menu popovers closed by an operator picked in them (the popover request's "read"). */
 static int g_menu_popovers_closed = 0;
@@ -1990,9 +2308,25 @@ static bool g_popover_described = false;
 /** A new set replacing the shown one: the old popover's dismissal is not a cancel. */
 static bool g_popover_replacing = false;
 static __weak UIView *g_popover_content = nil;
-/** The asset shelf popover's (`ASSETSHELF_PT_popover_panel`): Blender's own shelf for the popup,
- * shown as the native shelf grid instead of rows. Null for every other popover. */
-static AssetShelf *g_popover_shelf = nullptr;
+/** The popover is the asset shelf popover (`ASSETSHELF_PT_popover_panel`): Blender's own shelf
+ * for the popup, shown as the native shelf grid instead of rows (found each time it is used:
+ * #popover_asset_shelf_now). */
+static bool g_popover_is_shelf = false;
+/** The asset shelf a popover's block edits (its search field's): Blender's own shelf for the
+ * popup. Null: not the shelf popover. */
+static AssetShelf *shelf_of_block(const ui::Block &block)
+{
+  for (const std::unique_ptr<ui::Button> &but : block.buttons_ptrs) {
+    if (but->rnaprop && STREQ(RNA_property_identifier(but->rnaprop), "search_filter") &&
+        but->rnapoin.type && RNA_struct_is_a(but->rnapoin.type, RNA_AssetShelf) &&
+        but->rnapoin.data)
+    {
+      return static_cast<AssetShelf *>(but->rnapoin.data);
+    }
+  }
+  return nullptr;
+}
+
 /** Where it hangs from, in the container's points (development: the check that it never covers
  * what opened it). */
 static CGRect g_popover_from = CGRectNull;
@@ -2156,7 +2490,7 @@ static bool supported_popover(const ui::PopupBlockHandle *handle,
 {
   if (!(block.flag & ui::BLOCK_POPOVER) ||
       (block.flag & (ui::BLOCK_PIE_MENU | ui::BLOCK_SEARCH_MENU)) || ui::block_is_pie_menu(&block) ||
-      GPU_ios_dev_switch("touch_popovers_off_"))
+      SHARIT_DEV_SWITCH("touch_popovers_off_"))
   {
     return false;
   }
@@ -2165,23 +2499,15 @@ static bool supported_popover(const ui::PopupBlockHandle *handle,
     return false; /* (A popover made in code, not a panel's: Blender's.) */
   }
   *r_panel = pt->idname;
-  g_popover_shelf = nullptr;
+  g_popover_is_shelf = false;
   if (STREQ(pt->idname, "ASSETSHELF_PT_popover_panel")) {
     /* The asset shelf popover (the brushes of Sculpt and the paint modes): Blender's own shelf
      * for the popup, the one its search field edits, as the native shelf grid. */
-    if (GPU_ios_dev_switch("touch_shelf_popover_off_")) {
+    if (SHARIT_DEV_SWITCH("touch_shelf_popover_off_")) {
       return false;
     }
-    for (const std::unique_ptr<ui::Button> &but : block.buttons_ptrs) {
-      if (but->rnaprop && STREQ(RNA_property_identifier(but->rnaprop), "search_filter") &&
-          but->rnapoin.type && RNA_struct_is_a(but->rnapoin.type, RNA_AssetShelf) &&
-          but->rnapoin.data)
-      {
-        g_popover_shelf = static_cast<AssetShelf *>(but->rnapoin.data);
-        break;
-      }
-    }
-    if (g_popover_shelf == nullptr) {
+    g_popover_is_shelf = shelf_of_block(block) != nullptr;
+    if (!g_popover_is_shelf) {
       return false;
     }
     *r_set = "asset shelf";
@@ -2219,7 +2545,7 @@ static bool supported_rows_menu(const ui::Block &block, std::string *r_set, std:
 {
   if (!ui::block_is_menu(&block) || ui::block_is_pie_menu(&block) ||
       (block.flag & (ui::BLOCK_PIE_MENU | ui::BLOCK_POPOVER | ui::BLOCK_SEARCH_MENU)) ||
-      GPU_ios_dev_switch("touch_rows_menus_off_"))
+      SHARIT_DEV_SWITCH("touch_rows_menus_off_"))
   {
     return false;
   }
@@ -2257,10 +2583,11 @@ static void present_popover(const NativePopup &p, const std::string &set_arg, co
   const std::string set = set_arg;
   g_popover_region = p.region;
   g_popover_set = set;
-  ARegion *region = p.region;
-  wmWindow *win = p.win;
-  ScrArea *area = p.handle->ctx_area;
-  ARegion *ctx_region = p.handle->ctx_region;
+  RegionRef region = p.region;
+  WinRef win = p.win;
+  /* The editor it was opened from, by name: the rows are made a run-loop turn later. */
+  const keys::Place ctx_place = keys::Place::of(
+      p.win, p.handle()->ctx_area, p.handle()->ctx_region);
   CGRect anchor = p.anchor;
   int x = p.xy[0], y = p.xy[1];
   /* A popover opened by a script has no touch behind it: the window's event state can hold a
@@ -2276,16 +2603,16 @@ static void present_popover(const NativePopup &p, const std::string &set_arg, co
   }
   bool from_button = false;
   rctf but_rect = {};
-  if (ui::Button *but = CGRectIsNull(anchor) ? p.handle->popup_create_vars.but : nullptr) {
-    if (ARegion *butregion = p.handle->popup_create_vars.butregion) {
+  if (ui::Button *but = CGRectIsNull(anchor) ? p.handle()->popup_create_vars.but : nullptr) {
+    if (ARegion *butregion = p.handle()->popup_create_vars.butregion) {
       ui::block_to_window_rctf(butregion, but->block, &but_rect, &but->rect);
       from_button = true;
     }
   }
   trace("popup: popover %s natively (%s)", g_popover_panel.c_str(), set.c_str());
-  AssetShelf *shelf = g_popover_shelf;
+  const bool shelf = g_popover_is_shelf;
   dispatch_async(dispatch_get_main_queue(), ^{
-    if (g_popover_region != region) {
+    if (g_popover_region != region || win.get() == nullptr) {
       return;
     }
     UIView *container = native_container();
@@ -2301,7 +2628,7 @@ static void present_popover(const NativePopup &p, const std::string &set_arg, co
       SHAssetShelfView *view = [[SHAssetShelfView alloc]
           initWithFrame:CGRectMake(0.0, 0.0, shelf_size.width, shelf_size.height)];
       view.inPopover = YES;
-      view.popupShelf = shelf;
+      view.popupShelf = YES;
       view.accessibilityLabel = @"Brushes";
       view.onActivate = ^{
         [SKPopover dismissCurrentAnimated:YES];
@@ -2312,8 +2639,11 @@ static void present_popover(const NativePopup &p, const std::string &set_arg, co
       content = view;
     }
     else if (container && blender && win) {
-      content = (__bridge_transfer UIView *)panel_popover_view_in(set.c_str(), win, area,
-                                                                  ctx_region);
+      const std::optional<keys::PlaceFound> ctx = ctx_place.resolve(door::context());
+      if (ctx && ctx->region != nullptr) {
+        content = (__bridge_transfer UIView *)panel_popover_view_in(
+            set.c_str(), ctx->win, ctx->area, ctx->region);
+      }
     }
     if (content == nil) {
       cancelled(region);
@@ -2380,8 +2710,8 @@ static void popover_tick()
    * file load): let go of it, and of its native view. */
   if (g_popover_region != nullptr && find(g_popover_region) == nullptr) {
     g_popover_region = nullptr;
-    g_popover_block = nullptr;
-    g_popover_shelf = nullptr;
+    g_popover_block = 0;
+    g_popover_is_shelf = false;
     dispatch_async(dispatch_get_main_queue(), ^{
       if (g_popover_content != nil && SKPopover.currentContent == g_popover_content) {
         [SKPopover dismissCurrentAnimated:NO];
@@ -2389,7 +2719,7 @@ static void popover_tick()
     });
     return;
   }
-  if (g_popover_region != nullptr && g_popover_shelf != nullptr) {
+  if (g_popover_region != nullptr && g_popover_is_shelf) {
     /* The shelf grid: Blender's shelf read again when something changed, previews made. */
     if (SHAssetShelfView *view = (SHAssetShelfView *)g_popover_content;
         [view isKindOfClass:SHAssetShelfView.class] && view.window != nil)
@@ -2408,10 +2738,10 @@ static void popover_tick()
     return;
   }
   const ui::Block *block = p->region->runtime->uiblocks.first();
-  if (block == nullptr || block == g_popover_block) {
+  if (block == nullptr || uintptr_t(block) == g_popover_block) {
     return;
   }
-  g_popover_block = block;
+  g_popover_block = uintptr_t(block);
   std::string why;
   const std::string set = popover_set_from_block(*block, g_popover_panel, &why);
   if (set == g_popover_set) {
@@ -2421,7 +2751,7 @@ static void popover_tick()
     g_popovers_kept.emplace(g_popover_panel, why);
     trace("popup: popover %s now holds %s: Blender's own again", g_popover_panel.c_str(),
           why.c_str());
-    ARegion *region = p->region;
+    RegionRef region = p->region;
     region->runtime->visible = true;
     for (auto it = g_native.begin(); it != g_native.end(); ++it) {
       if (it->region == region) {
@@ -2480,7 +2810,7 @@ static void popover_request_tick()
   const std::string tag = text.substr(0, bar);
   const std::string step = bar == std::string::npos ? "read" : text.substr(bar + 1);
   const std::string out_path = documents_dir() + "/run/touch_popover.txt";
-  ARegion *region = g_popover_region;
+  RegionRef region = g_popover_region;
   const std::string panel = g_popover_panel, set = g_popover_set;
   const bool described = g_popover_described;
   std::string kept;
@@ -2620,7 +2950,7 @@ static void popover_request_tick()
 
 /** A popup's record is gone (Blender freed its region): nothing names the region any more, and
  * the native view shown for it closes. */
-static void record_dropped(ARegion *region)
+static void record_dropped(const RegionRef &region)
 {
   const bool was_info = region == g_info_region;
   if (was_info) {
@@ -2638,14 +2968,16 @@ static void record_dropped(ARegion *region)
   const bool was_popover = region == g_popover_region;
   if (was_popover) {
     g_popover_region = nullptr;
-    g_popover_block = nullptr;
-    g_popover_shelf = nullptr;
+    g_popover_block = 0;
+    g_popover_is_shelf = false;
   }
   const bool was_search = region == g_search_region;
   if (was_search) {
     g_search_region = nullptr;
     g_search_stamp.clear();
   }
+  /* (Taken now: the block keeps no reference to the caller's key.) */
+  NSNumber *key = menu_key(region);
   dispatch_async(dispatch_get_main_queue(), ^{
     if (was_info && g_info_region == nullptr) {
       /* (Blender closed its dialog some other way: the sheet goes with it.) */
@@ -2667,7 +2999,6 @@ static void record_dropped(ARegion *region)
       /* (Blender closed its pie itself: the key let go, Esc, a number key.) */
       pie_view_close();
     }
-    NSValue *key = [NSValue valueWithPointer:region];
     if (SKMenuPopover *menu = g_menus[key]) {
       [g_menus removeObjectForKey:key];
       menu.onCancel = nil;
@@ -2702,12 +3033,14 @@ bool popup_block_native(bContext *C, ui::PopupBlockHandle *handle, ui::Block *bl
   }
   /* The submenu a native menu's item asked for: its parent has handed off, whether the submenu
    * shows natively or stays Blender's. */
-  ARegion *parent = g_opening_child_of;
+  RegionRef parent = g_opening_child_of;
   std::string title = std::move(g_opening_title);
   CGRect anchor = CGRectNull;
   g_opening_child_of = nullptr;
   g_opening_title.clear();
   const size_t parent_index = g_opening_index;
+  const bool context_menu = g_opening_context;
+  g_opening_context = false;
   if (NativePopup *pp = parent ? find(parent) : nullptr) {
     pp->handed_off = true;
     pp->keeps_menu = false;
@@ -2777,7 +3110,6 @@ bool popup_block_native(bContext *C, ui::PopupBlockHandle *handle, ui::Block *bl
     g_anchor_view = nil;
   }
   NativePopup p;
-  p.handle = handle;
   p.region = handle->region;
   p.win = win;
   p.parent = parent;
@@ -2787,8 +3119,7 @@ bool popup_block_native(bContext *C, ui::PopupBlockHandle *handle, ui::Block *bl
    * while its sheet or alert was still up, and the alert's button then found nothing to run
    * (the iPad's trace of 11-23). A dialog is known by its region alone; an entry at a freed
    * region's address is dropped above when the next popup is made there. */
-  p.block = (info || question || settings || search || pie || popover) ? nullptr : block;
-  p.made_block = block;
+  p.made_block = uintptr_t(block);
   p.anchor = anchor;
   p.title = title;
   if (p.win) {
@@ -2809,12 +3140,12 @@ bool popup_block_native(bContext *C, ui::PopupBlockHandle *handle, ui::Block *bl
     resolver_given = true;
     door::popup_resolver_set([](door::Target &r_target) {
       for (auto it = g_native.rbegin(); it != g_native.rend(); ++it) {
-        if (it->handed_off || !region_alive(*it) || it->handle == nullptr) {
+        if (it->handed_off || !region_alive(*it) || it->handle() == nullptr) {
           continue;
         }
         r_target.win = it->win;
-        r_target.area = it->handle->ctx_area;
-        r_target.region = it->handle->ctx_region;
+        r_target.area = it->handle()->ctx_area;
+        r_target.region = it->handle()->ctx_region;
         r_target.region_popup = it->region;
         return true;
       }
@@ -2844,13 +3175,39 @@ bool popup_block_native(bContext *C, ui::PopupBlockHandle *handle, ui::Block *bl
   if (popover) {
     g_popover_panel = popover_panel;
     g_popover_described = popover_described;
-    g_popover_block = block;
+    g_popover_block = uintptr_t(block);
     g_popover_from = CGRectNull;
     present_popover(p, popover_set, popover_height);
     return true;
   }
+  /* A menu of text only that is not Quick Favorites' empty one: Blender's report popup ("Report:
+   * Error" and its lines, `UI_popup_menu_reports`). A native menu is modal and took the next
+   * touch, so strokes were lost after an error (12-07: Erase Multires on a plain mesh). It closes
+   * at once, unseen: Touch's own report capsule shows the report without taking any touch. */
+  if (text_only(*block) && !quick_favorites_empty(*block)) {
+    /* Blender's report popup (`UI_popup_menu_reports`, its block named after it): the report is
+     * in the window manager's list already, the capsule shows it. Another popup of text only (a
+     * script's `popup_menu` with a message): its text goes to the capsule as an Info report, so
+     * it never vanishes unseen (the master, 12-07). */
+    const bool is_report = StringRef(block->name).find("reports") != StringRef::not_found;
+    if (!is_report) {
+      std::string text;
+      for (const std::unique_ptr<ui::Button> &but : block->buttons_ptrs) {
+        if (but->type == ui::ButtonType::Label && !but->str.empty()) {
+          text += (text.empty() ? "" : "\n") + but->str;
+        }
+      }
+      if (!text.empty()) {
+        WM_global_report(RPT_INFO, text.c_str());
+      }
+    }
+    trace("popup: a text-only popup (%s): closed, the report capsule shows it",
+          is_report ? "a report" : "a message");
+    cancelled(p.region);
+    return true;
+  }
   NSArray<SKEnumItem *> *items = items_for(C, *block);
-  ARegion *region = p.region;
+  RegionRef region = p.region;
   const int x = p.xy[0], y = p.xy[1];
   NSString *menu_title = title.empty() ? nil : ns(title);
   trace("popup: native menu (%d items%s)", int(items.count), parent ? ", a submenu" : "");
@@ -2870,21 +3227,22 @@ bool popup_block_native(bContext *C, ui::PopupBlockHandle *handle, ui::Block *bl
     if (g_menus == nil) {
       g_menus = [NSMutableDictionary dictionary];
     }
-    NSValue *key = [NSValue valueWithPointer:region];
+    NSNumber *key = menu_key(region);
     /* A submenu opens beside its parent's row, the parent's menu still shown (decision 14 as
      * changed 12-01: a menu may open one submenu beside the row that owns it). */
     SKMenuPopover *owner = nil;
     SKEnumItem *owner_item = nil;
     BOOL replaces_submenu = NO;
     if (parent != nullptr) {
-      owner = g_menus[[NSValue valueWithPointer:parent]];
+      owner = g_menus[menu_key(parent)];
       NSString *ident = [NSString stringWithFormat:@"%zu", parent_index];
       for (SKEnumItem *it in owner.items) {
-        if ([it.identifier isEqualToString:ident] && it.opensSubmenu) {
+        if ([it.identifier isEqualToString:ident] && (it.opensSubmenu || context_menu)) {
           owner_item = it;
         }
       }
-      if (owner_item == nil || owner.openSubmenuItem != owner_item) {
+      /* (A row's context menu opens beside it though the row opens no submenu.) */
+      if (owner_item == nil || (!context_menu && owner.openSubmenuItem != owner_item)) {
         /* The parent's row is no longer the one asked for (the pointer went on): no native
          * menu for this submenu; Blender's is closed. */
         if (owner != nil) {
@@ -2899,7 +3257,7 @@ bool popup_block_native(bContext *C, ui::PopupBlockHandle *handle, ui::Block *bl
          * Blender's stays open under its child. */
         SKMenuPopover *middle = owner;
         middle.onCancel = nil;
-        [g_menus removeObjectForKey:[NSValue valueWithPointer:parent]];
+        [g_menus removeObjectForKey:menu_key(parent)];
         owner_item = middle.ownerItem;
         owner = middle.ownerMenu;
         replaces_submenu = YES;
@@ -2962,10 +3320,129 @@ bool popup_block_native(bContext *C, ui::PopupBlockHandle *handle, ui::Block *bl
     menu.onSubmenuClose = ^{
       submenu_close(region);
     };
+    /* A row's context menu (a finger resting on it, VoiceOver's "Options"; the Pencil's squeeze
+     * comes through #squeeze_menu_hook): not in a context menu itself. */
+    if (!context_menu) {
+      __weak SKMenuPopover *weak_own = menu;
+      menu.onContextItem = ^(SKEnumItem *item) {
+        if (SKMenuPopover *m = weak_own) {
+          context_menu_for_item(key, m, item);
+        }
+      };
+    }
     g_menus[key] = menu;
   });
   return true;
 }
+
+/* -------------------------------------------------------------------- */
+/** \name A menu row's context menu (-=S=- 12-07)
+ *
+ * The user: "in Blender it would be a right click and you could add it to your quick menu ...
+ * if you have something in the menu hovering with your pencil ... squeeze the pencil and then
+ * have an option to add it to your quick menu ... or just have the options you would if you
+ * were to right click in regular Blender." So the squeeze, with a native menu's row lit by the
+ * Pencil's hover, runs Blender's own right-click menu of that button
+ * (`popup_context_menu_for_button`, `interface_context_menu.cc`: Add to / Remove from Quick
+ * Favorites, Assign Shortcut, Online Manual...), which shows as a native menu beside the row
+ * (its items point back at the row's button: the menu stays open under it, as Blender's does).
+ * \{ */
+
+static bool g_squeeze_taken = false;
+
+static void context_menu_open(const uint32_t serial, const size_t index, const int x, const int y)
+{
+  enqueue_edit(nullptr, [serial, index, x, y](bContext *C) {
+    NativePopup *p = nullptr;
+    for (NativePopup &q : g_native) {
+      if (q.region.serial() == serial) {
+        p = &q;
+      }
+    }
+    if (p == nullptr || !region_alive(*p) || p->handle()->menuretval) {
+      return;
+    }
+    ARegion *region = p->region;
+    ui::Block *block = region->runtime->uiblocks.first();
+    if (block == nullptr || index >= size_t(block->buttons_ptrs.size())) {
+      return;
+    }
+    ui::Button *but = block->buttons_ptrs[int64_t(index)].get();
+    g_opening_child_of = p->region;
+    g_opening_index = index;
+    g_opening_context = true;
+    bool opened = false;
+    in_popup_context(C, *p, [&]() {
+      wmEvent event = *p->win->runtime->eventstate;
+      event.xy[0] = x;
+      event.xy[1] = y;
+      event.type = RIGHTMOUSE;
+      event.val = KM_PRESS;
+      opened = ui::popup_context_menu_for_button(C, but, &event);
+    });
+    trace("popup: a row's context menu (button %zu)%s", index, opened ? "" : ": none FAIL");
+    if (!opened) {
+      g_opening_child_of = nullptr;
+      g_opening_context = false;
+    }
+  });
+}
+
+/** The context menu of `item`, a row of the native menu `key` (main thread). */
+static void context_menu_for_item(NSNumber *key, SKMenuPopover *menu, SKEnumItem *item)
+{
+  UIView *container = native_container();
+  UIWindow *blender = blender_window();
+  int x = 0, y = 0;
+  const CGRect row = [menu rectForItem:item inView:container];
+  NativePopup *found = nullptr;
+  for (NativePopup &q : g_native) {
+    if (q.region.serial() == key.unsignedIntValue) {
+      found = &q;
+    }
+  }
+  if (found && found->win && blender && !CGRectIsNull(row)) {
+    const CGFloat s = CGFloat(WM_window_native_pixel_x(found->win)) /
+                      MAX(blender.bounds.size.width, 1.0);
+    x = int(CGRectGetMaxX(row) * s);
+    y = WM_window_native_pixel_y(found->win) - int(CGRectGetMidY(row) * s);
+  }
+  context_menu_open(key.unsignedIntValue, size_t(item.identifier.integerValue), x, y);
+}
+
+/** GHOST's squeeze hook (`GHOST_iosSqueezeMenuHookSet`): a native menu's lit row takes it.
+ * Main thread. */
+static bool squeeze_menu_hook(const int phase)
+{
+  if (phase != 0) {
+    const bool taken = g_squeeze_taken;
+    if (phase >= 2) {
+      g_squeeze_taken = false;
+    }
+    return taken;
+  }
+  g_squeeze_taken = false;
+  if (g_menus.count == 0) {
+    return false;
+  }
+  for (NSNumber *key in g_menus) {
+    SKMenuPopover *menu = g_menus[key];
+    SKEnumItem *item = menu.window ? menu.highlightedItem : nil;
+    /* (A row whose submenu is open hands the squeeze to the submenu's lit row.) */
+    if (item == nil || !item.enabled || item.isSeparator || item.identifier.length == 0 ||
+        item == menu.openSubmenuItem)
+    {
+      continue;
+    }
+    [[[UISelectionFeedbackGenerator alloc] init] selectionChanged];
+    context_menu_for_item(key, menu, item);
+    g_squeeze_taken = true;
+    return true;
+  }
+  return false;
+}
+
+/** \} */
 
 /** Self-test only: the guard off, to show the test's pointer move does reach the close. */
 bool popups_private::g_hold_off = false;
@@ -2976,7 +3453,7 @@ bool popup_event_held(bContext * /*C*/, ui::PopupBlockHandle *menu, const wmEven
     return false;
   }
   NativePopup *p = find(menu->region);
-  if (p == nullptr || p->handle != menu) {
+  if (p == nullptr || p->handle() != menu) {
     return false;
   }
   if (!(ISMOUSE(event->type) || ISMOUSE_GESTURE(event->type))) {
@@ -2995,7 +3472,7 @@ bool popup_event_held(bContext * /*C*/, ui::PopupBlockHandle *menu, const wmEven
     return true;
   }
   for (const NativePopup &q : g_native) {
-    if (q.handle && q.handle->menuretval) {
+    if (q.handle() && q.handle()->menuretval) {
       return false; /* Closing (a pick, a cancel, a submenu's): Blender's handler finishes it. */
     }
   }
@@ -3067,7 +3544,7 @@ int blender::ed::sharit::popups_rebuilt_count()
 {
   int count = 0;
   for (const NativePopup &p : g_native) {
-    count += (region_alive(p) && p.region->runtime->uiblocks.first() != p.made_block) ? 1 : 0;
+    count += (region_alive(p) && uintptr_t(p.region->runtime->uiblocks.first()) != p.made_block) ? 1 : 0;
   }
   return count;
 }
@@ -3121,8 +3598,15 @@ void watch_loads_once()
   }
 }
 
+extern "C" void GHOST_iosSqueezeMenuHookSet(bool (*hook)(int phase));
+
 void popups_tick()
 {
+  static bool hook_set = false;
+  if (!hook_set) {
+    hook_set = true;
+    GHOST_iosSqueezeMenuHookSet(squeeze_menu_hook);
+  }
   search_tick();
   pie_tick();
   popover_tick();
@@ -3130,8 +3614,8 @@ void popups_tick()
   /* A menu that handed off to a submenu, whose submenu is gone (Esc, a key) while it stayed
    * open: it is hidden with no native menu, so it closes too. */
   for (NativePopup &p : g_native) {
-    if (p.opening_ticks > 0 && region_alive(p) && !p.handle->menuretval &&
-        ++p.opening_ticks > 120)
+    if (p.opening_ticks > 0 && region_alive(p) && !p.handle()->menuretval &&
+        (++p.opening_ticks, BLI_time_now_seconds() - p.opening_time > 4.0))
     {
       /* The submenu never opened (its button refused): the hidden menu closes, not stuck. */
       trace("popup: the submenu did not open; closing its menu");
@@ -3142,7 +3626,7 @@ void popups_tick()
       }
       close_through_blender(p, ui::RETURN_CANCEL);
     }
-    if (p.executed_ticks > 0 && region_alive(p) && !p.handle->menuretval) {
+    if (p.executed_ticks > 0 && region_alive(p) && !p.handle()->menuretval) {
       p.executed_ticks++;
       if (p.executed_ticks % 10 == 0 && p.win) {
         WM_event_add_mousemove(p.win); /* (Blender's handler hasn't made its pass yet.) */
@@ -3160,7 +3644,7 @@ void popups_tick()
         trace("popup: a question's button is still waiting for Blender's handler FAIL");
       }
     }
-    if (!p.handed_off || !region_alive(p) || p.handle->menuretval) {
+    if (!p.handed_off || !region_alive(p) || p.handle()->menuretval) {
       continue;
     }
     /* Its submenu (native or Blender's own) is any popup above it in its window. */
@@ -3187,7 +3671,7 @@ void popups_tick()
       ++it;
       continue;
     }
-    ARegion *region = it->region;
+    RegionRef region = it->region;
     it = g_native.erase(it);
     record_dropped(region);
   }
@@ -3230,8 +3714,8 @@ void popups_private::close_all_blender_popups(bContext *C)
   /* Nothing of one case left for the next: SHARiT's records go with Blender's popups. */
   g_native.clear();
   g_popover_region = nullptr;
-  g_popover_block = nullptr;
-  g_popover_shelf = nullptr;
+  g_popover_block = 0;
+  g_popover_is_shelf = false;
   g_opening_child_of = nullptr;
   g_opening_title.clear();
   g_info_region = nullptr;
@@ -3326,7 +3810,7 @@ wmWindow *popups_private::native_win(const size_t i)
 
 int popups_private::native_menuretval(const size_t i)
 {
-  return g_native[i].handle->menuretval;
+  return g_native[i].handle()->menuretval;
 }
 
 void popups_private::native_opened_at(const size_t i, int r_xy[2])
@@ -3402,6 +3886,16 @@ bool popup_is_native(const ARegion *region)
   NativePopup *p = g_search_region ? find(g_search_region) : nullptr;
   return p != nullptr && region_alive(*p) &&
          ui::region_searchbox_region_get(g_search_region) == region;
+}
+
+AssetShelf *popover_asset_shelf_now()
+{
+  if (!g_popover_is_shelf) {
+    return nullptr;
+  }
+  ARegion *region = g_popover_region.get();
+  const ui::Block *block = region ? region->runtime->uiblocks.first() : nullptr;
+  return block ? shelf_of_block(*block) : nullptr;
 }
 
 }  // namespace blender::ed::sharit

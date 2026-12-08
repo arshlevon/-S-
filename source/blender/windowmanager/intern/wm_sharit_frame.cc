@@ -23,7 +23,9 @@
 
 #  include "BLI_listbase.hh"
 #  include "BLI_set.hh"
+#  include "BLI_sharit_dev_switch.hh"
 #  include "BLI_time.hh"
+#  include "BLI_utildefines.hh"
 
 #  include "DNA_screen_types.h"
 #  include "DNA_space_types.h"
@@ -64,6 +66,7 @@
 #  include "DNA_scene_types.h"
 
 #  include "../../draw/engines/sharit_sculpt/sharit_frame.hh"
+#  include "../../draw/intern/draw_view_c.hh"
 
 #  include "wm_draw.hh"
 #  include "wm_sharit_frame.hh"
@@ -72,7 +75,6 @@ extern "C" void *GHOST_iosSharitFrameDrawableTexture();
 extern "C" void GHOST_iosSharitFrameBenchSet(bool on);
 extern "C" void GHOST_iosSharitFrameSkipPresent();
 extern "C" void GHOST_iosSharitFrameInputBeginFnSet(void (*fn)());
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
 
 namespace blender {
 
@@ -124,9 +126,16 @@ static const char *post_scene_refusal(bContext *C,
   if (rv3d->persp == RV3D_CAMOB) {
     return "camera view";
   }
-  /* The viewport's render region, drawn as a dashed box by Blender's path (`view3d_draw_border`,
-   * with or without overlays). */
-  if (v3d->flag2 & V3D_RENDER_BORDER) {
+  /* The region's text, the minimal view axis and the render border are drawn in the frame by
+   * Blender's own `DRW_draw_region_info` (#frame_region_info; the view is the whole window here,
+   * #window_refusal), except in Touch, whose native readouts show the text (#frame_region_info
+   * draws nothing there, so these stay refusals). `sharit_frame_text_off_` "on": refused as before
+   * (the control; the statistics have their own, `sharit_frame_stats_off_`). */
+  const bool text_in_frame = !ed::sharit::view3d_info_native_takes(region) &&
+                             !SHARIT_DEV_SWITCH("sharit_frame_text_off_");
+  /* The viewport's render region, drawn as a dashed box (`view3d_draw_border`, with or without
+   * overlays). */
+  if ((v3d->flag2 & V3D_RENDER_BORDER) && !text_in_frame) {
     return "render border";
   }
   if ((v3d->flag2 & V3D_SHOW_ANNOTATION) && scene->gpd) {
@@ -138,7 +147,7 @@ static const char *post_scene_refusal(bContext *C,
    * (#ED_view3d_region_info_native), never drawn by Blender: none of it is the frame's to draw
    * (the master's choice of 12-03). */
   if (overlays && !ed::sharit::view3d_info_native_takes(region)) {
-    if ((v3d->overlay.flag & V3D_OVERLAY_HIDE_TEXT) == 0) {
+    if ((v3d->overlay.flag & V3D_OVERLAY_HIDE_TEXT) == 0 && !text_in_frame) {
       if (U.uiflag & (USER_SHOW_VIEWPORTNAME | USER_DRAWVIEWINFO | USER_SHOW_FPS)) {
         return "viewport text";
       }
@@ -148,12 +157,12 @@ static const char *post_scene_refusal(bContext *C,
         return "viewport text (grid unit)";
       }
     }
-    if (v3d->overlay.flag & V3D_OVERLAY_PERFORMANCE) {
+    if ((v3d->overlay.flag & V3D_OVERLAY_PERFORMANCE) && !text_in_frame) {
       return "statistics (performance)";
     }
     /* The statistics are drawn in the frame (#frame_region_info); `sharit_frame_stats_off_` "on"
      * is the control (Blender's path, as before). */
-    if ((v3d->overlay.flag & V3D_OVERLAY_STATS) && GPU_ios_dev_switch("sharit_frame_stats_off_")) {
+    if ((v3d->overlay.flag & V3D_OVERLAY_STATS) && SHARIT_DEV_SWITCH("sharit_frame_stats_off_")) {
       return "statistics";
     }
   }
@@ -161,7 +170,7 @@ static const char *post_scene_refusal(bContext *C,
     return nullptr;
   }
   if ((v3d->gizmo_flag & V3D_GIZMO_HIDE_NAVIGATE) == 0 &&
-      U.mini_axis_type == USER_MINI_AXIS_TYPE_MINIMAL)
+      U.mini_axis_type == USER_MINI_AXIS_TYPE_MINIMAL && !text_in_frame)
   {
     return "view axis";
   }
@@ -179,6 +188,14 @@ static const char *post_scene_refusal(bContext *C,
       }
       frame_trace("gizmo poll", group.type->idname);
       if (!WM_gizmo_group_type_poll(C, group.type)) {
+        continue;
+      }
+      /* The navigate group shows its buttons (or its rotation gizmo) whenever its poll passes
+       * (`WIDGETGROUP_navigate_draw_prepare`), but its gizmos' hidden flags are only set when
+       * Blender's path draws: turned on while the frame keeps the view, they would stay hidden
+       * and the buttons would never appear (-=S=-, 12-06). */
+      if (STREQ(group.type->idname, "VIEW3D_GGT_navigate")) {
+        reason = "gizmos (navigate)";
         continue;
       }
       for (const wmGizmo &gz : group.gizmos) {
@@ -200,7 +217,7 @@ static const char *window_refusal(bContext *C, wmWindow *win, ScrArea **r_area, 
   /* On by default (F2 step 6). The control, `sharit_direct_frame_off_` "on", gives every frame
    * to Blender's path. (Not `sharit_frame_off_`: the Classic Touch redesign's former switch, whose
    * files may still be in Documents.) */
-  if (GPU_ios_dev_switch("sharit_direct_frame_off_")) {
+  if (SHARIT_DEV_SWITCH("sharit_direct_frame_off_")) {
     return "SHARiT's frame switched off";
   }
   /* The SHARiT style, and Touch (step 5b, 12-03): Classic Desktop keeps Blender's path. */
@@ -344,88 +361,71 @@ static struct {
 } g_frame;
 
 /**
- * The statistics overlay in SHARiT's frame, as Blender's path draws it after the scene
- * (`view3d_draw_region_info`): the same text, font, colors and place, in the region's pixel space
- * (its offset in the window added). Everything else that function draws is refused before
- * (#post_scene_refusal: viewport name, object info, FPS, grid unit, the minimal view axis,
- * annotations, the camera border, performance), so the statistics start at the first line. Not
- * drawn: the engines' own info lines (shader compilation messages), which Blender's path would
- * put above them while shaders compile. Drawn on every frame SHARiT's frame presents, never into
- * the kept image, like the paint cursors.
+ * The region's text in -=S=-'s frame, by Blender's own `DRW_draw_region_info` (what
+ * `drw_callbacks_post_scene` draws after the 3D gizmos): the viewport name or FPS, the object
+ * info, the grid unit, the engines' info lines, the performance overlay, the statistics, the
+ * minimal view axis and the render border, each as its settings ask, in the region's pixel space
+ * (`view3d_draw_region_info` sets it; the region is the whole window, #window_refusal). The camera
+ * border and annotations stay refused (#post_scene_refusal). With `sharit_frame_text_off_` "on"
+ * the text is refused there, so only the statistics come here, as before. Touch: nothing (its
+ * native readouts show the text). Drawn on every frame -=S=-'s frame presents, never into the kept
+ * image, like the paint cursors.
  *
- * \a warm: the same text into a tiny target before the frame's pass (#frame_region_info_warm).
+ * \a warm: the same into a 4x4 target before the frame's pass (#frame_region_info_warm).
  */
 static void frame_region_info(const bool warm = false)
 {
   bContext *C = g_frame.C;
   ARegion *region = g_frame.region;
-  View3D *v3d = CTX_wm_view3d(C);
-  if (v3d == nullptr || (v3d->flag2 & V3D_HIDE_OVERLAYS) ||
-      (v3d->overlay.flag & V3D_OVERLAY_STATS) == 0 ||
+  if (CTX_wm_view3d(C) == nullptr || region->regiondata == nullptr ||
       ed::sharit::view3d_info_native_takes(region))
   {
     return;
   }
-  Main *bmain = CTX_data_main(C);
-  Scene *scene = CTX_data_scene(C);
-  ViewLayer *view_layer = CTX_data_view_layer(C);
-  if (bmain == nullptr || scene == nullptr || view_layer == nullptr) {
-    return;
-  }
   if (warm) {
-    /* Where the text lands doesn't matter: only the glyphs' upload. */
+    /* Where it lands doesn't matter: only the glyphs' upload (the region's pixel space is set by
+     * `view3d_draw_region_info` itself). */
     GPU_viewport(0, 0, 4, 4);
     GPU_scissor(0, 0, 4, 4);
-    wmOrtho2(0.0f, 4.0f, 0.0f, 4.0f);
-    GPU_matrix_identity_set();
   }
   else {
-    /* The region's pixel space (`ED_region_pixelspace`: its 0.01 offset), at its place in the
-     * window. */
-    const int2 win_size = WM_window_native_pixel_size(g_frame.win);
     wmWindowViewport(g_frame.win);
-    wmOrtho2(-0.01f, float(win_size.x) - 0.01f, -0.01f, float(win_size.y) - 0.01f);
-    GPU_matrix_identity_set();
-    GPU_matrix_translate_2f(float(region->winrct.xmin), float(region->winrct.ymin));
   }
+  GPU_depth_test(GPU_DEPTH_NONE);
+  DRW_draw_region_info(C, region);
+}
 
-  const rcti *rect = ED_region_visible_rect(region);
-  BLF_batch_draw_begin();
-  const int xoffset = rect->xmin + (0.5f * U.widget_unit);
-  int yoffset = rect->ymax - (0.1f * U.widget_unit);
-  const uiFontStyle *fstyle = UI_FSTYLE_WIDGET;
-  ui::fontstyle_set(fstyle);
-  BLF_default_size(fstyle->points);
-  BLF_set_default();
-  const int font_id = BLF_default();
-  float text_color[4], shadow_color[4];
-  ED_view3d_text_colors_get(scene, v3d, text_color, shadow_color);
-  BLF_color4fv(font_id, text_color);
-  BLF_enable(font_id, BLF_SHADOW);
-  BLF_shadow_offset(font_id, 0, 0);
-  BLF_shadow(font_id, FontShadowType::Outline, shadow_color);
-  /* `VIEW3D_OVERLAY_LINEHEIGHT`. */
-  const int line_height = int(ui::style_get()->widget.points * UI_SCALE_FAC * 1.6f);
-  View3D *v3d_local = v3d->localvd ? v3d : nullptr;
-  ED_info_draw_stats(bmain, scene, view_layer, v3d_local, xoffset, &yoffset, line_height);
-  BLF_default_size(UI_DEFAULT_TEXT_POINTS);
-  BLF_disable(font_id, BLF_SHADOW);
-  BLF_batch_draw_end();
+/** Whether #frame_region_info may draw text (its glyphs then need #frame_region_info_warm). */
+static bool frame_region_text_wanted(const View3D &v3d)
+{
+  if ((v3d.flag2 & V3D_HIDE_OVERLAYS) == 0 &&
+      ((v3d.overlay.flag & V3D_OVERLAY_HIDE_TEXT) == 0 ||
+       (v3d.overlay.flag & (V3D_OVERLAY_STATS | V3D_OVERLAY_PERFORMANCE))))
+  {
+    return true;
+  }
+  /* The minimal view axis' letters. */
+  return (v3d.gizmo_flag & (V3D_GIZMO_HIDE | V3D_GIZMO_HIDE_NAVIGATE)) == 0 &&
+         U.mini_axis_type == USER_MINI_AXIS_TYPE_MINIMAL;
 }
 
 /**
- * Before the frame's pass: the statistics' glyphs into the font's texture. A glyph drawn for the
- * first time (or after the font's glyph texture grew) is uploaded when the text is drawn, with a
- * blit that ends the GPU's render pass (Metal); inside the frame's pass that would end it with its
- * attachments in tile memory only (memoryless). So the same text is drawn first into a 4x4 target
- * outside any pass: its uploads happen there, and the frame's draw finds every glyph in place.
- * Also computes the statistics if they were cleared. One tiny pass per frame with statistics on.
+ * Before the frame's pass (#draw::sharit_frame::pre_pass_draw_set: inside the draw, so the
+ * engines' info lines can be read, and outside any render pass): the region's glyphs into the
+ * font's texture. A glyph drawn for the first time (or after the font's glyph texture grew) is
+ * uploaded when the text is drawn, with a blit that ends the GPU's render pass (Metal); inside the
+ * frame's pass that would end it with its attachments in tile memory only (memoryless). So the
+ * same text is drawn first into a 4x4 target: its uploads happen there, and the frame's draw finds
+ * every glyph in place. Also computes the statistics if they were cleared. One tiny pass per frame
+ * while any text can show.
  */
 static void frame_region_info_warm()
 {
+  if (g_frame.C == nullptr) {
+    return;
+  }
   View3D *v3d = CTX_wm_view3d(g_frame.C);
-  if (v3d == nullptr || (v3d->flag2 & V3D_HIDE_OVERLAYS) ||
-      (v3d->overlay.flag & V3D_OVERLAY_STATS) == 0 ||
+  if (v3d == nullptr || !frame_region_text_wanted(*v3d) ||
       ed::sharit::view3d_info_native_takes(g_frame.region))
   {
     return;
@@ -455,8 +455,8 @@ static void frame_region_info_warm()
 /**
  * Blender's paint cursors in SHARiT's frame: called by the sculpt renderer inside the frame's
  * pass (`draw::sharit_frame::paint_cursor_draw_set`), in window space as the window's draw has
- * them after the regions (the renderer flips Y for the drawable). The region's statistics first
- * (#frame_region_info), as Blender's path draws them with the region, before the cursors.
+ * them after the regions (the renderer flips Y for the drawable). The region's text first
+ * (#frame_region_info), as Blender's path draws it with the region, before the cursors.
  */
 static void frame_paint_cursors()
 {
@@ -507,7 +507,7 @@ void wm_sharit_frame_window_tag_full_redraw(wmWindow *win)
 static void frame_untag_others(wmWindow *win, const ARegion *drawn)
 {
   bScreen *screen = WM_window_get_active_screen(win);
-  if (screen == nullptr || GPU_ios_dev_switch("sharit_frame_untag_off_")) {
+  if (screen == nullptr || SHARIT_DEV_SWITCH("sharit_frame_untag_off_")) {
     return;
   }
   bool dropped = false;
@@ -595,7 +595,7 @@ static void frame_input_begin()
 {
   if (g_last_sharit_window == nullptr || g_last_sharit_region == nullptr ||
       BLI_time_now_seconds() - g_last_sharit_frame_time < 1.0 ||
-      draw::sharit_frame::bench_get() || GPU_ios_dev_switch("sharit_frame_wake_off_"))
+      draw::sharit_frame::bench_get() || SHARIT_DEV_SWITCH("sharit_frame_wake_off_"))
   {
     return;
   }
@@ -636,7 +636,7 @@ static bool frame_draw(bContext *C, wmWindow *win, const ARegion *bench_region)
 {
   ScrArea *area = nullptr;
   ARegion *region = nullptr;
-  g_trace = GPU_ios_dev_switch("sharit_frame_trace_");
+  g_trace = SHARIT_DEV_SWITCH("sharit_frame_trace_");
   frame_trace(bench_region ? "frame start (bench region)" : "frame start");
   const char *reason = window_refusal(C, win, &area, &region);
   if (bench_region && reason == nullptr && region != bench_region) {
@@ -676,7 +676,7 @@ static bool frame_draw(bContext *C, wmWindow *win, const ARegion *bench_region)
     /* Touch: the info text Blender's path would have written, read for the native readouts
      * (nothing drawn; their own update when it changed). */
     ED_view3d_region_info_native(C, region);
-    frame_region_info_warm();
+    draw::sharit_frame::pre_pass_draw_set(frame_region_info_warm);
     draw::sharit_frame::paint_cursor_draw_set(frame_paint_cursors);
     draw::sharit_frame::region_set(region);
     frame_trace("draw region");
@@ -684,6 +684,7 @@ static bool frame_draw(bContext *C, wmWindow *win, const ARegion *bench_region)
     frame_trace("region drawn");
     draw::sharit_frame::region_set(nullptr);
     draw::sharit_frame::paint_cursor_draw_set(nullptr);
+    draw::sharit_frame::pre_pass_draw_set(nullptr);
     g_frame = {};
     CTX_wm_region_set(C, nullptr);
     CTX_wm_area_set(C, nullptr);
@@ -696,7 +697,7 @@ static bool frame_draw(bContext *C, wmWindow *win, const ARegion *bench_region)
        * image of the same shape, the copy a partial frame's kept image would pay each frame.
        * Bench mode only (the drawable may be framebuffer-only: no copies from it). */
       static gpu::Texture *copy_test = nullptr;
-      if (bench && GPU_ios_dev_switch("sharit_frame_copy_test_")) {
+      if (bench && SHARIT_DEV_SWITCH("sharit_frame_copy_test_")) {
         if (copy_test && (GPU_texture_width(copy_test) != GPU_texture_width(target) ||
                           GPU_texture_height(copy_test) != GPU_texture_height(target)))
         {

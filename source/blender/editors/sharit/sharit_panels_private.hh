@@ -121,6 +121,8 @@ struct LiveRow {
 /** The Blender panel a section's rows belong to (an `each` section's parent). */
 - (std::string)panelIdFor:(const std::string &)section_id;
 - (void)refreshWithContext:(bContext *)C;
+/** While it is the open popover's content: the popover as tall as the rows (-=S=- 12-06). */
+- (void)sk_fitPopoverAnimated:(BOOL)animated;
 /** A rows host (#panel_rows_view): the node its `node` and `tree` roots are, no background and no
  * scrolling of its own (the view that holds it sizes it by #sk_rowsHeight). */
 - (void)sk_setRowsNode:(const PointerRNA &)node;

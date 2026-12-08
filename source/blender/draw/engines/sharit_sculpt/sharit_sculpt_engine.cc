@@ -84,7 +84,7 @@
 #include "sharit_sculpt_engine.h" /* Own include. */
 
 #ifdef WITH_APPLE_CROSSPLATFORM
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
+#include "BLI_sharit_dev_switch.hh"
 #endif
 
 namespace blender::draw::sharit_sculpt {
@@ -173,7 +173,7 @@ struct ViewFilter {
         object_type_exclude(v3d.object_type_exclude_viewport)
   {
 #ifdef WITH_APPLE_CROSSPLATFORM
-    count_hidden = GPU_ios_dev_switch("sharit_sculpt_scene_hidden_off_");
+    count_hidden = SHARIT_DEV_SWITCH("sharit_sculpt_scene_hidden_off_");
 #endif
   }
   bool operator==(const ViewFilter &other) const = default;
@@ -339,7 +339,7 @@ static bool wire_shaders_ok();
 static bool wires_in_pass(const WantedInputs &in)
 {
 #ifdef WITH_APPLE_CROSSPLATFORM
-  if (GPU_ios_dev_switch("sharit_sculpt_wires_off_")) {
+  if (SHARIT_DEV_SWITCH("sharit_sculpt_wires_off_")) {
     return false;
   }
 #endif
@@ -358,7 +358,7 @@ static bool wires_in_pass(const WantedInputs &in)
    * Blender's on the device; the fix lands as its own patch). `sharit_sculpt_wires_color_on_`
    * "on" draws them in the pass. */
   if (in.v3d->shading.wire_color_type != V3D_SHADING_SINGLE_COLOR &&
-      !GPU_ios_dev_switch("sharit_sculpt_wires_color_on_"))
+      !SHARIT_DEV_SWITCH("sharit_sculpt_wires_color_on_"))
   {
     return false;
   }
@@ -388,14 +388,14 @@ static bool wires_in_pass(const WantedInputs &in)
   if (tree->type() == bke::pbvh::Type::BMesh) {
 #ifdef WITH_APPLE_CROSSPLATFORM
     /* Dynamic topology: control `sharit_sculpt_wires_dyntopo_off_`. */
-    return !GPU_ios_dev_switch("sharit_sculpt_wires_dyntopo_off_");
+    return !SHARIT_DEV_SWITCH("sharit_sculpt_wires_dyntopo_off_");
 #else
     return true;
 #endif
   }
 #ifdef WITH_APPLE_CROSSPLATFORM
   /* Dense meshes: control `sharit_sculpt_wires_dense_off_`. */
-  if (GPU_ios_dev_switch("sharit_sculpt_wires_dense_off_")) {
+  if (SHARIT_DEV_SWITCH("sharit_sculpt_wires_dense_off_")) {
     return false;
   }
 #endif
@@ -406,12 +406,12 @@ static bool wires_in_pass(const WantedInputs &in)
     return true;
   }
 #ifdef WITH_APPLE_CROSSPLATFORM
-  /* Triangles or n-gons: each triangle's face-edge bits. Off by default (the master, 11-23): the
-   * lines come out a touch lighter than Blender's, just past the near-difference gate (0.137%
-   * against 0.121% on the test's mixed mesh, no edge missing); the user decides between loosening
-   * that gate and keeping these meshes on Blender's path (`QUESTIONS_FOR_USER.md`).
-   * `sharit_sculpt_wires_mask_on_` "on" draws them in the pass. */
-  return GPU_ios_dev_switch("sharit_sculpt_wires_mask_on_");
+  /* Triangles or n-gons: each triangle's face-edge bits. Their lines come out a touch lighter than
+   * Blender's (no edge missing): the user's answer to the 11-23 question, 12-06 (plan decision
+   * 39, "for this lets always go with faster!"), draws them in the pass, the wires' check at 12%
+   * of their own change for these meshes (10% for multires and quads;
+   * `test_sculpt_wires.py`). */
+  return true;
 #else
   return false;
 #endif
@@ -423,7 +423,7 @@ static const char *engine_refusal(const WantedInputs &in)
 #ifdef WITH_APPLE_CROSSPLATFORM
   /* On by default in SHARiT's interface (F1); `Documents/sharit_sculpt_engine_off_<n>` "on" is
    * the control (Workbench). */
-  if (GPU_ios_dev_switch("sharit_sculpt_engine_off_")) {
+  if (SHARIT_DEV_SWITCH("sharit_sculpt_engine_off_")) {
     return "engine switched off";
   }
 #else
@@ -543,7 +543,7 @@ const char *engine_refusal_for_view(const Depsgraph *depsgraph,
 static bool tints_off()
 {
 #ifdef WITH_APPLE_CROSSPLATFORM
-  return GPU_ios_dev_switch("sharit_sculpt_tints_off_");
+  return SHARIT_DEV_SWITCH("sharit_sculpt_tints_off_");
 #else
   return true;
 #endif
@@ -556,7 +556,7 @@ static bool tints_off()
 static bool tints_proof()
 {
 #ifdef WITH_APPLE_CROSSPLATFORM
-  return GPU_ios_dev_switch("sharit_sculpt_tints_proof_");
+  return SHARIT_DEV_SWITCH("sharit_sculpt_tints_proof_");
 #else
   return false;
 #endif
@@ -823,7 +823,7 @@ class Instance : public DrawEngine {
 
   StringRefNull name_get() final
   {
-    return "SHARiT Sculpt";
+    return "-=S=- Sculpt";
   }
 
   void init() final
@@ -869,10 +869,10 @@ class Instance : public DrawEngine {
      * `sharit_sculpt_msaa8_` (8x) are for measuring. */
     int wanted = 4;
 #ifdef WITH_APPLE_CROSSPLATFORM
-    if (GPU_ios_dev_switch("sharit_sculpt_msaa_off_")) {
+    if (SHARIT_DEV_SWITCH("sharit_sculpt_msaa_off_")) {
       wanted = 1;
     }
-    else if (GPU_ios_dev_switch("sharit_sculpt_msaa8_")) {
+    else if (SHARIT_DEV_SWITCH("sharit_sculpt_msaa8_")) {
       wanted = 8;
     }
 #endif
@@ -905,10 +905,10 @@ class Instance : public DrawEngine {
     frame_settle_requested_ = false;
 #ifdef WITH_APPLE_CROSSPLATFORM
     /* `sharit_sculpt_msaa_always_`: moving frames anti-aliased too (for measuring). */
-    if (moving && msaa_samples_ > 1 && !GPU_ios_dev_switch("sharit_sculpt_msaa_always_")) {
+    if (moving && msaa_samples_ > 1 && !SHARIT_DEV_SWITCH("sharit_sculpt_msaa_always_")) {
       frame_msaa_ = 1;
       /* `sharit_sculpt_settle_off_`: no settle frame (for testing that the check can fail). */
-      if (!GPU_ios_dev_switch("sharit_sculpt_settle_off_")) {
+      if (!SHARIT_DEV_SWITCH("sharit_sculpt_settle_off_")) {
         DRW_viewport_request_redraw();
         frame_settle_requested_ = true;
       }
@@ -999,7 +999,7 @@ class Instance : public DrawEngine {
       }
 #ifdef WITH_APPLE_CROSSPLATFORM
       /* Measurement only: see the shader's `flat_test`. */
-      surface_sub_->push_constant("flat_test", GPU_ios_dev_switch("sharit_sculpt_flat_test_"));
+      surface_sub_->push_constant("flat_test", SHARIT_DEV_SWITCH("sharit_sculpt_flat_test_"));
 #else
       surface_sub_->push_constant("flat_test", false);
 #endif
@@ -1356,7 +1356,7 @@ class Instance : public DrawEngine {
      * frame after is drawn at full detail again. */
     const RegionView3D *rv3d = draw_ctx_->rv3d;
     const bool navigating = rv3d && ((rv3d->rflag & RV3D_NAVIGATING) ||
-                                     GPU_ios_dev_switch("force_navigating_") ||
+                                     SHARIT_DEV_SWITCH("force_navigating_") ||
                                      sharit_view_motion_moved(rv3d));
     const int state[11] = {frame_bg_type_,
                            int(navigating),
@@ -1436,7 +1436,7 @@ class Instance : public DrawEngine {
     const int2 size(GPU_texture_width(frame_target_), GPU_texture_height(frame_target_));
     const bool log = sharit_frame::damage_log_enabled();
     const char *off = nullptr;
-    if (GPU_ios_dev_switch("sharit_frame_keep_off_")) {
+    if (SHARIT_DEV_SWITCH("sharit_frame_keep_off_")) {
       off = "direct (the kept image is switched off)";
     }
     else if (obact == nullptr || rv3d == nullptr || v3d == nullptr) {
@@ -1520,7 +1520,7 @@ class Instance : public DrawEngine {
       /* A multisampled pass resolves every pixel: no partial frames with MSAA. */
       plan = "scene into the kept image (rectangle, with MSAA)";
     }
-    else if (GPU_ios_dev_switch("sharit_frame_whole_")) {
+    else if (SHARIT_DEV_SWITCH("sharit_frame_whole_")) {
       plan = "scene into the kept image (rectangle: partial frames are switched off)";
     }
     else if (double(BLI_rcti_size_x(&damage.rect)) * double(BLI_rcti_size_y(&damage.rect)) >
@@ -1829,7 +1829,7 @@ class Instance : public DrawEngine {
     /* F3 measurement (test only, `sharit_frame_load_test_`): at 1x, load the target's contents
      * instead of clearing them, the load a partial frame into a kept image would pay. */
     const bool load_test = samples == 1 &&
-                           (rect != nullptr || GPU_ios_dev_switch("sharit_frame_load_test_"));
+                           (rect != nullptr || SHARIT_DEV_SWITCH("sharit_frame_load_test_"));
     const GPULoadStore load_store[4] = {
         {GPU_LOADACTION_CLEAR, GPU_STOREACTION_DONT_CARE, {1.0, 0.0, 0.0, 0.0}},
         {load_test ? GPU_LOADACTION_LOAD : GPU_LOADACTION_CLEAR,
@@ -1941,6 +1941,10 @@ class Instance : public DrawEngine {
       sharit_frame::engine_refusal_set("display transform isn't the sRGB curve");
       keep_valid_ = false;
       return;
+    }
+    /* Before any pass of the frame's (the region's text: its glyph uploads, #pre_pass_draw_set). */
+    if (sharit_frame::PaintCursorDrawFn pre_pass = sharit_frame::pre_pass_draw_get()) {
+      pre_pass();
     }
     const int samples = frame_msaa_;
     switch (frame_mode_) {

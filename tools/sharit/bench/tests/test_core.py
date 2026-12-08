@@ -5,6 +5,7 @@
 """The core flows of Touch, each done by touch and read back from Blender."""
 
 import time
+import prefs_steps as prefs
 
 LOCATION = "result = [round(v, 4) for v in bpy.context.object.location]"
 MODE = "result = bpy.context.mode"
@@ -101,6 +102,19 @@ def test_the_add_menu_adds_a_mesh(b):
     b.wait_until(lambda: b.py(OBJECTS) == ["Cube"], what="Undo removing the sphere")
 
 
+def _header_step(b, step, timeout=10.0):
+    """One step of the app's header request (`sharit_touch_layout_check.mm`): its answer."""
+    import os
+    answer = os.path.join(b.run, "touch_header.txt")
+    b._remove(answer)
+    b._write(os.path.join(b.docs, "touch_header_request"), "bench|" + step)
+    b._wait_file(answer, timeout, "the answer to %r" % step)
+    time.sleep(0.1)
+    with open(answer) as f:
+        line = f.read().strip().split("\n")[-1]
+    return line.split(" " + step + ": ", 1)[-1]
+
+
 def test_the_object_menu_deletes(b):
     b.tap(b.one(text="View, Select, Add, Object", cls="SKButton"))
     b.tap(_menu_row(b, "Object"))
@@ -108,6 +122,18 @@ def test_the_object_menu_deletes(b):
     # (Object's menu is shown beside the first: a long menu, Delete is further down.)
     menu = b.one(cls="UITableView", inside=b.one(ident="menu.submenu"))
     b.tap(b.scroll_to(menu, text="Delete", cls="SKOverlayRowCell"))
+    # Blender's own header menu runs Delete with invoke, and `object.delete`'s invoke asks first
+    # ("Delete selected objects?": its `confirm` is on by default, `object_add.cc`); since
+    # 12-05 the window bar's menus run their rows as Blender's header does. The question is
+    # Touch's native one (`sharit_dialogs.mm`, an action sheet; decision 40: nothing
+    # Blender-looking). On the Mac UIKit shows an action sheet outside the app's views, where
+    # the bench's touches cannot go (as a system menu, `bench.system_menu`): what it asks is read
+    # and its Delete pressed through the app's own action (`dialog:read`, `dialog:ok`).
+    b.wait_until(lambda: "Delete selected objects?" in _header_step(b, "dialog:read"), timeout=5.0,
+                 what="the native question 'Delete selected objects?'")
+    assert b.py(OBJECTS) == ["Cube"], "deleted before the question was answered"
+    # (Its Delete is the question's OK, `WM_operator_confirm_ex`: `dialog:ok` presses it.)
+    assert _header_step(b, "dialog:ok") == "pressed"
     b.wait_until(lambda: b.py(OBJECTS) == [], what="the cube going")
     b.tap(b.one(text="Undo", cls="SKButton"))
     b.wait_until(lambda: b.py(OBJECTS) == ["Cube"], what="Undo bringing the cube back")
@@ -150,10 +176,8 @@ def test_save_writes_the_file(b):
 
 
 def test_preferences_open_and_close(b):
-    b.tap(b.one(text="Preferences", cls="SKButton"))
-    done = b.wait_for(text="Done", cls="UIButton")
-    b.tap(done)
-    b.wait_gone(text="Done", cls="UIButton")
+    prefs.open_native(b)  # (Touch's native Preferences, -=S=- 12-06.)
+    prefs.close_native(b)
     assert b.py("result = bpy.context.preferences.view.interface_style") == "TOUCH"
 
 
@@ -172,9 +196,8 @@ def test_preferences_close_while_the_main_view_is_paused(b):
         assert b.py(tb._METAL_VIEW + "result = _paused()") is False
         b.py(tb._METAL_VIEW + "_paused(True)")
         for _ in range(6):
-            b.tap(b.one(text="Preferences", cls="SKButton"))
-            b.tap(b.wait_for(text="Done", cls="UIButton"))
-            b.wait_gone(text="Done", cls="UIButton")
+            prefs.open_blender(b, "Add-ons")  # (Blender's own window: what this is about.)
+            prefs.close_blender(b)
             time.sleep(0.5)
             assert b.py("result = 1", timeout=20.0) == 1, "the app stopped answering"
         b.py(tb._METAL_VIEW + "_paused(False)", timeout=30.0)
@@ -189,7 +212,12 @@ def test_preferences_close_while_the_main_view_is_paused(b):
 def test_a_tap_outside_search_cancels_it(b):
     """Search open, a tap on the empty 3D view: the list goes and nothing is run (in Blender a
     click outside a search cancels it). It ran the row Blender had active: an Armature was added."""
-    b.tap(b.one(text="Search", cls="SKButton"))
+    # (Opened as its key opens it: no Search button in Touch since 12-06.)
+    b.py("_w = bpy.context.window\n"
+         "_a = max((a for a in _w.screen.areas if a.type == 'VIEW_3D'), key=lambda a: a.width * a.height)\n"
+         "_r = [r for r in _a.regions if r.type == 'WINDOW'][0]\n"
+         "with bpy.context.temp_override(window=_w, area=_a, region=_r):\n"
+         "    bpy.ops.wm.search_menu('INVOKE_DEFAULT')\n")
     b.wait_for(cls="SHSearchListView")
     b.tap(b.view3d_point(0.3, 0.8))
     b.wait_gone(cls="SHSearchListView")

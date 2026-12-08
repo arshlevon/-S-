@@ -46,6 +46,7 @@
 #include "BLI_rect.hh"
 #include "BLI_listbase.hh"
 #include "BLI_listbase_iterator.hh"
+#include "BLI_sharit_dev_switch.hh"
 #include "BLI_utildefines.hh"
 
 #include "DNA_collection_types.h"
@@ -106,8 +107,6 @@
 #if !__has_feature(objc_arc)
 #  error "sharit_outliner.mm must be compiled with -fobjc-arc"
 #endif
-
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
 
 using namespace blender;
 using namespace blender::ed::outliner;
@@ -492,7 +491,13 @@ static NSString *ns(const std::string &s)
   for (SKToggleButton *c in _columns) {
     c.frame = CGRectMake(self.bounds.size.width - 4.0 - c.tag * slot_w, 0.0, slot_w, h);
   }
-  const CGFloat eye_w = (_hasEye ? MAX(h, 32.0) : 0.0) + _rightColumns * slot_w;
+  /* (editors, 12-06) A large eye (#eyeScale): its glyph scaled, its column wide enough for it. */
+  const CGFloat eye_col = _eyeScale > 0.0 ? MAX(MAX(h, 44.0), icon * _eyeScale + 20.0) :
+                                            MAX(h, 32.0);
+  if (_eye.iconScale != (_eyeScale > 0.0 ? _eyeScale : 0.0)) {
+    _eye.iconScale = _eyeScale > 0.0 ? _eyeScale : 0.0;
+  }
+  const CGFloat eye_w = (_hasEye ? eye_col : 0.0) + _rightColumns * slot_w;
   _eye.hidden = !_hasEye;
   _eye.frame = CGRectMake(self.bounds.size.width - eye_w - 4.0, 0.0, eye_w, h);
   /* The users column: the toggle, then its count (Blender's indicator on the toggle). */
@@ -1868,7 +1873,7 @@ bool blender::ed::sharit::outliner_switch_on()
 {
   if (@available(iOS 26.0, *)) {
     /* Native by default in Classic Touch's frame; elsewhere only by the development switch. */
-    return frame_active() || GPU_ios_dev_switch("sharit_outliner_");
+    return frame_active() || SHARIT_DEV_SWITCH("sharit_outliner_");
   }
   return false;
 }
@@ -1940,7 +1945,7 @@ static std::string outliner_dev_popup(bContext *C)
 
 static void outliner_dev_requests(bContext *C, SHOutlinerHost *host)
 {
-  if (!GPU_ios_dev_switch("sharit_outliner_log_")) {
+  if (!SHARIT_DEV_SWITCH("sharit_outliner_log_")) {
     return;
   }
   const std::string path = documents_dir() + "/sharit_outliner_request";

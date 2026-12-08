@@ -137,6 +137,16 @@ if(APPLE)
         add_definitions(-DWITH_SHARIT_APPLE_PAY_BENCH)
       endif()
     endif()
+    # SHARiT (F6, on or out): the development switches (`Documents/<prefix><n>` files), the
+    # self-tests and the test bench's hooks are in bench builds only. ON (the default) keeps them,
+    # as every build had them before; the iPad app is configured OFF, which defines
+    # WITH_SHARIT_IPAD: no switch reads a file there, and the bench-only files are left out
+    # (`source/blender/editors/sharit/CMakeLists.txt`, `BLI_sharit_dev_switch.hh`). (The define
+    # names the iPad build, so the bench builds' flags don't change.)
+    option(WITH_SHARIT_BENCH "SHARiT: development switches, self-tests and test bench hooks (off for the iPad app)" ON)
+    if(NOT WITH_SHARIT_BENCH)
+      add_definitions(-DWITH_SHARIT_IPAD)
+    endif()
   else()
     message(STATUS "Building for native platform target: ${APPLE_TARGET_DEVICE}, CMAKE_SYSTEM_NAME:${CMAKE_SYSTEM_NAME}")
   endif()
@@ -447,6 +457,12 @@ mark_as_advanced(WITH_HEADLESS)
 option(WITH_QUADRIFLOW "Build with QuadriFlow remesher support" ON)
 
 option(WITH_AUDASPACE "Build with Audaspace (base Blender audio library)" ON)
+if(WITH_APPLE_CROSSPLATFORM)
+  # -=S=-: sound on the iPad (plan decision 36). Forced on here, before anything reads it (NumPy,
+  # the audio devices' options, Audaspace's include folders), so one configure pass is right;
+  # folders whose cache still has it off from older trees get it on.
+  set(WITH_AUDASPACE ON CACHE BOOL "Build with Audaspace (base Blender audio library)" FORCE)
+endif()
 option(WITH_SYSTEM_AUDASPACE "Build with external Audaspace library installed on the system" OFF)
 option(WITH_RUBBERBAND "\
 Build with Rubber Band for audio time-stretching and pitch-scaling (used by Audaspace)"

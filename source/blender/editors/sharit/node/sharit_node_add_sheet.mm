@@ -60,13 +60,13 @@
 
 #include "interface_intern.hh"
 
+#include "BLI_sharit_dev_switch.hh"
 #include "../sharit_door.hh"
 #include "../sharit_internal.hh" /* documents_dir. */
 #include "sharit_node_intern.hh"
 
 #import "SKItems.h"
 
-extern "C" bool GPU_ios_dev_switch(const char *name);
 
 using namespace blender;
 
@@ -824,7 +824,7 @@ void node_add_sheet_open(bContext &C)
  * pixels), "close", "state". */
 void node_add_sheet_dev_requests()
 {
-  if (!GPU_ios_dev_switch("sharit_nodes_log_")) {
+  if (!SHARIT_DEV_SWITCH("sharit_nodes_log_")) {
     return;
   }
   const std::string path = documents_dir() + "/sharit_addsheet_request";

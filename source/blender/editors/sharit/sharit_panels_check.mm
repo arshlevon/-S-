@@ -171,7 +171,6 @@
 #  error "sharit_panels_check.mm must be compiled with -fobjc-arc"
 #endif
 
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
 extern "C" void GHOST_iosHaptic(int kind);
 extern "C" void GHOST_iosHapticSetPoint(void *view, double x, double y);
 extern "C" void GHOST_iosPerfWake();

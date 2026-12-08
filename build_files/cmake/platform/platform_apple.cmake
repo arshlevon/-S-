@@ -26,7 +26,9 @@ endfunction()
 # Apple cross-platform device build config
 if(WITH_APPLE_CROSSPLATFORM)
   # Disable modules with no planned/required support on iOS.
-  set(WITH_USD OFF CACHE BOOL "Disable until we fix issue with release build" FORCE)
+  # -=S=-: USD import and export on Pixar's OpenUSD (plan decision 36, SHARiT_USD_PLAN.md).
+  # Blender switched it off here ("Disable until we fix issue with release build").
+  set(WITH_USD ON CACHE BOOL "USD import and export (Pixar's OpenUSD)" FORCE)
   set(NO_PLATFORM_SUPPORT_MSG "Auto disabled as APPLE_TARGET_DEVICE=ios")
   set(WITH_VULKAN_BACKEND  OFF CACHE BOOL ${NO_PLATFORM_SUPPORT_MSG} FORCE)
   set(WITH_OPENGL_BACKEND  OFF CACHE BOOL ${NO_PLATFORM_SUPPORT_MSG} FORCE)
@@ -35,9 +37,9 @@ if(WITH_APPLE_CROSSPLATFORM)
   set(WITH_PYTHON_MODULE OFF CACHE BOOL ${NO_PLATFORM_SUPPORT_MSG} FORCE)
   # Disable these modules for now
   set(WITH_PYTHON_INSTALL_ZSTANDARD OFF CACHE BOOL "Disable until iOS build supports SSL" FORCE)
-  # Disable Audaspace as it had dependencies on CoreAudio components which do not exist on iOS
-  # (like AudioToolbox/CoreAudioClock.h)
-  set(WITH_AUDASPACE OFF CACHE BOOL "Auto disabled due to lack of specific CoreAudio support on iOS" FORCE)
+  # -=S=-: sound (plan decision 36). Audaspace is on (forced in the root CMakeLists.txt, next to
+  # its option, before anything reads it); it plays through its CoreAudio device, which on
+  # iPadOS uses the RemoteIO unit and an AVAudioSession instead of the Mac's CoreAudioClock.h.
   # Temp: Disabled pending compilation of HgI/Hydra Storm for Metal on iOS.
   #       (Set DPXR_ENABLE_METAL_SUPPORT=ON in usd.cmake for WITH_APPLE_CROSSPLATFORM platform)
   set(WITH_HYDRA  OFF CACHE BOOL "Auto disabled due to lack of HgI/Hydra Storm for Metal on iOS" FORCE)
@@ -353,7 +355,7 @@ string(APPEND PLATFORM_CFLAGS " -pipe -funsigned-char -fno-strict-aliasing -ffp-
 if(WITH_APPLE_CROSSPLATFORM)
   # Link different frameworks for iOS
   set(PLATFORM_LINKFLAGS
-    "-fexceptions -framework CoreServices -framework Foundation -framework IOKit -framework UIKit -framework AudioToolbox -framework CoreAudio -framework Metal -framework MetalKit -framework QuartzCore -framework ImageIO -framework GameController -framework CoreBluetooth -framework CoreGraphics -framework CoreText -framework UniformTypeIdentifiers"
+    "-fexceptions -framework CoreServices -framework Foundation -framework IOKit -framework UIKit -framework AudioToolbox -framework AVFAudio -framework CoreAudio -framework Metal -framework MetalKit -framework QuartzCore -framework ImageIO -framework GameController -framework CoreBluetooth -framework CoreGraphics -framework CoreText -framework UniformTypeIdentifiers"
   )
 else()
   set(PLATFORM_LINKFLAGS "\

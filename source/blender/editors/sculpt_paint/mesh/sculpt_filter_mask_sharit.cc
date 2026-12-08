@@ -33,7 +33,7 @@
 #include "sculpt_smooth.hh"
 #include "sculpt_undo.hh"
 
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
+#include "BLI_sharit_dev_switch.hh"
 
 namespace blender::ed::sculpt_paint::mask::sharit {
 
@@ -121,7 +121,7 @@ bool filter_mesh(const Depsgraph &depsgraph,
                  const int filter_type,
                  const int iterations)
 {
-  if (!ELEM(filter_type, 0, 1, 2, 3) || GPU_ios_dev_switch("mask_filter_cache_off_")) {
+  if (!ELEM(filter_type, 0, 1, 2, 3) || SHARIT_DEV_SWITCH("mask_filter_cache_off_")) {
     return false;
   }
   bke::pbvh::Tree &pbvh = *bke::object::pbvh_get(object);

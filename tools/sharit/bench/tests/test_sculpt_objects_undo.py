@@ -29,6 +29,7 @@ def _stroked(b, fresh=False):
         b.quit()
         b.launch()
         b.reset(s.SHARIT)
+    s.object_start(b)
     b.py(p.SCENE)
     s.ball(b)
     s.sculpt_mode(b)

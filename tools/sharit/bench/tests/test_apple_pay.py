@@ -5,7 +5,7 @@
 """Preferences > Donate's Apple Pay way (compiled only with WITH_SHARIT_APPLE_PAY).
 
 From the sources:
-- `space_userpref.py`, `USERPREF_PT_donate`: the row "Donate with Apple Pay..." shows only when
+- `space_userpref.py`, `USERPREF_PT_donate`: the row "Buy Me Coffee with Apple Pay..." (the words: `BLI_sharit_support.hh`, 12-07) shows only when
   `bpy.ops.sharit.donate_apple_pay.poll()` says yes; `sharit_apple_pay.mm`: that poll is
   `available()`: both config values set (`sharit_apple_pay_config.hh`) and PassKit's
   `+[PKPaymentAuthorizationController canMakePaymentsUsingNetworks:capabilities:]` yes.
@@ -31,9 +31,11 @@ import threading
 import time
 
 import bench
+import prefs_steps as prefs
 
 MERCHANT = "merchant.sharit.bench-test"
 SERVER = "https://donate.sharit-bench.invalid/donate"
+PAYEE = "BENCH TEST PAYEE"
 
 BUILT = ("try:\n"
          "    bpy.ops.sharit.donate_apple_pay.poll()\n"
@@ -47,9 +49,9 @@ REDRAW = ("for w in bpy.context.window_manager.windows:\n"
 SECTION = "result = bpy.context.preferences.active_section"
 
 
-def _stand_in(b, can_pay, merchant=MERCHANT, server=SERVER):
-    b.py("import _sharit_frame\n_sharit_frame.apple_pay_stand_in(%d, %r, %r)\n%s"
-         % (can_pay, merchant, server, REDRAW))
+def _stand_in(b, can_pay, merchant=MERCHANT, server=SERVER, payee=PAYEE):
+    b.py("import _sharit_frame\n_sharit_frame.apple_pay_stand_in(%d, %r, %r, %r)\n%s"
+         % (can_pay, merchant, server, payee, REDRAW))
 
 
 def _stand_in_off(b):
@@ -77,7 +79,7 @@ def _row(b):
 
 def _donate_button(b):
     found = [but for but in _buttons(b)
-             if but.get("op") == "wm.url_open" and but.get("text") == "Donate"]
+             if but.get("op") == "wm.url_open" and but.get("text") == "Buy Me Coffee"]
     return found[0] if found else None
 
 
@@ -87,16 +89,14 @@ def _tap(b, but):
 
 
 def _open_donate(b):
-    b.py("bpy.context.preferences.active_section = 'DONATE'\n")
-    b.tap(b.one(text="Preferences", cls="SKButton"))
-    b.wait_for(text="Done", cls="UIButton")
+    # (Blender's own panel, opened by script: native in the sheet since 12-07, its own test.)
+    prefs.open_blender_by_script(b, "DONATE")
     b.wait_until(lambda: _donate_button(b), timeout=6.0, what="the Donate panel")
     time.sleep(0.5)
 
 
 def _close(b):
-    b.tap(b.one(text="Done", cls="UIButton"))
-    b.wait_gone(text="Done", cls="UIButton")
+    prefs.close_blender(b)
 
 
 def _binary():
@@ -123,7 +123,7 @@ def test_without_the_option_nothing_of_apple_pay_is_in_the_app(b):
 
 
 def test_with_its_values_empty_the_apple_pay_row_is_hidden(b):
-    """The shipped config (merchant ID and server empty), no stand-in: no row."""
+    """The shipped config (merchant ID, server and payee empty), no stand-in: no row."""
     b.reset()
     if not b.py(BUILT):
         return  # (Nothing to show in a build without it; the test above covers that build.)
@@ -135,6 +135,26 @@ def test_with_its_values_empty_the_apple_pay_row_is_hidden(b):
         assert _row(b) is None, "an Apple Pay row with the config's values empty"
         _close(b)
     finally:
+        b.py("bpy.context.preferences.active_section = %r\n" % section)
+
+
+def test_with_the_payee_empty_the_apple_pay_row_is_hidden(b):
+    """The merchant ID and server set, the payee (the third setting) empty, and the device able
+    to pay: still no row, as the shipped config's empty payee must keep it hidden."""
+    b.reset()
+    if not b.py(STAND_INS):
+        return  # (Bench builds with the stand-ins only.)
+    section = b.py(SECTION)
+    try:
+        _stand_in(b, 1, payee="")
+        assert b.py("result = bpy.ops.sharit.donate_apple_pay.poll()") is False
+        _open_donate(b)
+        assert _row(b) is None, "an Apple Pay row with the payee empty"
+        _close(b)
+        _stand_in(b, 1)
+        assert b.py("result = bpy.ops.sharit.donate_apple_pay.poll()") is True
+    finally:
+        _stand_in_off(b)
         b.py("bpy.context.preferences.active_section = %r\n" % section)
 
 
@@ -186,7 +206,7 @@ def test_with_can_make_payments_stood_in_the_row_opens_the_sheet_with_apples_don
         # (Directly: the stack's spacing, no room for anything between.)
         assert by - (cy + ch) <= 24.0, "a gap of %.0f points before Apple's button" % (by - cy - ch)
         sheet = _sheet(b)
-        assert sheet["shown"] and sheet["button_type"] == "donate", sheet
+        assert sheet["shown"] and sheet["button_type"] == "tip", sheet
         assert sheet["cents"] == 1000 and sheet["button_enabled"], sheet
         # A preset: $25 (the third of the config's four, then Other).
         _tap_segment = lambda i, n: b.tap((cx + cw * (i + 0.5) / n, cy + ch / 2.0), settle=0.4)
@@ -198,7 +218,7 @@ def test_with_can_make_payments_stood_in_the_row_opens_the_sheet_with_apples_don
         assert request["country"] == "US" and request["currency"] == "USD", request
         assert set(request["networks"]) == {"Visa", "MasterCard", "AmEx", "Discover"}, request
         assert request["three_d_secure"] is True, request
-        assert request["total"] == "25" and request["total_label"] == "Donation to SHARiT", request
+        assert request["total"] == "25" and request["total_label"] == "Coffee for " + PAYEE, request
         # A tap on Apple's button reaches it (PassKit then shows nothing on the Mac bench: no
         # entitlement; the real Apple Pay sheet is the user's own test).
         b.tap((bx + bw / 2.0, by + bh / 2.0), settle=1.0)

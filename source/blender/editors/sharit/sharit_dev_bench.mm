@@ -49,6 +49,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <dirent.h>
 #include <functional>
 #include <optional>
 #include <string>
@@ -86,9 +87,14 @@
  * the window's Pencil delegate hands them over, iPadOS's Pencil setting made up, and a made-up
  * game controller. */
 extern "C" bool GHOST_iosPencilBarrelSqueeze(CGPoint point, bool has_point, int phase);
+/* F7 step 4: the main loop stopped on purpose while idle, and its wake. */
+extern "C" bool GHOST_iosLoopAsleep();
+extern "C" void GHOST_iosPerfWake();
 extern "C" bool GHOST_iosPencilBarrelDoubleTap();
 extern "C" void GHOST_iosPencilSettingBench(int ignore);
 extern "C" void GHOST_iosBenchGamepadSet(int on, uint32_t buttons, const float axes[6]);
+extern "C" void GHOST_iosBenchGamepadPower(int power_info);
+extern "C" void GHOST_iosBenchGamepadBattery(float level, int state);
 /* The sculpt rail's Objects panel (`sharit_sculpt_objects.mm`): a held row shown and let go. */
 std::string sculpt_objects_dev_drop(const std::string &name, double x, double y, bool drop);
 
@@ -1304,6 +1310,10 @@ static void blender_ui_region(const wmWindow &win,
         WM_operator_py_idname(py_idname, but.optype->idname);
         b[@"op"] = @(py_idname);
       }
+      /* A menu button: the menu it opens (Desktop's Menus button and the S have no text). */
+      if (MenuType *mt = ui::button_menutype_get(&but)) {
+        b[@"menu"] = @(mt->idname);
+      }
       if (but.flag & ui::BUT_DISABLED) {
         b[@"disabled"] = @1;
       }
@@ -1408,6 +1418,15 @@ static void blender_ui_request_read(NSString *path)
     }
     for (ARegion &region : screen->regionbase) {
       blender_ui_region(*win, nullptr, region, bounds, scale, blocks);
+    }
+    /* The window's global areas: the top bar (Desktop's S and Menus) and the status bar. */
+    for (ScrArea &area : win->global_areas.areabase) {
+      if (area.global && (area.global->flag & GLOBAL_AREA_IS_HIDDEN)) {
+        continue;
+      }
+      for (ARegion &region : area.regionbase) {
+        blender_ui_region(*win, &area, region, bounds, scale, blocks);
+      }
     }
   }
   /* Blender's other windows (Preferences' panel, over the main one): their blocks too, framed
@@ -1544,8 +1563,9 @@ static void pencil_request_read(NSString *path)
 /**
  * `Documents/sharit_gamepad_request`: `id <token>`, then `off` (no made-up controller: the real
  * one, if any) or `pad <buttons> <lx> <ly> <rx> <ry> <lt> <rt>` (the #GHOST_TGamepadButton bits
- * held, the sticks -1..1 with up and right positive, the triggers 0..1). The state stays until
- * the next request. The answer, in `run/sharit_gamepad.txt`: `done <token>`.
+ * held, the sticks -1..1 with up and right positive, the triggers 0..1), and `power <byte>` its
+ * battery as a Switch 2 Joy-Con's "Power Info" byte (-1: none read; it stays across `pad`). The
+ * state stays until the next request. The answer, in `run/sharit_gamepad.txt`: `done <token>`.
  */
 static void gamepad_request_read(NSString *path)
 {
@@ -1566,6 +1586,16 @@ static void gamepad_request_read(NSString *path)
     }
     else if ([w[0] isEqualToString:@"off"]) {
       GHOST_iosBenchGamepadSet(0, 0, axes);
+      GHOST_iosBenchGamepadPower(-1);
+      GHOST_iosBenchGamepadBattery(-1.0f, -1);
+    }
+    else if ([w[0] isEqualToString:@"battery"] && w.count >= 3) {
+      /* A controller iPadOS knows: its battery level 0..1 (-1: it reports none) and state (-1
+       * unknown, 0 on battery, 1 charging, 2 full). */
+      GHOST_iosBenchGamepadBattery(w[1].floatValue, w[2].intValue);
+    }
+    else if ([w[0] isEqualToString:@"power"] && w.count >= 2) {
+      GHOST_iosBenchGamepadPower(w[1].intValue);
     }
     else if ([w[0] isEqualToString:@"pad"] && w.count >= 8) {
       for (int i = 0; i < 6; i++) {
@@ -1670,6 +1700,9 @@ static void mac_background_frames()
   if (g_driven_frame || g_loop_time == 0.0) {
     return; /* (Inside a frame of ours, a run loop turned; or the loop has not started yet.) */
   }
+  if (GHOST_iosLoopAsleep()) {
+    return; /* (Stopped on purpose, F7 step 4: not a stalled view.) */
+  }
   static bool driving = false;
   static int stale = 0;
   static uint64_t turns_at_start = 0;
@@ -1709,8 +1742,37 @@ static void mac_background_frames()
   g_driven_frame = false;
 }
 
+/** F7 step 4: while the main loop is stopped, a test's Python request (`Documents/run/*.py`, run
+ * by a turn of the loop) wakes it. (Touch scripts and the other requests are read here, on this
+ * timer, and their touches wake the loop themselves.) */
+static void wake_for_python_requests()
+{
+  static double next_look = 0.0;
+  const double now = CACurrentMediaTime();
+  if (now < next_look || !GHOST_iosLoopAsleep()) {
+    return;
+  }
+  next_look = now + 1.0 / 60.0;
+  const std::string dir = documents_dir() + "/run";
+  if (DIR *d = opendir(dir.c_str())) {
+    bool found = false;
+    while (dirent *entry = readdir(d)) {
+      const size_t n = strlen(entry->d_name);
+      if (entry->d_type == DT_REG && n > 3 && strcmp(entry->d_name + n - 3, ".py") == 0) {
+        found = true;
+        break;
+      }
+    }
+    closedir(d);
+    if (found) {
+      GHOST_iosPerfWake();
+    }
+  }
+}
+
 static void watcher_tick()
 {
+  wake_for_python_requests();
   if (g_recording) {
     g_last_request = CACurrentMediaTime();
     record_sample();

@@ -26,8 +26,10 @@
 #include "RNA_enum_types.hh"
 
 #include "UI_interface_icons.hh"
+#include "UI_resources.hh"
 
 #include "WM_sharit.hh"
+#include "BLI_sharit_dev_switch.hh"
 
 #import "SKGallery.h"
 #import "SKHaptics.h"
@@ -39,7 +41,6 @@
 #  error "wm_sharit_gallery.mm must be compiled with -fobjc-arc"
 #endif
 
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
 extern "C" void GHOST_iosHaptic(int kind);
 extern "C" void GHOST_iosHapticSetPoint(void *view, double x, double y);
 
@@ -68,15 +69,17 @@ static UIWindow *key_window()
   return nil;
 }
 
-/** Blender's icon by name, rasterized by Blender, as a template image. */
+/** Blender's icon by name, rasterized by Blender, as a template image; the S mark keeps its own
+ * orange (-=S=-). */
 static UIImage *blender_icon(NSString *name, CGFloat point_size)
 {
   int icon = 0;
   if (!RNA_enum_value_from_id(rna_enum_icon_items, name.UTF8String, &icon) || icon == 0) {
     return nil;
   }
+  const bool own_colors = icon == ICON_SHARIT_MARK;
   const CGFloat scale = 2.0; /* Every supported iPad draws two pixels per point. */
-  ImBuf *ibuf = ui::svg_icon_bitmap(uint(icon), float(point_size * scale), false);
+  ImBuf *ibuf = ui::svg_icon_bitmap(uint(icon), float(point_size * scale), own_colors);
   if (ibuf == nullptr || ibuf->byte_buffer.data == nullptr) {
     if (ibuf) {
       IMB_freeImBuf(ibuf);
@@ -107,18 +110,32 @@ static UIImage *blender_icon(NSString *name, CGFloat point_size)
   CGContextRelease(ctx);
   CGColorSpaceRelease(space);
   IMB_freeImBuf(ibuf);
-  return [image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+  return [image imageWithRenderingMode:own_colors ? UIImageRenderingModeAlwaysOriginal :
+                                                    UIImageRenderingModeAlwaysTemplate];
+}
+
+void WM_sharit_kit_icons(void)
+{
+  static bool done = false;
+  if (done) {
+    return;
+  }
+  done = true;
+  SKIcons.provider = ^UIImage *(NSString *name, CGFloat point_size) {
+    return blender_icon(name, point_size);
+  };
+  /* -=S=-: the name as written is said "S" (decision 35), wherever the kit takes a label from a
+   * title. */
+  SKSpokenNames.names = @{@"-=S=-" : @"S"};
 }
 
 void WM_sharit_kit_setup(void *uiwindow)
 {
   UIWindow *window = (__bridge UIWindow *)uiwindow;
   static bool done = false;
+  WM_sharit_kit_icons();
   if (!done) {
     done = true;
-    SKIcons.provider = ^UIImage *(NSString *name, CGFloat point_size) {
-      return blender_icon(name, point_size);
-    };
     /* One shared haptics helper for the whole app (plan, section L). */
     SKHaptics.handler = ^(SKHapticEvent event, UIView *view, CGPoint location) {
       int kind = 0;
@@ -182,7 +199,7 @@ static void gallery_close()
 void wm_sharit_gallery_tick()
 {
   if (@available(iOS 26.0, *)) {
-    const bool on = GPU_ios_dev_switch("sharit_gallery_");
+    const bool on = SHARIT_DEV_SWITCH("sharit_gallery_");
     if (!on) {
       g_closed = false;
       gallery_close();
@@ -214,7 +231,7 @@ void wm_sharit_gallery_tick()
     g_watch = [NSTimer scheduledTimerWithTimeInterval:1.0
                                               repeats:YES
                                                 block:^(NSTimer *timer) {
-                                                  if (!GPU_ios_dev_switch("sharit_gallery_")) {
+                                                  if (!SHARIT_DEV_SWITCH("sharit_gallery_")) {
                                                     g_closed = false;
                                                     gallery_close();
                                                   }

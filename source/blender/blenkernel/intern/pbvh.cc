@@ -60,7 +60,7 @@
 #include "pbvh_intern.hh"
 
 #ifdef WITH_APPLE_CROSSPLATFORM
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
+#include "BLI_sharit_dev_switch.hh"
 #endif
 
 namespace blender {
@@ -1355,6 +1355,8 @@ static void update_normals_mesh(Object &object_orig,
 void Tree::update_normals(Object &object_orig, Object &object_eval)
 {
   gpu_work_wait();
+  /* -=S=-: the normals are written in place too (drawn from directly, as the positions). */
+  direct_draw_wait();
   sculpt_timing::Scope timing(sculpt_timing::Normals);
   PRF_scope(ProfileCategory::Core);
   IndexMaskMemory memory;
@@ -1364,7 +1366,7 @@ void Tree::update_normals(Object &object_orig, Object &object_eval)
     case Type::Mesh: {
 #ifdef WITH_APPLE_CROSSPLATFORM
       /* SHARiT (development, `undo_time_log_`): the normals update (nodes, time). */
-      const bool time_log = GPU_ios_dev_switch("undo_time_log_");
+      const bool time_log = SHARIT_DEV_SWITCH("undo_time_log_");
       const double t0 = time_log ? BLI_time_now_seconds() : 0.0;
 #endif
       update_normals_mesh(object_orig, object_eval, this->nodes<MeshNode>(), nodes_to_update);
@@ -1596,7 +1598,7 @@ bool sculpt_debug_verify()
 #ifdef WITH_APPLE_CROSSPLATFORM
   /* The shared switch cache (watched folder, never read on the caller's thread, suffixes compared
    * as numbers), the same rule as the other switches. */
-  return GPU_ios_dev_switch("sculpt_verify_");
+  return SHARIT_DEV_SWITCH("sculpt_verify_");
 #endif
   /* Looked at again every few seconds (the switch can change while the app runs), on a
    * background thread: listing the Documents folder (hundreds of files on test devices) takes
@@ -1844,7 +1846,7 @@ void Tree::update_bounds_mesh(const Span<float3> vert_positions)
   }
   MutableSpan<MeshNode> nodes = this->nodes<MeshNode>();
 #ifdef WITH_APPLE_CROSSPLATFORM
-  const bool time_log = GPU_ios_dev_switch("undo_time_log_");
+  const bool time_log = SHARIT_DEV_SWITCH("undo_time_log_");
   const double t0 = time_log ? BLI_time_now_seconds() : 0.0;
 #endif
 #ifdef WITH_APPLE_CROSSPLATFORM
@@ -1942,7 +1944,7 @@ void Tree::update_bounds(const Depsgraph &depsgraph, const Object &object)
   PRF_scope(ProfileCategory::Core);
 #ifdef WITH_APPLE_CROSSPLATFORM
   /* SHARiT (development, `undo_time_log_`): the parts of a bounds update. */
-  const bool time_log = this->type() == Type::Mesh && GPU_ios_dev_switch("undo_time_log_");
+  const bool time_log = this->type() == Type::Mesh && SHARIT_DEV_SWITCH("undo_time_log_");
   const double t0 = time_log ? BLI_time_now_seconds() : 0.0;
   const int64_t dirty_num = time_log ? int64_t(bounds_dirty_.size()) : 0;
   int64_t dirty_set = 0;
@@ -2371,6 +2373,25 @@ void set_gpu_work_wait(void (*fn)(bool positions_will_change))
 void set_gpu_work_wait_mesh(void (*fn)(bool positions_will_change))
 {
   gpu_work_wait_mesh_fn = fn;
+}
+
+static double (*direct_draw_wait_fn)() = nullptr;
+
+void set_direct_draw_wait(double (*fn)())
+{
+  direct_draw_wait_fn = fn;
+}
+
+void direct_draw_wait()
+{
+  if (direct_draw_wait_fn == nullptr || SHARIT_DEV_SWITCH("direct_wait_off_")) {
+    return;
+  }
+  const double waited_ms = direct_draw_wait_fn();
+  if (waited_ms > 0.0 && sculpt_timing::enabled()) {
+    sculpt_timing::g_totals.direct_waits++;
+    sculpt_timing::g_totals.direct_wait_seconds += waited_ms / 1000.0;
+  }
 }
 
 void gpu_work_wait(const bool positions_will_change)
@@ -3419,7 +3440,8 @@ void report_if_requested()
               "n_stitch_ms=%.3f n_full_ms=%.3f n_calls=%lld gpu_exec_ms=%.3f gpu_calls=%lld "
               "gpu_wait_ms=%.3f gpu_start_lat_ms=%.3f gpu_end_lat_ms=%.3f node_search_ms=%.3f "
               "raycast_ms=%.3f area_setup_ms=%.3f gpu_gap_ms=%.3f gpu_gaps=%lld gpu_queued=%lld gpu_rays=%lld gpu_bounds_synced=%lld "
-              "area_exec_ms=%.3f area_wait_ms=%.3f area_reduce_ms=%.3f gpu_filters=%lld\n",
+              "area_exec_ms=%.3f area_wait_ms=%.3f area_reduce_ms=%.3f gpu_filters=%lld "
+              "direct_waits=%lld direct_wait_ms=%.3f\n",
               g_totals.seconds[Brush] * 1000.0,
               g_totals.seconds[Undo] * 1000.0,
               g_totals.seconds[Normals] * 1000.0,
@@ -3453,7 +3475,9 @@ void report_if_requested()
               g_totals.area_exec_seconds * 1000.0,
               g_totals.area_wait_seconds * 1000.0,
               g_totals.area_reduce_seconds * 1000.0,
-              (long long)g_totals.gpu_filter_steps);
+              (long long)g_totals.gpu_filter_steps,
+              (long long)g_totals.direct_waits,
+              g_totals.direct_wait_seconds * 1000.0);
       fclose(file);
     }
   }

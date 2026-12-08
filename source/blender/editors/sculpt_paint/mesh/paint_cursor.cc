@@ -38,7 +38,7 @@
 #  include "ED_screen.hh"
 #  include "engines/sharit_sculpt/sharit_frame.hh"
 
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
+#include "BLI_sharit_dev_switch.hh"
 #endif
 
 #include "PRF_profile.hh"
@@ -1066,7 +1066,7 @@ static void falloff_surface_draw(const PaintCursorContext &pcontext,
    * #mesh_cursor_inactive_draw); elsewhere the viewport's depth texture. */
   const bool in_frame = draw::sharit_frame::is_drawing(region);
   /* Development (`sharit_cursor_log_`): what the frame path sees, a line a draw. */
-  const bool log = GPU_ios_dev_switch("sharit_cursor_log_");
+  const bool log = SHARIT_DEV_SWITCH("sharit_cursor_log_");
   if (log) {
     char line[160];
     snprintf(line,
@@ -1154,7 +1154,7 @@ static void falloff_surface_draw(const PaintCursorContext &pcontext,
   GPU_shader_uniform_1f_array(shader, "falloff_lut", FALLOFF_LUT_SIZE, lut);
   if (in_frame) {
     GPU_shader_uniform_1i(
-        shader, "debug_depth", GPU_ios_dev_switch("sharit_cursor_depth_view_") ? 1 : 0);
+        shader, "debug_depth", SHARIT_DEV_SWITCH("sharit_cursor_depth_view_") ? 1 : 0);
   }
   if (depth) {
     GPU_texture_bind(depth, GPU_shader_get_sampler_binding(shader, "depth_tx"));
@@ -1324,7 +1324,7 @@ void mesh_cursor_inactive_draw(PaintCursorContext &pcontext)
                             !BKE_brush_has_cube_tip(pcontext.brush, pcontext.mode) &&
                             pcontext.mode == PaintMode::Sculpt && pcontext.is_brush_active;
   draw::sharit_frame::depth_wanted_set(depth_wanted);
-  if (GPU_ios_dev_switch("sharit_cursor_log_")) {
+  if (SHARIT_DEV_SWITCH("sharit_cursor_log_")) {
     char line[128];
     snprintf(line,
              sizeof(line),

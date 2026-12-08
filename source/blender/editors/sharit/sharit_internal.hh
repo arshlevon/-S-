@@ -14,6 +14,7 @@
 #ifdef __OBJC__
 @class SKGlassView;
 @class SKToggleButton;
+@class SKButton;
 #endif
 
 #include <functional>
@@ -29,6 +30,7 @@ namespace blender {
 void WM_ios_script_driven_mark();
 
 struct ARegion;
+struct AssetShelf;
 struct ID;
 struct PointerRNA;
 struct PropertyRNA;
@@ -157,7 +159,10 @@ struct InfoSheetLink {
   std::string label;
   int id = 0;
 };
+/** `marked`: Blender's dialog is headed by the app's mark (About's S mark, an image), and the
+ * sheet's title is the S mark (VoiceOver "S"), `title` unused (-=S=-). */
 bool info_sheet_show(const std::string &title,
+                     bool marked,
                      const std::vector<std::string> &paragraphs,
                      const std::vector<InfoSheetLink> &links,
                      std::function<void(int id)> picked,
@@ -256,6 +261,11 @@ bool settings_sheet_show(const std::string &title,
                          std::function<void()> cancelled);
 void settings_sheet_set_rows(void *retained_view, float width);
 bool settings_sheet_showing();
+/** Touch's native Preferences (`sharit_preferences.mm`, -=S=- 12-06): false when it can't show
+ * now (then Blender's own opens). */
+bool preferences_sheet_show();
+bool preferences_sheet_showing();
+void preferences_sheet_close();
 void settings_sheet_close();
 /** Development (the header request's "settings:read|ok|cancel"): "settings sheet '<title>',
  * confirm '<name>', settings [...], rows shown; top, key" or "no settings sheet"; a press of its
@@ -307,6 +317,11 @@ void in_region_context(bContext *C,
 void next_turn(std::function<void(bContext *C)> fn);
 
 #ifdef __OBJC__
+/** Touch's window bar: the game controller icon, shown while one is connected; a tap shows its
+ * battery (`sharit_gamepad_status.mm`). */
+SKButton *gamepad_status_button();
+/** Preferences > Navigation > Gamepad: the controller and its battery, live while shown. */
+UIView *gamepad_status_live_view();
 /** Blender's own window (GHOST's), even while SHARiT's overlay window is key. */
 UIWindow *blender_window();
 /**
@@ -404,6 +419,8 @@ bool popups_dev_pick(const char *label);
 void popups_pie_at_next(double x, double y);
 /** The touch that opened the pie, moving and lifting (the window's points): to the native pie. */
 void popups_pie_touch(double x, double y, bool ended);
+/** (editors, 12-07) The native pie up now, in window points (x, y, width, height), or false. */
+bool popups_pie_frame(double r_rect[4]);
 /** Development (the pie's check): the native pie shown; a touch from its middle out to a
  * direction ("W", "NE": let go there with `release`, the kit's pick); the kit's cancel. */
 std::string pie_dev_state();
@@ -477,5 +494,13 @@ bool outliner_switch_on();
 /** The Outliner's display mode is drawn natively (A10: one mode at a time; the others Blender's,
  * with its own header so the mode can be switched back). */
 bool outliner_area_mode_native(const ScrArea *area);
+
+/** Development (the bench): a native popup's key kept across its close ("remember", "cancel",
+ * "pick_remembered:<label>", "state"). */
+std::string popups_dev_key_probe(const std::string &op);
+
+/** The asset shelf popover's own shelf, now (Blender's instance for the popup: its catalog and
+ * search its own); null when no shelf popover is open. Used at once (F2: never kept). */
+AssetShelf *popover_asset_shelf_now();
 
 }  // namespace blender::ed::sharit

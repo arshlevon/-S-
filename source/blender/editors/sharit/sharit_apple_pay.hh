@@ -32,7 +32,7 @@ bool donate(int cents, void (^finished)(bool paid));
 #  ifdef WITH_SHARIT_APPLE_PAY_BENCH
 /** Bench only (`WITH_SHARIT_APPLE_PAY_BENCH`). `can_pay`: -1 asks PassKit, 0 or 1 answers for it; `merchant`/`server`: stand
  * in for the config's values (nullptr: the config's own). */
-void bench_override(int can_pay, const char *merchant, const char *server);
+void bench_override(int can_pay, const char *merchant, const char *server, const char *payee);
 /** The payment request for `cents`, as JSON (merchant ID, country, currency, networks, 3-D
  * Secure, the total's label and amount). */
 std::string bench_request_json(int cents);

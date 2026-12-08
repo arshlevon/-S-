@@ -5061,7 +5061,22 @@ static void wm_event_get_keymap_from_toolsystem_ex(wmWindowManager *wm,
   }
 
   if (is_gizmo_visible && !is_gizmo_highlight) {
-    if (keymap_id_list_len == 2) {
+    /* -=S=- (editors, 12-07, the user: "if I'm in extrude tool and in tweak mode, I could
+     * basically just click on a face and just move and it's extruding it ... If I have a regular
+     * translate tool, then I want that to work like it's working now"): Edit Mode's Extrude tools
+     * with Tweak as their drag keep their own key-map first. Their own key-map has only the drag
+     * (`mesh.extrude_context_move` and its siblings, `km_3d_view_tool_edit_mesh_extrude_*`), so
+     * the press still goes to Tweak's select (the element under the pointer, as a tweak selects
+     * it) and the drag that follows extrudes it, as one operator and one undo step, instead of
+     * Tweak's translate. Any other drag action (Select Box ...) and any other tool: as Blender. */
+    const bToolRef *tool = area->runtime.tool;
+    const bool extrude_tweak = tool && STREQ(tool->idname_fallback, "builtin.select") &&
+                               STR_ELEM(tool->idname,
+                                        "builtin.extrude_region",
+                                        "builtin.extrude_manifold",
+                                        "builtin.extrude_along_normals",
+                                        "builtin.extrude_individual");
+    if (keymap_id_list_len == 2 && !extrude_tweak) {
       std::swap(keymap_id_list[0], keymap_id_list[1]);
     }
   }

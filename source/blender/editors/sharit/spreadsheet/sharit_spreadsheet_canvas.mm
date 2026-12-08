@@ -56,6 +56,7 @@
 #include "interface_intern.hh"
 #include "spreadsheet_draw.hh"
 
+#include "BLI_sharit_dev_switch.hh"
 #include "../sharit_editor_canvas.hh"
 #include "../sharit_internal.hh" /* next_turn, documents_dir. */
 #include "../node/sharit_node_intern.hh" /* find_region. */
@@ -63,7 +64,6 @@
 
 #import "SKItems.h"
 
-extern "C" bool GPU_ios_dev_switch(const char *name);
 
 using namespace blender;
 using namespace blender::ed::sharit;
@@ -919,7 +919,7 @@ NSString *json_string(id obj)
  * "move:<column>:<delta>", "state" (host and view). */
 void sheet_dev_requests(const std::shared_ptr<SheetShared> &shared)
 {
-  if (!GPU_ios_dev_switch("sharit_sheet_log_")) {
+  if (!SHARIT_DEV_SWITCH("sharit_sheet_log_")) {
     return;
   }
   NSString *tag = nil, *step = nil;
@@ -990,7 +990,7 @@ void sheet_dev_requests(const std::shared_ptr<SheetShared> &shared)
  * the answer says which view was hit), "toggle:<row>". */
 void dataset_dev_requests(const std::shared_ptr<DatasetShared> &shared)
 {
-  if (!GPU_ios_dev_switch("sharit_sheet_log_")) {
+  if (!SHARIT_DEV_SWITCH("sharit_sheet_log_")) {
     return;
   }
   NSString *tag = nil, *step = nil;
@@ -1246,7 +1246,7 @@ std::unique_ptr<canvas::CanvasClient> make_dataset_client(ScrArea & /*area*/, AR
 
 bool sheet_on(const bContext *C)
 {
-  return C != nullptr && CTX_wm_space_spreadsheet(C) != nullptr && GPU_ios_dev_switch("sharit_sheet_") &&
+  return C != nullptr && CTX_wm_space_spreadsheet(C) != nullptr && SHARIT_DEV_SWITCH("sharit_sheet_") &&
          U.interface_style.style == USER_INTERFACE_STYLE_TOUCH && frame_active();
 }
 
@@ -1257,7 +1257,7 @@ bool sheet_on(const bContext *C)
  * run/sharit_sheet_blender.txt. */
 void blender_cells_request(const ARegion *region_ptr)
 {
-  if (!GPU_ios_dev_switch("sharit_sheet_log_")) {
+  if (!SHARIT_DEV_SWITCH("sharit_sheet_log_")) {
     return;
   }
   const std::string path = documents_dir() + "/sharit_sheet_blender_request";

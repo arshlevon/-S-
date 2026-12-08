@@ -22,6 +22,7 @@
 #endif
 
 #import <MetalKit/MTKView.h>
+#import <AVFAudio/AVFAudio.h>
 #import <GameController/GameController.h>
 #import <UIKit/UIKit.h>
 
@@ -30,6 +31,7 @@
 
 #include <atomic>
 #include <algorithm>
+#include <cmath>
 #include <vector>
 #include <mutex>
 #include <condition_variable>
@@ -97,9 +99,16 @@ static bContext *C = nullptr;
 
 /* Implemented in wm.cc. */
 void WM_main_loop_body(bContext *C);
+/* Implemented in `wm_window.cc` (F7 step 4): why the loop can't stop now (0: it can), and the
+ * seconds until the next timer is due (-1: none). */
+int WM_ios_loop_busy(double *r_due_in);
 /* Implemented in `wm_ios_native_ui.cc`. */
 void WM_ios_app_entered_background(bContext *C);
 void WM_ios_app_memory_warning(bContext *C);
+/* The audio session's news for the timeline's playback: kind 1 an interruption began, 2 it ended
+ * (value: the system says to resume), 3 the device it played through is gone, 4 the audio
+ * services were reset. */
+void WM_ios_audio_event(bContext *C, int kind, int value);
 int64_t WM_ios_undo_memory(bContext *C);
 }  // namespace blender
 
@@ -120,6 +129,9 @@ UIWindowScene *GHOST_iosGetWindowScene()
 {
   return ghost_ios_window_scene;
 }
+
+/* -=S=- (usd U3): `GHOST_DropIOS.mm`. */
+extern "C" void GHOST_iosDocumentAccessTake(void *nsurl);
 
 @implementation IOSAppDelegate
 
@@ -243,6 +255,11 @@ UIWindowScene *GHOST_iosGetWindowScene()
     return;
   }
   for (UIOpenURLContext *context in URLContexts) {
+    /* -=S=- hook (usd U3): a document opened in place from the Files app is reached through its
+     * security scope (`GHOST_DropIOS.mm`). */
+    if (context.options.openInPlace) {
+      GHOST_iosDocumentAccessTake(context.URL);
+    }
     system->handleOpenDocumentRequest(context.URL.path);
   }
 }
@@ -292,9 +309,6 @@ static int g_perf_pencil_moves = 0;
  * from `GHOST_System::pushEvent`) and #GHOST_iosPerfWake's callers. perf.log's "loop:" line says
  * how many turns each caller ran, the wakes by kind, and how long a pushed event waited for the
  * turn that took it.
- *
- * `Documents/loop_old_<n>` "on" brings back the rules before (a pushed event wakes nothing; a
- * second window runs a turn when none ran for 30 ms), so both are measured on one build.
  */
 enum {
   LOOP_KIND_POINTER = 0, /* Touches, the Pencil, buttons, cursor, wheel, trackpad. */
@@ -302,6 +316,7 @@ enum {
   LOOP_KIND_WINDOW,      /* Size, update, activation, close, quit, files. */
   LOOP_KIND_OTHER,       /* Any other pushed event. */
   LOOP_KIND_CALL,        /* #GHOST_iosPerfWake (touch handlers, native controls, the door). */
+  LOOP_KIND_SYSTEM,      /* The system (F7 step 4): size, appearance, keyboard, foreground. */
   LOOP_KIND_COUNT,
 };
 enum {
@@ -324,19 +339,104 @@ struct GHOST_IOSLoop {
    * frames that ran no turn because a prompt one had just run. */
   int prompt_turns = 0;
   int prompt_skips = 0;
+  /* F7 step 4, the idle stop: how often the loop stopped, how long it was stopped, the turns run
+   * while stopped (a timer due, the heartbeat), the heartbeat turns that found work (each is a
+   * wake that is missing), and the turns after a quiet second that could not stop, by reason
+   * (#LOOP_BUSY_NAMES). */
+  int sleeps = 0;
+  double asleep_sum = 0.0;
+  int timer_turns = 0;
+  int heartbeat_turns = 0;
+  int heartbeat_work = 0;
+  int busy[11] = {};
 };
 static GHOST_IOSLoop g_loop;
+/** #WM_ios_loop_busy's reasons (wm_window.cc keeps the same numbers), and GHOST's own: 10, a
+ * finger or the Pencil is down (#GHOSTApplication). */
+static const char *LOOP_BUSY_NAMES[11] = {"none",
+                                          "events",
+                                          "notifiers",
+                                          "draw",
+                                          "modal",
+                                          "playback",
+                                          "job",
+                                          "shaders",
+                                          "view_render",
+                                          "gamepad",
+                                          "touch"};
+
+extern "C" bool GPU_ios_dev_switch(const char *prefix);
+
+/**
+ * F6, on or out: a development switch (a measure, a log, a test hook, or a part still being proven,
+ * "out" of the iPad app): bench builds only. The iPad app (`WITH_SHARIT_IPAD`) has none, and the
+ * compiler leaves out what it guards (as `BLI_sharit_dev_switch.hh`, which GHOST doesn't include).
+ */
+#ifdef WITH_SHARIT_IPAD
+#  define GHOST_DEV_SWITCH(prefix) false
+#else
+#  define GHOST_DEV_SWITCH(prefix) GPU_ios_dev_switch(prefix)
+#endif
+
+/** Touches down now, in any of the app's windows (#GHOSTApplication's `sendEvent:`): a finger
+ * resting on the screen keeps the loop running (a drag that pauses moves on at once). */
+static int g_touches_down = 0;
+
+/**
+ * Development (`Documents/loop_frames_<n>` "on"): each turn of the main view, each stop and wake,
+ * each touch down and lift, with the app's clock, one line each in `run/loop_frames.txt`, for the
+ * stop's measures (frames between a touch and its lift).
+ */
+static void loop_frames_note(const char *what, const double t, const int a = 0, const int b = 0)
+{
+  static bool on = false;
+  static double next_look = 0.0;
+  if (t >= next_look) {
+    next_look = t + 0.5;
+    on = GHOST_DEV_SWITCH("loop_frames_");
+  }
+  if (!on) {
+    return;
+  }
+  NSString *dir = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES)
+                          .firstObject stringByAppendingPathComponent:@"run"];
+  const std::string path = std::string(dir.UTF8String) + "/loop_frames.txt";
+  if (FILE *f = fopen(path.c_str(), "a")) {
+    fprintf(f, "%s %.4f %d %d\n", what, t, a, b);
+    fclose(f);
+  }
+}
+
+/**
+ * F7 step 4, the idle stop. After a second with nothing happening (the 30 Hz rule before), when
+ * Blender says no turn can find work (#WM_ios_loop_busy), the main view's frames stop
+ * (`paused`). One timer then runs a single turn at the next timer due, or at the heartbeat (one a
+ * second, a safety net while the wakes are proven: a heartbeat turn that finds work is counted
+ * and logged). Any wake starts the frames again at once. `Documents/perf_mode*` "nostop" keeps
+ * the 30 Hz idle (measures on one build).
+ */
+struct GHOST_IOSSleep {
+  bool nostop = false;
+  bool asleep = false;
+  double asleep_since = 0.0;
+  /* The turn being run while stopped: 0 none, 1 a timer due, 2 the heartbeat. */
+  int sleep_turn = 0;
+  NSTimer *timer = nil;
+  bool system_wakes = false;
+  /* The frames' pause is the stop's own: they ran when it stopped. A pause made by anyone else
+   * (a window resigning key, the bench standing in for macOS's pause of a window out of sight) is
+   * never cleared by a wake. */
+  bool own_pause = false;
+};
+static GHOST_IOSSleep g_sleep;
+static constexpr double LOOP_HEARTBEAT = 1.0;
 
 /** When Blender's main loop last ran (from any window's display callback). */
 static double g_main_loop_time = 0.0;
 
 extern "C" bool GPU_ios_dev_switch(const char *prefix);
 
-/** The rules before F7 step 1 (measurements on one build). */
-static bool loop_old()
-{
-  return GPU_ios_dev_switch("loop_old_");
-}
+
 
 static NSString *perf_documents()
 {
@@ -404,6 +504,11 @@ static void perf_refresh_mode(const double now)
                                                     error:nil] :
                        nil;
   const bool legacy = mode != nil && [mode rangeOfString:@"legacy"].location != NSNotFound;
+  const bool nostop = mode != nil && [mode rangeOfString:@"nostop"].location != NSNotFound;
+  if (nostop != g_sleep.nostop) {
+    g_sleep.nostop = nostop;
+    perf_append([NSString stringWithFormat:@"mode %s", nostop ? "nostop" : "stop"]);
+  }
   if (legacy != g_perf.legacy) {
     g_perf.legacy = legacy;
     perf_append([NSString stringWithFormat:@"mode %s", legacy ? "legacy" : "native"]);
@@ -462,7 +567,7 @@ static struct {
 
 static bool latency_on()
 {
-  return GPU_ios_dev_switch("latency_log_");
+  return GHOST_DEV_SWITCH("latency_log_");
 }
 
 extern "C" bool GHOST_iosLatencyOn()
@@ -596,13 +701,13 @@ extern "C" void GPU_ios_memory_buffer_sizes(char *r_text, int size);
 static void memory_report()
 {
   static bool warned = false;
-  const bool warn = GPU_ios_dev_switch("mem_warning_");
+  const bool warn = GHOST_DEV_SWITCH("mem_warning_");
   if (warn && !warned && blender::C) {
     perf_append(@"memory warning (simulated)");
     blender::WM_ios_app_memory_warning(blender::C);
   }
   warned = warn;
-  if (!GPU_ios_dev_switch("mem_report_")) {
+  if (!GHOST_DEV_SWITCH("mem_report_")) {
     return;
   }
   task_vm_info_data_t vm_info = {};
@@ -692,7 +797,7 @@ static void latency_flush()
  * update, before the tick, so the late update gets older touches and the blocked main thread
  * can't take the newer ones.
  *
- * Re-phase (on by default; `Documents/lat_rephase_off_<n>` "on" is the control): after two long
+ * Re-phase: after two long
  * waits in a row, with light work in the last few ticks, a tick returns at once, without the wait,
  * the main loop or a frame. The next update then starts on time and does that work at the point
  * where the blocked tick would have, so no presented frame is lost. Where the work doesn't fit a
@@ -852,7 +957,19 @@ static void perf_flush(const double now)
   {
     /* The loop's turns per second by caller, wakes by kind, and the wait of a pushed event for its
      * turn (mean/max ms) by kind. */
-    const char *kinds[LOOP_KIND_COUNT] = {"pointer", "key", "window", "other", "call"};
+    const char *kinds[LOOP_KIND_COUNT] = {"pointer", "key", "window", "other", "call", "system"};
+    /* The time stopped in this span (a stop still on is counted up to now). */
+    double asleep = g_loop.asleep_sum;
+    if (g_sleep.asleep) {
+      asleep += now - g_sleep.asleep_since;
+      g_sleep.asleep_since = now;
+    }
+    NSMutableString *busy = [NSMutableString string];
+    for (int r = 1; r < 11; r++) {
+      if (g_loop.busy[r] > 0) {
+        [busy appendFormat:@" %s=%d", LOOP_BUSY_NAMES[r], g_loop.busy[r]];
+      }
+    }
     NSMutableString *waits = [NSMutableString string];
     for (int k = 0; k < LOOP_KIND_COUNT; k++) {
       if (g_loop.waits[k] > 0) {
@@ -866,9 +983,10 @@ static void perf_flush(const double now)
     perf_append([NSString
         stringWithFormat:@"%.0f loop: %s turns/s main=%.1f main_hidden=%.1f window=%.1f; "
                          @"wakes pointer=%d key=%d window=%d other=%d call=%d; wait_ms%@; "
-                         @"prompt=%.1f prompt_skips=%.1f",
+                         @"prompt=%.1f prompt_skips=%.1f; system=%d; stop=%s asleep=%.0f%% "
+                         @"sleeps=%d timer_turns=%d heartbeat=%d heartbeat_work=%d busy%@",
                          now,
-                         loop_old() ? "old" : "new",
+                         "new",
                          g_loop.turns[LOOP_TURN_MAIN] / span,
                          g_loop.turns[LOOP_TURN_MAIN_HIDDEN] / span,
                          g_loop.turns[LOOP_TURN_WINDOW] / span,
@@ -879,7 +997,15 @@ static void perf_flush(const double now)
                          g_loop.wakes[LOOP_KIND_CALL],
                          waits.length ? waits : @" none",
                          g_loop.prompt_turns / span,
-                         g_loop.prompt_skips / span]);
+                         g_loop.prompt_skips / span,
+                         g_loop.wakes[LOOP_KIND_SYSTEM],
+                         g_sleep.nostop || g_perf.legacy ? "off" : "on",
+                         100.0 * std::min(1.0, asleep / span),
+                         g_loop.sleeps,
+                         g_loop.timer_turns,
+                         g_loop.heartbeat_turns,
+                         g_loop.heartbeat_work,
+                         busy.length ? busy : @" none"]);
     GHOST_IOSLoop next;
     std::copy(std::begin(g_loop.pending_since),
               std::end(g_loop.pending_since),
@@ -948,11 +1074,11 @@ static int perf_thermal_level(bool *r_pretend)
     next_check = now + 1.0;
     level = int(std::clamp<NSInteger>([NSProcessInfo processInfo].thermalState, 0, 3));
     pretend = false;
-    if (GPU_ios_dev_switch("thermal_critical_")) {
+    if (GHOST_DEV_SWITCH("thermal_critical_")) {
       level = 3;
       pretend = true;
     }
-    else if (GPU_ios_dev_switch("thermal_serious_")) {
+    else if (GHOST_DEV_SWITCH("thermal_serious_")) {
       level = std::max(level, 2);
       pretend = true;
     }
@@ -1094,16 +1220,13 @@ static double g_display_frame_time = 0.0;
  * main view (`[MTKView draw]`, as the Mac bench's background frames run one) is scheduled on the
  * main run loop, so it runs just after the callback that woke it returns, never inside it (the
  * re-entry F7 removes). One at most is waiting; none when the loop turned within the last full-rate
- * frame (the display's next frame is as near), when the app or its scene is in the background, or under
- * `loop_old_` / `loop_prompt_off_<n>` "on" (the rules before, for measures on one build). The
+ * frame (the display's next frame is as near), or when the app or its scene is in the background. The
  * display's own frame then skips its turn when a prompt one ran within the last full-rate frame, so
  * the loop never turns twice in a frame (`drawInMTKView:`).
  */
 static void loop_prompt_turn_schedule()
 {
-  if (g_prompt_pending || g_in_prompt_turn || g_perf.view == nil || loop_old() ||
-      GPU_ios_dev_switch("loop_prompt_off_"))
-  {
+  if (g_prompt_pending || g_in_prompt_turn || g_perf.view == nil) {
     return;
   }
   if (CACurrentMediaTime() - g_main_loop_time < LOOP_PROMPT_FRAME) {
@@ -1140,9 +1263,185 @@ static void loop_prompt_turn_schedule()
   CFRunLoopWakeUp(main);
 }
 
+/* -------------------------------------------------------------------- */
+/** \name The idle stop (F7 step 4)
+ * \{ */
+
+/** Stops or starts the main view's frames: its own, or the CAMetalDisplayLink experiment's that
+ * drive it (defined below, after the link). */
+static void loop_frames_pause(bool pause);
+/** The main view's frames are paused (by anyone). */
+static bool loop_frames_paused();
+
+/** The main scene is in front (frames only run there). */
+static bool loop_scene_shown()
+{
+  return [UIApplication sharedApplication].applicationState != UIApplicationStateBackground &&
+         (ghost_ios_window_scene == nil ||
+          ELEM(ghost_ios_window_scene.activationState,
+               UISceneActivationStateForegroundActive,
+               UISceneActivationStateForegroundInactive));
+}
+
+/** The stop's own pause given back, only with the main scene in front: in the background the
+ * frames stay paused (no GPU work there), and coming back to the front wakes the loop again. */
+static void loop_release_pause()
+{
+  if (!g_sleep.own_pause || !loop_scene_shown()) {
+    return;
+  }
+  g_sleep.own_pause = false;
+  loop_frames_pause(false);
+}
+
+/** The frames run again, at the full rate, with a second's grace before the next stop. */
+static void loop_unpause(const double now)
+{
+  if (!g_sleep.asleep) {
+    /* (A wake while the stop's pause waits for the front.) */
+    loop_release_pause();
+    return;
+  }
+  g_sleep.asleep = false;
+  loop_frames_note("wake", now);
+  g_loop.asleep_sum += now - g_sleep.asleep_since;
+  [g_sleep.timer invalidate];
+  g_sleep.timer = nil;
+  g_perf.last_activity = now;
+  loop_release_pause();
+  /* The view was in front while stopped: a prompt frame may run at once
+   * (#loop_prompt_turn_schedule asks for a display frame within 0.1 s). */
+  g_display_frame_time = now;
+}
+
+static void loop_sleep_schedule(double due_in);
+
+/** One turn run while stopped (a timer due, the heartbeat): the view's own frames are paused, so
+ * the turn is a frame asked for here. */
+static void loop_sleep_turn(const int kind)
+{
+  g_sleep.timer = nil;
+  if (!g_sleep.asleep) {
+    return;
+  }
+  MTKView *view = g_perf.view;
+  if (view == nil || !loop_scene_shown()) {
+    /* In the background no frame runs; coming back to the front wakes the loop. */
+    return;
+  }
+  g_sleep.sleep_turn = kind;
+  if (kind == 1) {
+    g_loop.timer_turns++;
+  }
+  else {
+    g_loop.heartbeat_turns++;
+  }
+  [view draw];
+  if (g_sleep.sleep_turn != 0) {
+    /* The frame ran no turn (it returned early): stay stopped, look again later. */
+    g_sleep.sleep_turn = 0;
+    if (g_sleep.asleep) {
+      loop_sleep_schedule(-1.0);
+    }
+  }
+}
+
+/** The next turn while stopped: at the next timer due, else the heartbeat. */
+static void loop_sleep_schedule(const double due_in)
+{
+  [g_sleep.timer invalidate];
+  double after = LOOP_HEARTBEAT;
+  int kind = 2;
+  if (due_in >= 0.0 && due_in < LOOP_HEARTBEAT) {
+    after = std::max(due_in, 0.001);
+    kind = 1;
+  }
+  NSTimer *timer = [NSTimer timerWithTimeInterval:after
+                                          repeats:NO
+                                            block:^(NSTimer * /*timer*/) {
+                                              loop_sleep_turn(kind);
+                                            }];
+  /* (Common modes: also while a touch is tracked.) */
+  [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
+  g_sleep.timer = timer;
+}
+
+/** The frames stop. */
+static void loop_sleep_start(const double now, const double due_in)
+{
+  g_sleep.asleep = true;
+  g_sleep.asleep_since = now;
+  g_loop.sleeps++;
+  loop_frames_note("sleep", now);
+  /* Paused already (by someone else): the stop leaves that pause theirs. */
+  if (!loop_frames_paused()) {
+    loop_frames_pause(true);
+    g_sleep.own_pause = true;
+  }
+  loop_sleep_schedule(due_in);
+}
+
+static void loop_system_wakes_install();
+
+/**
+ * After each turn of the main view: stop, or stay stopped, when nothing happened in the last
+ * second and Blender has nothing to do. `worked`: the turn took events, drew or re-phased.
+ */
+static void loop_after_turn(const double now, const bool worked)
+{
+  loop_system_wakes_install();
+  const bool stop_on = !g_sleep.nostop && !g_perf.legacy;
+  const int sleep_turn = g_sleep.sleep_turn;
+  g_sleep.sleep_turn = 0;
+  loop_frames_note("turn", now, worked ? 1 : 0, sleep_turn);
+  if (sleep_turn != 0) {
+    /* A turn run while stopped. */
+    double due_in = -1.0;
+    const int busy = worked                ? -1 :
+                     g_touches_down > 0    ? 10 :
+                                             blender::WM_ios_loop_busy(&due_in);
+    if (worked || busy != 0 || !stop_on) {
+      if (sleep_turn == 2 && (worked || busy != 0)) {
+        /* The heartbeat found work: something that needed a turn woke nothing. */
+        g_loop.heartbeat_work++;
+        perf_append([NSString stringWithFormat:@"%.0f loop: the heartbeat found work (%s): a "
+                                               @"wake is missing",
+                                               now,
+                                               worked ? "events or a draw" :
+                                                        LOOP_BUSY_NAMES[std::clamp(busy, 0, 10)]]);
+      }
+      loop_unpause(now);
+      return;
+    }
+    loop_sleep_schedule(due_in);
+    return;
+  }
+  if (g_sleep.asleep || !stop_on || worked || now - g_perf.last_activity < 1.0 ||
+      !loop_scene_shown())
+  {
+    return;
+  }
+  double due_in = -1.0;
+  const int busy = g_touches_down > 0 ? 10 : blender::WM_ios_loop_busy(&due_in);
+  if (busy != 0) {
+    g_loop.busy[std::clamp(busy, 1, 10)]++;
+    return;
+  }
+  loop_sleep_start(now, due_in);
+}
+
+/** The loop is stopped on purpose (for the bench's own frames and requests). */
+extern "C" bool GHOST_iosLoopAsleep()
+{
+  return g_sleep.asleep;
+}
+
+/** \} */
+
 /** A wake: turns at the full rate at once (main thread). */
 static void loop_wake(const int kind)
 {
+  loop_unpause(CACurrentMediaTime());
   g_loop.wakes[kind]++;
   g_perf.last_activity = CACurrentMediaTime();
   perf_set_rate(true);
@@ -1209,9 +1508,6 @@ extern "C" void GHOST_iosLoopWakeEvent(const int type)
   }
   if (g_loop.pending_since[kind] == 0.0) {
     g_loop.pending_since[kind] = CACurrentMediaTime();
-  }
-  if (loop_old()) {
-    return;
   }
   loop_wake(kind);
 }
@@ -1295,7 +1591,7 @@ static id pre_take(const bool block)
 /** Starts or stops the helper as the switch says; true while it runs. */
 static bool pre_helper_update(MTKView *view)
 {
-  const bool want = g_display_link == nil && GPU_ios_dev_switch("lat_helper_drawable_");
+  const bool want = g_display_link == nil && GHOST_DEV_SWITCH("lat_helper_drawable_");
   if (want && !g_pre_running) {
     g_pre_running = true;
     g_pre_layer = [(CAMetalLayer *)view.layer retain];
@@ -1366,6 +1662,119 @@ extern "C" void GHOST_iosFrameDrawableUsed(void *drawable)
 }
 @end
 
+static void loop_frames_pause(const bool pause)
+{
+  if (@available(iOS 17.0, *)) {
+    if (g_display_link != nil) {
+      ((CAMetalDisplayLink *)g_display_link).paused = pause;
+      return;
+    }
+  }
+  if (MTKView *view = g_perf.view) {
+    view.paused = pause;
+  }
+}
+
+static bool loop_frames_paused()
+{
+  if (@available(iOS 17.0, *)) {
+    if (g_display_link != nil) {
+      return ((CAMetalDisplayLink *)g_display_link).paused;
+    }
+  }
+  MTKView *view = g_perf.view;
+  return view != nil && view.paused;
+}
+
+/**
+ * GHOST_WindowIOS set a view's pause itself: a window resigning key (paused) or made key (running),
+ * as several windows will (Stage Manager, an external display). For the main view the pause is
+ * theirs from now on: the stop's wake never gives it back. Made key, its frames run, so the stop
+ * is over. (With the CAMetalDisplayLink experiment the stop's pause is the link's, not the view's:
+ * nothing to do.)
+ */
+extern "C" void GHOST_iosLoopViewPauseSet(MTKView *view, const bool paused)
+{
+  if (view == nil || view != g_perf.view) {
+    return;
+  }
+  if (@available(iOS 17.0, *)) {
+    if (g_display_link != nil) {
+      return;
+    }
+  }
+  g_sleep.own_pause = false;
+  if (!paused) {
+    loop_unpause(CACurrentMediaTime());
+  }
+}
+
+/** The system's own changes that need Blender to look again (F7 step 4): each wakes the loop,
+ * so a stopped loop redraws and relays out at once. A window's size (rotation, Stage Manager,
+ * Split View, the Mac's window) also comes as a new drawable size, an event; the scene's geometry
+ * is watched as well. */
+@interface GHOSTLoopGeometryObserver : NSObject
+@end
+@implementation GHOSTLoopGeometryObserver
+- (void)observeValueForKeyPath:(NSString *)keyPath
+                      ofObject:(id)object
+                        change:(NSDictionary *)change
+                       context:(void *)context
+{
+  loop_wake(LOOP_KIND_SYSTEM);
+}
+@end
+
+static void loop_system_wakes_install()
+{
+  if (g_sleep.system_wakes || ghost_ios_window_scene == nil) {
+    return;
+  }
+  g_sleep.system_wakes = true;
+  NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+  /* The keyboard's frame (it moves the safe area), the app or a scene coming to the front, a new
+   * scene (an external display), the text size. */
+  for (NSNotificationName name in @[
+         UIKeyboardWillChangeFrameNotification,
+         UIKeyboardDidChangeFrameNotification,
+         UIApplicationWillEnterForegroundNotification,
+         UIApplicationDidBecomeActiveNotification,
+         UISceneWillEnterForegroundNotification,
+         UISceneDidActivateNotification,
+         UISceneWillConnectNotification,
+         UISceneDidDisconnectNotification,
+         UIContentSizeCategoryDidChangeNotification,
+       ])
+  {
+    [center addObserverForName:name
+                        object:nil
+                         queue:NSOperationQueue.mainQueue
+                    usingBlock:^(NSNotification * /*note*/) {
+                      loop_wake(LOOP_KIND_SYSTEM);
+                    }];
+  }
+  /* Light and dark, size classes, the display's scale. */
+  if (@available(iOS 17.0, *)) {
+    [ghost_ios_window_scene
+        registerForTraitChanges:@[
+          UITraitUserInterfaceStyle.class,
+          UITraitHorizontalSizeClass.class,
+          UITraitVerticalSizeClass.class,
+          UITraitDisplayScale.class,
+        ]
+                    withHandler:^(id<UITraitEnvironment> /*env*/, UITraitCollection * /*prev*/) {
+                      loop_wake(LOOP_KIND_SYSTEM);
+                    }];
+  }
+  /* The scene's size and orientation (Stage Manager, Split View, rotation). Kept for the app's
+   * life. */
+  static GHOSTLoopGeometryObserver *geometry = [[GHOSTLoopGeometryObserver alloc] init];
+  [ghost_ios_window_scene addObserver:geometry
+                           forKeyPath:@"effectiveGeometry"
+                              options:0
+                              context:nullptr];
+}
+
 static void ghost_display_link_set_rate(const NSInteger rate)
 {
   if (@available(iOS 17.0, *)) {
@@ -1383,7 +1792,7 @@ static void ghost_display_link_set_rate(const NSInteger rate)
 static bool ghost_display_link_update(MTKView *view, id<MTKViewDelegate> renderer)
 {
   if (@available(iOS 17.0, *)) {
-    const bool want = GPU_ios_dev_switch("lat_displaylink_");
+    const bool want = GHOST_DEV_SWITCH("lat_displaylink_");
     if (want && g_display_link == nil) {
       GHOSTDisplayLinkDriver *driver = [[GHOSTDisplayLinkDriver alloc] init];
       driver.view = view;
@@ -1458,14 +1867,19 @@ static void ghost_ios_loop_turn(const int caller)
  * Whether a second iPad window runs a turn from its own frame: only while the main window's frames
  * have stopped (its scene in the background or out of sight), so the loop always has one clock.
  * "Stopped": no turn for one and a half of the main window's frames, and never less than 30 ms
- * (one long turn of the loop alone is not a stop). Before (`loop_old_`) it was 30 ms flat, less
- * than the idle rate's 33 ms frame: with a second window open the loop turned twice as often and
- * never idled.
+ * (one long turn of the loop alone is not a stop). (Before F7 it was 30 ms flat, less than the
+ * idle rate's 33 ms frame: with a second window open the loop turned twice as often and never
+ * idled.)
  */
 static bool ghost_ios_window_turn_due(const double now)
 {
-  if (loop_old()) {
-    return now - g_main_loop_time > 0.030;
+  /* Stopped on purpose (nothing to do, F7 step 4) with the main window's scene shown: its frames
+   * are paused by the stop, not by iOS, and a wake (an event, a timer, a touch) starts them again.
+   * A second window's frames take no turn meanwhile, or they would run the loop at their own rate
+   * while nothing happens (Preferences open: ~20 turns/s). With the main scene in the background
+   * (`loop_main_off_` stands for it on the bench) they are the clock, stopped or not. */
+  if (g_sleep.asleep && loop_scene_shown() && !GHOST_DEV_SWITCH("loop_main_off_")) {
+    return false;
   }
   const NSInteger rate = g_perf.view ? std::max<NSInteger>(g_perf.view.preferredFramesPerSecond, 1) :
                                        30;
@@ -1521,7 +1935,7 @@ static bool ghost_ios_window_turn_due(const double now)
   /* Development (`Documents/loop_main_off_<n>` "on", tests only): the main window's frames run no
    * turn, as when its scene is in the background and iOS stops them, so a test can check that a
    * second window's frames take over (#ghost_ios_window_turn_due). */
-  if (GPU_ios_dev_switch("loop_main_off_")) {
+  if (GHOST_DEV_SWITCH("loop_main_off_")) {
     return;
   }
   /* CAMetalDisplayLink experiment: switch the driver of this view's frames. */
@@ -1607,8 +2021,7 @@ static bool ghost_ios_window_turn_due(const double now)
   /* Latency: while frames are being drawn, take this frame's drawable first. The wait for a free
    * one (the display holds the others) then comes before the input and the step are handled,
    * not between them and the present, so a step isn't queued behind a waiting frame: one frame
-   * less from a sculpt step to the screen (~24 -> ~16 ms at 120 Hz), the same frames.
-   * `Documents/lat_early_drawable_off_<n>` "on" turns it off (comparisons). */
+   * less from a sculpt step to the screen (~24 -> ~16 ms at 120 Hz), the same frames. */
   static bool last_tick_drew = false;
   bool rephase = false;
   double early_wait = -1.0;
@@ -1626,10 +2039,10 @@ static bool ghost_ios_window_turn_due(const double now)
     }
   }
   else if (last_tick_drew && g_link_drawable == nil &&
-           !GPU_ios_dev_switch("lat_early_drawable_off_") && !GHOST_iosSharitFrameBench())
+           !GHOST_iosSharitFrameBench())
   {
     /* (Never in a prompt frame, F7 step 3: it is off the display's phase on purpose.) */
-    if (!g_in_prompt_turn && !GPU_ios_dev_switch("lat_rephase_off_") &&
+    if (!g_in_prompt_turn &&
         frame_phase_rephase(frame_start))
     {
       /* This tick started late: leave, so the next update starts on time (see #FramePhase). */
@@ -1692,6 +2105,8 @@ static bool ghost_ios_window_turn_due(const double now)
                                            perf_since_process_start()]);
   }
   perf_set_rate(g_perf.legacy || frame_end - g_perf.last_activity < 1.0);
+  /* F7 step 4: stop when nothing happens and Blender has nothing to do. */
+  loop_after_turn(frame_end, had_events || drew || rephase);
 
   perf_flush(frame_end);
 
@@ -1718,14 +2133,44 @@ static bool ghost_ios_window_turn_due(const double now)
 
 @end
 
+/** The app: counts the touches down in any of its windows, for the idle stop (F7 step 4: a
+ * finger resting on the screen keeps the loop running). Every touch event of the app passes here
+ * (the bench's made touches too). */
+@interface GHOSTApplication : UIApplication
+@end
+
+@implementation GHOSTApplication
+- (void)sendEvent:(UIEvent *)event
+{
+  if (event.type == UIEventTypeTouches) {
+    int down = 0;
+    for (UITouch *touch in event.allTouches) {
+      if (touch.phase != UITouchPhaseEnded && touch.phase != UITouchPhaseCancelled) {
+        down++;
+      }
+    }
+    if (down != g_touches_down) {
+      loop_frames_note(down > g_touches_down ? "touch_down" : "touch_up",
+                       CACurrentMediaTime(),
+                       down,
+                       g_touches_down);
+      g_touches_down = down;
+    }
+  }
+  [super sendEvent:event];
+}
+@end
+
 namespace blender {
 int GHOST_iosmain(int _argc, const char **_argv)
 {
   argc = _argc;
   argv = _argv;
   @autoreleasepool {
-    return UIApplicationMain(
-        _argc, (char *_Nullable *)_argv, nil, NSStringFromClass([IOSAppDelegate class]));
+    return UIApplicationMain(_argc,
+                             (char *_Nullable *)_argv,
+                             NSStringFromClass([GHOSTApplication class]),
+                             NSStringFromClass([IOSAppDelegate class]));
   }
 }
 
@@ -1803,6 +2248,65 @@ void GHOST_iosfinalize(bContext *CTX)
                       object:nil
                        queue:[NSOperationQueue mainQueue]
                   usingBlock:entered_background];
+  /* Sound (plan decision 36, A4): what the audio session reports, passed on to the timeline's
+   * playback outside the notification (as for leaving the app above). The interruption
+   * notification serves every supported iPadOS (16 on); iPadOS 27 marks it deprecated for
+   * `AVAudioSessionDidBecomeInactiveNotification`, and still sends it. */
+  void (^audio_event)(int, int) = ^(const int kind, const int value) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (C) {
+        WM_ios_audio_event(C, kind, value);
+      }
+    });
+  };
+  AVAudioSession *audio_session = [AVAudioSession sharedInstance];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+  [center addObserverForName:AVAudioSessionInterruptionNotification
+                      object:audio_session
+                       queue:nil
+                  usingBlock:^(NSNotification *note) {
+                    const NSUInteger type = [note.userInfo[AVAudioSessionInterruptionTypeKey]
+                        unsignedIntegerValue];
+                    const NSUInteger options = [note.userInfo[AVAudioSessionInterruptionOptionKey]
+                        unsignedIntegerValue];
+                    perf_append([NSString stringWithFormat:@"audio interruption %s%s",
+                                                           type == AVAudioSessionInterruptionTypeBegan ?
+                                                               "began" :
+                                                               "ended",
+                                                           (options & AVAudioSessionInterruptionOptionShouldResume) ?
+                                                               ", should resume" :
+                                                               ""]);
+                    if (type == AVAudioSessionInterruptionTypeBegan) {
+                      audio_event(1, 0);
+                    }
+                    else {
+                      audio_event(2, (options & AVAudioSessionInterruptionOptionShouldResume) ? 1 : 0);
+                    }
+                  }];
+#pragma clang diagnostic pop
+  [center addObserverForName:AVAudioSessionRouteChangeNotification
+                      object:audio_session
+                       queue:nil
+                  usingBlock:^(NSNotification *note) {
+                    const NSUInteger reason = [note.userInfo[AVAudioSessionRouteChangeReasonKey]
+                        unsignedIntegerValue];
+                    perf_append([NSString stringWithFormat:@"audio route change, reason %lu",
+                                                           (unsigned long)reason]);
+                    /* (Apple: "most media playback apps are expected to pause playback if the
+                     * route change reason is ...OldDeviceUnavailable". A new device, AirPods
+                     * connecting, plays on: the output unit follows the route.) */
+                    if (reason == AVAudioSessionRouteChangeReasonOldDeviceUnavailable) {
+                      audio_event(3, 0);
+                    }
+                  }];
+  [center addObserverForName:AVAudioSessionMediaServicesWereResetNotification
+                      object:audio_session
+                       queue:nil
+                  usingBlock:^(NSNotification *) {
+                    perf_append(@"audio services were reset");
+                    audio_event(4, 0);
+                  }];
   /* Short of memory: free what can be made again, before iOS ends the app instead. */
   [center addObserverForName:UIApplicationDidReceiveMemoryWarningNotification
                       object:nil
@@ -3118,7 +3622,99 @@ GHOST_IWindow *GHOST_SystemIOS::getWindowUnderCursor(int32_t /*x*/, int32_t /*y*
 /** \name Gamepad Navigation
  * \{ */
 
+/* (-=S=- editors, 12-07) The on-screen controls above the puck (the user: "so anybody with the
+ * touchscreen could have the same controls and functionality as someone with the Joy-Con"): a
+ * left stick and L1 / L2, merged into the controller's state below, so every reader of the
+ * controller (the view's orbit, the quick meters, the pies' pointing) meets them as it meets the
+ * controller's own. Main thread. */
+static bool g_touch_pad_on = false;
+static float g_touch_pad_x = 0.0f, g_touch_pad_y = 0.0f;
+static bool g_touch_pad_l1 = false, g_touch_pad_l2 = false;
+
+/** `on`: a finger is on the stick or a shoulder button. `x`, `y`: the stick, -1..1, up and right
+ * positive. */
+extern "C" void GHOST_iosTouchPadSet(const int on, const float x, const float y, const int l1,
+                                     const int l2)
+{
+  const bool was_on = g_touch_pad_on;
+  g_touch_pad_on = on != 0;
+  g_touch_pad_x = g_touch_pad_on ? x : 0.0f;
+  g_touch_pad_y = g_touch_pad_on ? y : 0.0f;
+  g_touch_pad_l1 = g_touch_pad_on && l1 != 0;
+  g_touch_pad_l2 = g_touch_pad_on && l2 != 0;
+  if (g_touch_pad_on || was_on) {
+    /* The loop reads the controller each turn while one is in use: wake it now (the touch is on
+     * a native view, not Blender's window, so no event of Blender's wakes it). */
+    GHOST_iosPerfWake();
+  }
+}
+
+static bool read_gamepad_state(GHOST_GamepadState &r_state);
+
+/**
+ * -=S=- (the user, 12-07): "the right-hand side of the controller is a direct mirror with the
+ * same mappings ... if someone's left-handed". Every controller iPadOS knows (`GCExtendedGamepad`:
+ * Xbox, PlayStation, MFi, Switch Pro, and the many that present as one of those) and the Switch 2
+ * driver arrive here with the same layout; the right side then does the left side's jobs, both at
+ * once: the right stick as the left (the one pushed further wins), R1 as L1, R2 as L2 (the higher
+ * one), R3 as L3, and the face diamond by position as the D-pad (top Up, right Right, bottom
+ * Down, left Left: Shift, Ctrl, Alt, the Quick Menu). While a pie or meter is open the face
+ * buttons keep only their own jobs (A picks, B closes), as before.
+ */
+static void mirror_right_side(GHOST_GamepadState &s)
+{
+  if (std::hypot(s.right_x, s.right_y) > std::hypot(s.left_x, s.left_y)) {
+    s.left_x = s.right_x;
+    s.left_y = s.right_y;
+  }
+  s.left_trigger = std::max(s.left_trigger, s.right_trigger);
+  auto also = [&](const GHOST_TGamepadButton from, const GHOST_TGamepadButton to) {
+    if (s.buttons & uint32_t(from)) {
+      s.buttons |= uint32_t(to);
+    }
+  };
+  also(GHOST_kGamepadButtonRightShoulder, GHOST_kGamepadButtonLeftShoulder);
+  also(GHOST_kGamepadButtonRightStick, GHOST_kGamepadButtonLeftStick);
+  extern bool GHOST_iosNativeModal();
+  if (!GHOST_iosNativeModal()) {
+    /* (`GCExtendedGamepad`'s A/B/X/Y are the bottom/right/left/top buttons, whatever their
+     * labels; the Switch 2 driver maps by position too.) */
+    also(GHOST_kGamepadButtonY, GHOST_kGamepadButtonUp);
+    also(GHOST_kGamepadButtonB, GHOST_kGamepadButtonRight);
+    also(GHOST_kGamepadButtonA, GHOST_kGamepadButtonDown);
+    also(GHOST_kGamepadButtonX, GHOST_kGamepadButtonLeft);
+  }
+}
+
 bool GHOST_ISystem::getGamepadState(GHOST_GamepadState &r_state)
+{
+  bool connected = read_gamepad_state(r_state);
+  if (connected) {
+    mirror_right_side(r_state);
+  }
+  if (!g_touch_pad_on) {
+    return connected;
+  }
+  if (!connected) {
+    r_state = GHOST_GamepadState();
+    r_state.connected = true;
+    strlcpy(r_state.name, "On-Screen Controls", sizeof(r_state.name));
+  }
+  /* The stick pushed further wins (a controller's and the screen's at once: neither is lost). */
+  if (std::hypot(g_touch_pad_x, g_touch_pad_y) > std::hypot(r_state.left_x, r_state.left_y)) {
+    r_state.left_x = g_touch_pad_x;
+    r_state.left_y = g_touch_pad_y;
+  }
+  if (g_touch_pad_l1) {
+    r_state.buttons |= uint32_t(GHOST_kGamepadButtonLeftShoulder);
+  }
+  if (g_touch_pad_l2) {
+    r_state.left_trigger = 1.0f;
+  }
+  return true;
+}
+
+static bool read_gamepad_state(GHOST_GamepadState &r_state)
 {
   r_state = GHOST_GamepadState();
   /* Development: the test bench's made-up controller, when one is set (`GHOST_NativeUIIOS.mm`). */
@@ -3158,6 +3754,18 @@ bool GHOST_ISystem::getGamepadState(GHOST_GamepadState &r_state)
   NSString *name = controller.vendorName ?: @"Controller";
   const char *name_utf8 = name.UTF8String;
   strlcpy(r_state.name, name_utf8 ? name_utf8 : "Controller", sizeof(r_state.name));
+
+  /* -=S=- (12-07): its own battery, when it reports one (`battery` is nil otherwise). */
+  if (GCDeviceBattery *battery = controller.battery) {
+    const GCDeviceBatteryState bstate = battery.batteryState;
+    if (bstate != GCDeviceBatteryStateUnknown || battery.batteryLevel > 0.0f) {
+      r_state.battery_level = battery.batteryLevel;
+      r_state.battery_state = bstate == GCDeviceBatteryStateCharging ? 1 :
+                              bstate == GCDeviceBatteryStateFull     ? 2 :
+                              bstate == GCDeviceBatteryStateDischarging ? 0 :
+                                                                       -1;
+    }
+  }
 
   r_state.left_x = pad.leftThumbstick.xAxis.value;
   r_state.left_y = pad.leftThumbstick.yAxis.value;

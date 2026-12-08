@@ -882,6 +882,11 @@ struct GHOST_GamepadState {
    * read yet), and whether its input did not come back after a sample (reconnect it). */
   int16_t power_info = -1;
   bool battery_lost = false;
+  /** -=S=- (12-07): a controller iPadOS knows, its own battery (`GCController.battery`): the
+   * level 0..1 (-1: it reports none) and its state (-1 unknown, 0 on battery, 1 charging,
+   * 2 full). */
+  float battery_level = -1.0f;
+  int8_t battery_state = -1;
 };
 
 struct GHOST_TEventTouchData {

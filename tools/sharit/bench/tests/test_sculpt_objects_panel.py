@@ -49,6 +49,7 @@ def _open(b, fresh=False):
         b.quit()
         b.launch()
         b.reset(s.SHARIT)
+    s.object_start(b)
     b.py(SCENE)
     assert b.py("result = bpy.context.mode") == "OBJECT"
     button = b.wait_for(ident="sculpt.rail.objects")
@@ -276,3 +277,37 @@ def test_a_second_tap_on_a_row_opens_its_name_for_typing(b):
 
 
 test_a_second_tap_on_a_row_opens_its_name_for_typing.style = s.SHARIT
+
+
+def _glyph(b, button):
+    """The picture a kit button draws (its image view), by its frame."""
+    images = [v for v in b.find(cls="UIImageView", inside=button) if v.frame[2] > 1 and v.frame[3] > 1]
+    assert images, "no picture in %r" % (button,)
+    return max(images, key=lambda v: v.frame[2] * v.frame[3])
+
+
+def test_the_eye_is_large_and_still_hides_the_object(b):
+    """The user, 12-06: "the visibility eye ... far too small ... double or triple the size ... it
+    should be pretty big". The eye's picture is at least twice the panel's own buttons' (the kit's
+    icon size, what the eye was), its column at least 44 pt (Apple's touch target), the row tall
+    enough to hold it, and a tap on it still hides the object and shows it again."""
+    card = _open(b)
+    eye = _eye(b, "Cube")
+    eye_glyph = _glyph(b, eye)
+    others = [v for v in b.find(cls="SKButton", inside=card)
+              if not (v.get("id") or "").startswith("sculpt.objects.eye") and
+              b.find(cls="UIImageView", inside=v)]
+    assert others, "no other button in the panel to compare the eye with"
+    kit = min(_glyph(b, v).frame[3] for v in others)
+    assert eye_glyph.frame[3] >= 2.0 * kit - 0.5, (
+        "the eye's picture is %.1f pt high, the panel's buttons' %.1f" % (eye_glyph.frame[3], kit))
+    assert eye.frame[2] >= 44.0 and eye.frame[3] >= 44.0, "the eye's column: %r" % (eye.frame,)
+    row = _row(b, "Cube")
+    assert eye_glyph.frame[3] <= row.frame[3] + 0.5, "the eye is taller than its row"
+    b.tap(eye)
+    b.wait_until(lambda: b.py(HIDDEN) == ["Cube"], what="the cube hidden (%r)" % b.py(HIDDEN))
+    b.tap(_eye(b, "Cube"))
+    b.wait_until(lambda: b.py(HIDDEN) == [], what="the cube shown again (%r)" % b.py(HIDDEN))
+
+
+test_the_eye_is_large_and_still_hides_the_object.style = s.SHARIT

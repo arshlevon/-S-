@@ -43,8 +43,9 @@
 #  include "BLI_time.hh"
 
 #  include "sculpt_gpu.hh"
+#  include "sculpt_gpu_mesh.hh"
 
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
+#include "BLI_sharit_dev_switch.hh"
 #endif
 
 #include <cmath>
@@ -2129,6 +2130,49 @@ static void align_pivot_local_space(float r_mat[4][4],
   ortho_basis_v3v3_v3(r_mat[0], r_mat[1], r_mat[2]);
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/** SHARiT (dense, `sculpt_verify_`): the dab the GPU just made, made again by the CPU from the
+ * positions before it and compared; the CPU's result is kept. Logs a line. */
+static void pose_gpu_verify_mesh(const Depsgraph &depsgraph,
+                                 const Sculpt &sd,
+                                 const Brush &brush,
+                                 Object &ob,
+                                 const IndexMask &node_mask,
+                                 const Span<float3> positions_before)
+{
+  Mesh &mesh = *id_cast<Mesh *>(ob.data);
+  const Array<float3> gpu_positions = mesh.vert_positions();
+  mesh.vert_positions_for_write().copy_from(positions_before);
+  bke::pbvh::Tree &pbvh = *bke::object::pbvh_get(ob);
+  const MeshAttributeData attribute_data(mesh);
+  MutableSpan<bke::pbvh::MeshNode> nodes = pbvh.nodes<bke::pbvh::MeshNode>();
+  const PositionDeformData position_data(depsgraph, ob);
+  node_mask.foreach_index(
+      [&](const int i) {
+        calc_mesh(depsgraph, sd, brush, attribute_data, nodes[i], ob, position_data);
+        bke::pbvh::update_node_bounds_mesh(position_data.eval, nodes[i]);
+      },
+      exec_mode::grain_size(1));
+  const Span<float3> cpu_positions = mesh.vert_positions();
+  int64_t differ = 0;
+  float max_diff = 0.0f;
+  for (const int64_t v : gpu_positions.index_range()) {
+    if (gpu_positions[v] != cpu_positions[v]) {
+      differ++;
+      max_diff = std::max(max_diff,
+                          math::reduce_max(math::abs(gpu_positions[v] - cpu_positions[v])));
+    }
+  }
+  char line[160];
+  SNPRINTF(line,
+           "pose gpu vs cpu (mesh): %lld of %lld vertices differ, max %.3g",
+           (long long)differ,
+           (long long)gpu_positions.size(),
+           double(max_diff));
+  bke::pbvh::sculpt_debug_log(line);
+}
+#endif
+
 void do_pose_brush(const Depsgraph &depsgraph,
                    const Sculpt &sd,
                    Object &ob,
@@ -2143,7 +2187,7 @@ void do_pose_brush(const Depsgraph &depsgraph,
 #ifdef WITH_APPLE_CROSSPLATFORM
   /* SHARiT (development, `pose_stage_log_`): the dab's stages in ms, a line a dab in
    * sculpt_verify.log: the stroke's set-up (first dab), the matrices, the vertex loop and its path. */
-  const bool stage_log = GPU_ios_dev_switch("pose_stage_log_");
+  const bool stage_log = SHARIT_DEV_SWITCH("pose_stage_log_");
   double stage_t = stage_log ? BLI_time_now_seconds() : 0.0;
   double stage_ms[3] = {};
   const auto stage = [&](const int i) {
@@ -2245,6 +2289,25 @@ void do_pose_brush(const Depsgraph &depsgraph,
   threading::EnumerableThreadSpecific<BrushLocalData> all_tls;
   switch (pbvh.type()) {
     case bke::pbvh::Type::Mesh: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT (dense): on the GPU when it can take the dab; with `sculpt_verify_` on, checked
+       * against the CPU loop below within the dab, as the Grids case does. */
+      {
+        const bool verify = bke::pbvh::sculpt_debug_verify();
+        Array<float3> positions_before;
+        if (verify) {
+          positions_before = id_cast<Mesh *>(ob.data)->vert_positions();
+        }
+        if (gpu_sculpt::mesh_pose_brush(depsgraph, sd, ob, brush, ik_chain, node_mask)) {
+          stage_path = "gpu";
+          if (!verify) {
+            break;
+          }
+          pose_gpu_verify_mesh(depsgraph, sd, brush, ob, node_mask, positions_before);
+          break;
+        }
+      }
+#endif
       Mesh &mesh = *id_cast<Mesh *>(ob.data);
       const MeshAttributeData attribute_data(mesh);
       MutableSpan<bke::pbvh::MeshNode> nodes = pbvh.nodes<bke::pbvh::MeshNode>();

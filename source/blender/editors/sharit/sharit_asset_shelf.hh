@@ -29,9 +29,10 @@ struct bContext;
  * its width (the tiles widened to share it evenly), the current asset is scrolled into view
  * when it opens, and the drawer's row metrics are left alone. */
 @property(nonatomic) BOOL inPopover;
-/** Blender's own shelf for the asset shelf popover (an `AssetShelf *`: the popup's instance, its
- * catalog and search its own), else null: the main 3D view's shelf (the drawer's). */
-@property(nonatomic, nullable) void *popupShelf;
+/** It shows Blender's own shelf for the asset shelf popover (the popup's instance, its catalog
+ * and search its own: found each time it is used, `popover_asset_shelf_now`), else the main 3D
+ * view's shelf (the drawer's). */
+@property(nonatomic) BOOL popupShelf;
 /** The popover's width for `columns` tiles of the kit's size, with the grid's insets. */
 + (CGFloat)popoverWidthForColumns:(NSInteger)columns traits:(UITraitCollection *)traits;
 /** The popover's height for `rows` rows of tiles under the bar (a part row hints the scroll). */

@@ -1868,7 +1868,7 @@ void BKE_subdiv_ccg_eval_limit_positions(const SubdivCCG &subdiv_ccg,
 
 #ifdef WITH_APPLE_CROSSPLATFORM
 /* Development switches (`mtl_ios_shader_stats.mm`). */
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
+#include "BLI_sharit_dev_switch.hh"
 #endif
 
 struct SubdivCCGLimitCache {
@@ -1936,7 +1936,7 @@ SubdivCCG::~SubdivCCG()
 bool BKE_subdiv_ccg_limit_positions_enabled()
 {
 #ifdef WITH_APPLE_CROSSPLATFORM
-  return !GPU_ios_dev_switch("subdiv_nolimitcache_") && !GPU_ios_dev_switch("gpu_sculpt_off_");
+  return !SHARIT_DEV_SWITCH("subdiv_nolimitcache_") && !SHARIT_DEV_SWITCH("gpu_sculpt_off_");
 #else
   return true;
 #endif

@@ -85,6 +85,8 @@ def test_touchs_sculpt_mode_is_drawn_by_sharits_frame(b):
     orbiting, is SHARiT's, with the sculpt renderer; the readouts show the view's name."""
     _scene(b)
     s.sculpt_mode(b)
+    # (Text Info is off in Touch's default startup since 12-07: on here, as a person turns it on.)
+    b.py(AREA + "_sp.overlay.show_text = True\n")
     path, fallback, lines = _settled(b, "sharit")
     assert path == "sharit", (path, fallback)
     assert lines and lines[0] == "User Perspective", lines

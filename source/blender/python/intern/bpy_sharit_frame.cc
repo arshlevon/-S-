@@ -22,7 +22,9 @@
 
 #  include <Python.h>
 
+#  include <algorithm>
 #  include <chrono>
+#  include <cmath>
 #  include <cstdlib>
 #  include <string>
 
@@ -34,6 +36,7 @@
 #  include "../../editors/sharit/sharit_editor_canvas.hh"
 #  include "BKE_context.hh"
 #  include "BKE_image.hh"
+#  include "BKE_sound.hh"
 #  include "BKE_undo_system.hh"
 #  include "bpy_capi_utils.hh"
 #  include "DNA_screen_types.h"
@@ -53,9 +56,13 @@ std::string GHOST_Switch2Controller_bench(const char *op,
                                           double value,
                                           const uint8_t *report,
                                           size_t length);
+#  ifndef WITH_SHARIT_IPAD
+/* -=S=-: the link recorder is the bench's (`sharit_dev_bench.mm`, bench builds only, F6); the
+ * iPad app has neither it nor its two functions below. */
 extern "C" void SHARIT_bench_open_url_record(bool on);
 extern "C" void SHARIT_bench_open_url_recorded(void (*each)(const char *url, void *user),
                                                void *user);
+#  endif
 
 namespace blender {
 
@@ -369,6 +376,115 @@ static PyObject *sharit_frame_canvas_type(PyObject * /*self*/, PyObject *args)
   return PyBool_FromLong(ed::sharit::canvas::dev_type(*region, ident, text));
 }
 
+/* The CoreAudio device's audio session (Audaspace, iOS); absent in a build without it. */
+extern "C" int AUD_coreaudio_ios_session_activations() __attribute__((weak_import));
+extern "C" bool AUD_coreaudio_ios_session_is_active() __attribute__((weak_import));
+#  ifndef WITH_SHARIT_IPAD
+extern "C" void AUD_coreaudio_ios_bench_post(int what, int value) __attribute__((weak_import));
+#  endif
+
+PyDoc_STRVAR(sharit_frame_sound_doc,
+             ".. function:: sound(scene_eval_pointer, seconds)\n"
+             "\n"
+             "   -=S=- (tests): the evaluated scene's sound, from Blender's own state: "
+             "{'device_open', 'playback', 'scrub' ('none', 'playing', 'paused', 'stopped'), "
+             "'position' (seconds), 'peak' (each channel's peak of the scene's own mix over "
+             "`seconds` from the current frame), 'session_activations' (how often the iPad's audio "
+             "session was activated)}. Nothing is listened to.\n");
+static PyObject *sharit_frame_sound(PyObject * /*self*/, PyObject *args)
+{
+  PyObject *pointer = nullptr;
+  double seconds = 0.0;
+  if (!PyArg_ParseTuple(args, "Od:sound", &pointer, &seconds)) {
+    return nullptr;
+  }
+  Scene *scene = static_cast<Scene *>(PyLong_AsVoidPtr(pointer));
+  if (scene == nullptr) {
+    PyErr_SetString(PyExc_ValueError, "sound: no scene");
+    return nullptr;
+  }
+  SoundBenchState state;
+  BKE_sound_bench_state(scene, seconds, &state);
+  static const char *names[] = {"none", "playing", "paused", "stopped"};
+  PyObject *peak = PyList_New(state.channels);
+  for (int c = 0; c < state.channels; c++) {
+    PyList_SET_ITEM(peak, c, PyFloat_FromDouble(state.peak[c]));
+  }
+  const int activations = AUD_coreaudio_ios_session_activations ?
+                              AUD_coreaudio_ios_session_activations() :
+                              -1;
+  const bool session_active = AUD_coreaudio_ios_session_is_active ?
+                                  AUD_coreaudio_ios_session_is_active() :
+                                  false;
+  return Py_BuildValue("{s:O,s:s,s:s,s:d,s:N,s:i,s:O}",
+                       "device_open",
+                       state.device_open ? Py_True : Py_False,
+                       "playback",
+                       names[state.playback],
+                       "scrub",
+                       names[state.scrub],
+                       "position",
+                       state.position,
+                       "peak",
+                       peak,
+                       "session_activations",
+                       activations,
+                       "session_active",
+                       session_active ? Py_True : Py_False);
+}
+
+PyDoc_STRVAR(sharit_frame_sound_waveform_doc,
+             ".. function:: sound_waveform(sound_pointer)\n"
+             "\n"
+             "   A sound's waveform as the Sequencer draws it (computed in the background the first "
+             "time a strip shows it): {'samples': how many (250 a second), 'peak': the largest "
+             "amplitude in it}, or None while there is none (tests).\n");
+static PyObject *sharit_frame_sound_waveform(PyObject * /*self*/, PyObject *args)
+{
+  PyObject *pointer = nullptr;
+  if (!PyArg_ParseTuple(args, "O:sound_waveform", &pointer)) {
+    return nullptr;
+  }
+  const bSound *sound = static_cast<const bSound *>(PyLong_AsVoidPtr(pointer));
+  if (sound == nullptr) {
+    PyErr_SetString(PyExc_ValueError, "sound_waveform: no sound");
+    return nullptr;
+  }
+  const blender::Vector<float> *waveform = blender::BKE_sound_runtime_get_waveform(sound);
+  if (waveform == nullptr) {
+    Py_RETURN_NONE;
+  }
+  /* Three values a sample: its minimum, maximum and RMS (`sound_read`). */
+  float peak = 0.0f;
+  for (const float v : *waveform) {
+    peak = std::max(peak, std::abs(v));
+  }
+  return Py_BuildValue("{s:i,s:d}", "samples", int(waveform->size() / 3), "peak", double(peak));
+}
+
+#  ifndef WITH_SHARIT_IPAD
+PyDoc_STRVAR(sharit_frame_audio_post_doc,
+             ".. function:: audio_post(what, value)\n"
+             "\n"
+             "   Posts what the system would about the audio session, so the app's own observers "
+             "act on it: 1 an interruption began, 2 it ended (value: should resume), 3 a route "
+             "change (value: AVAudioSessionRouteChangeReason), 4 the audio services were reset, 5 "
+             "the app entered the background, 6 it will enter the foreground (bench tests).\n");
+static PyObject *sharit_frame_audio_post(PyObject * /*self*/, PyObject *args)
+{
+  int what = 0, value = 0;
+  if (!PyArg_ParseTuple(args, "ii:audio_post", &what, &value)) {
+    return nullptr;
+  }
+  if (AUD_coreaudio_ios_bench_post == nullptr) {
+    PyErr_SetString(PyExc_RuntimeError, "audio_post: no CoreAudio device in this build");
+    return nullptr;
+  }
+  AUD_coreaudio_ios_bench_post(what, value);
+  Py_RETURN_NONE;
+}
+#  endif
+
 PyDoc_STRVAR(sharit_frame_undo_steps_doc,
              ".. function:: undo_steps()\n"
              "\n"
@@ -438,6 +554,7 @@ static PyObject *sharit_frame_drag_feedback_state(PyObject * /*self*/, PyObject 
   return PyUnicode_FromString(ed::sharit::dev_drag_feedback_state().c_str());
 }
 
+#  ifndef WITH_SHARIT_IPAD
 PyDoc_STRVAR(sharit_frame_open_url_record_doc,
              ".. function:: open_url_record(on)\n"
              "\n"
@@ -471,6 +588,7 @@ static PyObject *sharit_frame_open_url_recorded(PyObject * /*self*/, PyObject * 
       list);
   return list;
 }
+#  endif
 
 PyDoc_STRVAR(sharit_frame_switch2_bench_doc,
              ".. function:: switch2_bench(op, value=0.0, report=None)\n"
@@ -520,26 +638,29 @@ static PyObject *sharit_frame_switch2_bench(PyObject * /*self*/, PyObject *args)
 
 #  ifdef WITH_SHARIT_APPLE_PAY_BENCH
 /* SHARiT: the Apple Pay tests' stand-ins (`sharit_apple_pay.mm`; bench builds only). */
-extern "C" void SHARIT_apple_pay_bench_override(int can_pay, const char *merchant, const char *server);
+extern "C" void SHARIT_apple_pay_bench_override(int can_pay,
+                                                const char *merchant,
+                                                const char *server,
+                                                const char *payee);
 extern "C" const char *SHARIT_apple_pay_bench_request(int cents);
 extern "C" const char *SHARIT_apple_pay_bench_sheet();
 extern "C" void SHARIT_apple_pay_bench_authorize(int cents);
 extern "C" int SHARIT_apple_pay_bench_answer();
 
 PyDoc_STRVAR(sharit_frame_apple_pay_stand_in_doc,
-             ".. function:: apple_pay_stand_in(can_pay, merchant_id, server_url)\n"
+             ".. function:: apple_pay_stand_in(can_pay, merchant_id, server_url, payee=None)\n"
              "\n"
              "   For a test: ``can_pay`` -1 asks PassKit's ``canMakePayments``, 0 or 1 answers "
-             "for it; ``merchant_id``/``server_url`` stand in for the config's values (None: the "
-             "config's own).\n");
+             "for it; ``merchant_id``/``server_url``/``payee`` stand in for the config's values "
+             "(``merchant_id`` None: the config's own; ``payee`` None with it set: empty).\n");
 static PyObject *sharit_frame_apple_pay_stand_in(PyObject * /*self*/, PyObject *args)
 {
   int can_pay;
-  const char *merchant = nullptr, *server = nullptr;
-  if (!PyArg_ParseTuple(args, "izz", &can_pay, &merchant, &server)) {
+  const char *merchant = nullptr, *server = nullptr, *payee = nullptr;
+  if (!PyArg_ParseTuple(args, "izz|z", &can_pay, &merchant, &server, &payee)) {
     return nullptr;
   }
-  SHARIT_apple_pay_bench_override(can_pay, merchant, server);
+  SHARIT_apple_pay_bench_override(can_pay, merchant, server, payee);
   Py_RETURN_NONE;
 }
 
@@ -594,7 +715,28 @@ static PyObject *sharit_frame_apple_pay_answer(PyObject * /*self*/, PyObject * /
 }
 #  endif
 
+}  // namespace blender
+namespace blender::ed::sharit {
+std::string popups_dev_key_probe(const std::string &op);
+}
+namespace blender {
+
+PyDoc_STRVAR(sharit_frame_popups_key_probe_doc,
+             ".. function:: popups_key_probe(op)\n"
+             "\n"
+             "   For a test: a native popup's key kept across its close (``remember``, "
+             "``cancel``, ``pick_remembered:<label>``, ``state``).\n");
+static PyObject *sharit_frame_popups_key_probe(PyObject * /*self*/, PyObject *arg)
+{
+  const char *op = PyUnicode_AsUTF8(arg);
+  if (op == nullptr) {
+    return nullptr;
+  }
+  return PyUnicode_FromString(ed::sharit::popups_dev_key_probe(op).c_str());
+}
+
 static PyMethodDef sharit_frame_methods[] = {
+    {"popups_key_probe", sharit_frame_popups_key_probe, METH_O, sharit_frame_popups_key_probe_doc},
 #  ifdef WITH_SHARIT_APPLE_PAY_BENCH
     {"apple_pay_stand_in", sharit_frame_apple_pay_stand_in, METH_VARARGS, sharit_frame_apple_pay_stand_in_doc},
     {"apple_pay_request", sharit_frame_apple_pay_request, METH_O, sharit_frame_apple_pay_request_doc},
@@ -603,13 +745,20 @@ static PyMethodDef sharit_frame_methods[] = {
     {"apple_pay_answer", sharit_frame_apple_pay_answer, METH_NOARGS, sharit_frame_apple_pay_answer_doc},
 #  endif
     {"switch2_bench", sharit_frame_switch2_bench, METH_VARARGS, sharit_frame_switch2_bench_doc},
+#  ifndef WITH_SHARIT_IPAD
     {"open_url_record", sharit_frame_open_url_record, METH_O, sharit_frame_open_url_record_doc},
     {"open_url_recorded", sharit_frame_open_url_recorded, METH_NOARGS, sharit_frame_open_url_recorded_doc},
+#  endif
     {"drag_start_test", sharit_frame_drag_start_test, METH_O, sharit_frame_drag_start_test_doc},
     {"drag_move_test", sharit_frame_drag_move_test, METH_VARARGS, sharit_frame_drag_move_test_doc},
     {"drag_cancel_test", sharit_frame_drag_cancel_test, METH_NOARGS, sharit_frame_drag_cancel_test_doc},
     {"drag_feedback_state", sharit_frame_drag_feedback_state, METH_NOARGS, sharit_frame_drag_feedback_state_doc},
     {"undo_steps", sharit_frame_undo_steps, METH_NOARGS, sharit_frame_undo_steps_doc},
+    {"sound", sharit_frame_sound, METH_VARARGS, sharit_frame_sound_doc},
+    {"sound_waveform", sharit_frame_sound_waveform, METH_VARARGS, sharit_frame_sound_waveform_doc},
+#  ifndef WITH_SHARIT_IPAD
+    {"audio_post", sharit_frame_audio_post, METH_VARARGS, sharit_frame_audio_post_doc},
+#  endif
     {"canvas_type", sharit_frame_canvas_type, METH_VARARGS, sharit_frame_canvas_type_doc},
     {"canvas_info", sharit_frame_canvas_info, METH_O, sharit_frame_canvas_info_doc},
     {"canvas_state", sharit_frame_canvas_state, METH_O, sharit_frame_canvas_state_doc},

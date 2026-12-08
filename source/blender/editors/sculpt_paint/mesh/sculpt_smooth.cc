@@ -35,7 +35,7 @@
 namespace blender::ed::sculpt_paint::smooth {
 
 #ifdef WITH_APPLE_CROSSPLATFORM
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
+#include "BLI_sharit_dev_switch.hh"
 #endif
 
 /** Grid vertices inside a grid take their four neighbors directly (#BKE_subdiv_ccg_neighbor_coords_get
@@ -44,7 +44,7 @@ extern "C" bool GPU_ios_dev_switch(const char *prefix);
 bool grid_inner_fast_path()
 {
 #ifdef WITH_APPLE_CROSSPLATFORM
-  return !GPU_ios_dev_switch("sculpt_grid_lookup_all_");
+  return !SHARIT_DEV_SWITCH("sculpt_grid_lookup_all_");
 #else
   return true;
 #endif

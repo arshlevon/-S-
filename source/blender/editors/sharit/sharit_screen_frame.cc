@@ -17,6 +17,7 @@
 #include "BLI_listbase_iterator.hh"
 #include "BLI_listbase.hh"
 #include "BLI_rect.hh"
+#include "BLI_sharit_dev_switch.hh"
 #include "BLI_time.hh"
 #include "BLI_vector.hh"
 
@@ -58,8 +59,6 @@
 #include "ED_sharit_frame.hh"
 
 #include "sharit_internal.hh"
-
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
 
 namespace blender::ed::sharit {
 
@@ -193,8 +192,7 @@ void frame_set_pixels_per_point(const float scale)
 
 bool frame_active()
 {
-  return U.interface_style.style == USER_INTERFACE_STYLE_TOUCH &&
-         !GPU_ios_dev_switch("touch_frame_off_");
+  return U.interface_style.style == USER_INTERFACE_STYLE_TOUCH;
 }
 
 static int vert_area(const ScrArea &area)
@@ -272,6 +270,11 @@ static ScreenRoles screen_roles(const bScreen *screen, const bool picks)
     if (&area == roles.main) {
       continue; /* An Outliner or Properties put full screen isn't in the dock too. */
     }
+    if (picks && &area == g_drawer_pick) {
+      /* (editors, 12-07) The drawer's editor made an Outliner or Properties from the Editors
+       * list stays the drawer's: the dock keeps its own. */
+      continue;
+    }
     if (area.spacetype == SPACE_OUTLINER && !roles.outliner) {
       roles.outliner = &area;
     }
@@ -329,8 +332,8 @@ bool frame_status_bar_hidden()
   /* Touch has no status bar (Apple's way: no permanent strip): what it said shows natively only
    * while there is something to say (a report, a running job: the touch layout's capsules), and
    * its row goes to the main editor and the drawer. The development switch `touch_statusbar_on_`
-   * brings Blender's own bar back. */
-  return frame_active() && !GPU_ios_dev_switch("touch_statusbar_on_");
+   * brings Blender's own bar back (bench builds only, -=S=- F6). */
+  return frame_active() && !SHARIT_DEV_SWITCH("touch_statusbar_on_");
 }
 
 /** What the frame does with an area of `screen` (global areas included). */
@@ -729,7 +732,7 @@ bool frame_region_hidden(const ScrArea *area, const ARegion *region)
      * (`tooltab_clip_editor`); closed as its sidebar is, until the Editors list's "Blender's
      * Toolbar" opens it. The Video Sequencer and the node editors as the main one: while their
      * native canvas draws, its tool control holds their toolbar's tools, so the toolbar closes
-     * the same way; with the canvas off (`sharit_seq_`), Blender's toolbar stays. */
+     * the same way; with the canvas off (not the Touch style), Blender's toolbar stays. */
     wmWindowManager *wm = G_MAIN ? static_cast<wmWindowManager *>(G_MAIN->wm.first()) : nullptr;
     wmWindow *win = wm ? wm->windows.first() : nullptr;
     const bScreen *screen = win ? WM_window_get_active_screen(win) : nullptr;

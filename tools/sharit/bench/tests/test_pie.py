@@ -428,7 +428,8 @@ def _the_controllers_stick_orbits_the_view(b, style):
 
 @_both
 def _the_d_pad_holds_the_strokes_modifier_keys(b, style):
-    """The D-pad holds the keys a stroke is changed with: with D-pad right (Ctrl, "invert") the
+    """The D-pad holds the keys a stroke is changed with: with D-pad right (Ctrl, "invert"; 12-07,
+    the puck's place for it: right, Alt at the bottom, the Quick Menu left) the
     Draw stroke pushes the surface in instead of out; with D-pad up (Shift, "smooth") the stroke
     over a bump lowers it, the brush still being Draw."""
     _scene(b, style)
@@ -457,8 +458,8 @@ def _the_d_pad_holds_the_strokes_modifier_keys(b, style):
 
 @_both
 def _in_edit_mode_the_shoulder_buttons_pick_the_select_mode(b, style):
-    """In Edit Mode L1 is vertex select, L1 with L2 edge, L2 face; D-pad left leaves Edit Mode
-    for Object Mode and comes back."""
+    """In Edit Mode L1 is vertex select, L1 with L2 edge, L2 face. (D-pad left left Edit Mode for
+    Object Mode until 12-06; it opens the Quick Menu now, `test_puck_joycon_layout.py`.)"""
     _edit_mode(b, "FACE")
     try:
         b.gamepad()
@@ -468,10 +469,6 @@ def _in_edit_mode_the_shoulder_buttons_pick_the_select_mode(b, style):
         b.wait_until(lambda: b.py(SELECT_MODE) == [False, True, False], what="edge select")
         b.gamepad(l2=1.0)
         b.wait_until(lambda: b.py(SELECT_MODE) == [False, False, True], what="face select")
-        b.gamepad(buttons=("left",))
-        b.wait_until(lambda: b.py("result = bpy.context.mode") == "OBJECT", what="Object Mode")
-        b.gamepad(buttons=("left",))
-        b.wait_until(lambda: b.py("result = bpy.context.mode") == "EDIT_MESH", what="Edit Mode again")
     finally:
         b.gamepad_off()
 

@@ -16,9 +16,11 @@
 #include "BLI_listbase_iterator.hh"
 
 #include "BKE_context.hh"
+#include "BKE_global.hh"
 #include "BKE_idtype.hh"
 #include "BKE_lib_id.hh"
 #include "BKE_main.hh"
+#include "BKE_screen.hh"
 
 #include "RNA_access.hh"
 #include "RNA_path.hh"
@@ -365,6 +367,50 @@ std::string Place::describe() const
     out += ", region " + std::to_string(regiontype) + " #" + std::to_string(region_index);
   }
   return out;
+}
+
+/** \} */
+
+/* -------------------------------------------------------------------- */
+/** \name Temporary Region
+ * \{ */
+
+TempRegion TempRegion::of(const wmWindow *win, const ARegion *region)
+{
+  TempRegion key;
+  if (region == nullptr || region->runtime == nullptr) {
+    return key;
+  }
+  key.winid = win ? win->winid : 0; /* (None given: any window's, see #resolve.) */
+  key.serial = region->runtime->serial;
+  return key;
+}
+
+std::optional<TempRegionFound> TempRegion::resolve(const bContext *C) const
+{
+  /* (Before the first main-loop turn gave a context: Main's window manager, as Blender's.) */
+  wmWindowManager *wm = C != nullptr ? CTX_wm_manager(C) :
+                        G_MAIN != nullptr ? static_cast<wmWindowManager *>(G_MAIN->wm.first()) :
+                                            nullptr;
+  if (wm == nullptr || serial == 0) {
+    return std::nullopt;
+  }
+  for (wmWindow &win : wm->windows) {
+    /* (No window named: every window's, the serial alone is enough.) */
+    if (winid != 0 && win.winid != winid) {
+      continue;
+    }
+    bScreen *screen = WM_window_get_active_screen(&win);
+    if (screen == nullptr) {
+      continue;
+    }
+    for (ARegion &region : screen->regionbase) {
+      if (region.runtime != nullptr && region.runtime->serial == serial) {
+        return TempRegionFound{&win, &region};
+      }
+    }
+  }
+  return std::nullopt;
 }
 
 /** \} */

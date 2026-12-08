@@ -12,6 +12,8 @@
  * #fileselect_native first, and what the operator wants (read from its own properties, as the
  * File Browser reads them) is shown the iPad's way:
  *  - a file, several files or a folder to open: `UIDocumentPickerViewController`, in place;
+ *    for an importer with options, then the Import sheet: the file's name above the operator's
+ *    own options as rows (-=S=- usd U4, #import_sheet_wanted);
  *  - a file to save (Save, Save As, an exporter): the Save sheet (`sharit_settings_sheet.mm`)
  *    with the name and the place (the folder picker behind its Choose Folder), and below them
  *    the operator's own options as rows of the panel engine (its properties, the File Path,
@@ -42,6 +44,7 @@
 #include "BLI_fileops.hh"
 #include "BLI_listbase.hh"
 #include "BLI_path_utils.hh"
+#include "BLI_sharit_dev_switch.hh"
 #include "BLI_string.hh"
 #include "BLI_string_ref.hh"
 
@@ -79,7 +82,6 @@
 #import "SKTextField.h"
 #import "SKTheme.h"
 
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
 /* GHOST (`GHOST_SystemIOS.mm`): the access to picked files and folders, taken once per path and
  * kept, and their bookmarks. */
 extern "C" void GHOST_iosFileAccessKeep(void *nsurl);
@@ -110,6 +112,9 @@ struct Pending {
   /* Link / Append, once names are picked: the library, the kind, the names. */
   std::string lib_path, lib_group;
   std::vector<std::string> lib_names;
+  /* -=S=- (usd U4): an importer's picked files, while its Import sheet shows. */
+  bool import_sheet = false;
+  std::vector<std::string> import_paths;
 };
 Pending g_pending;
 /** Operators whose selector was native, until Blender runs or cancels them
@@ -368,6 +373,7 @@ void answer_set(bContext *C, wmOperator *op, const Kind kind, const std::vector<
 
 void window_close();
 void library_show(bContext *C, const std::string &path);
+void picked(bContext *C, const std::vector<std::string> &paths);
 
 /** The selector's end: Blender's own event for the operator, which runs or cancels it. */
 void finish(bContext *C, const bool execute, const std::vector<std::string> &paths)
@@ -834,7 +840,8 @@ void open_show()
               library_show(C, paths[0]);
               return;
             }
-            finish(C, true, paths);
+            /* -=S=- hook (usd U4): an importer's options come first. */
+            picked(C, paths);
           });
         });
       },
@@ -886,7 +893,14 @@ NSString *folder_title(const std::string &folder)
 std::string save_path()
 {
   std::string name = g_pending.name;
-  if (!g_pending.extension.empty() &&
+  /* -=S=- hook (usd U4): a name that already ends in one of the operator's own extensions keeps
+   * it, as the File Browser keeps it (USD's exporter writes .usd, .usda, .usdc or .usdz by the
+   * name: "scene.usdz" stays that, not "scene.usdz.usdc"). */
+  bool own_extension = false;
+  for (const std::string &e : g_pending.extensions) {
+    own_extension = own_extension || BLI_path_extension_check(name.c_str(), ("." + e).c_str());
+  }
+  if (!g_pending.extension.empty() && !own_extension &&
       !StringRef(name).endswith(StringRef(g_pending.extension)))
   {
     name += g_pending.extension;
@@ -1200,6 +1214,143 @@ void library_sheet_show()
   }
 }
 
+/* -------------------------------------------------------------------- */
+/** \name -=S=- (usd U4): an importer's options, after the picker
+ *
+ * The picker answers, then the Import sheet: the picked file's name above the operator's own
+ * options as rows (the Save sheet's options rows), the operator's name as its title, Cancel and
+ * Import (the HIG's Sheets page). Import runs the operator on the picked files as the File
+ * Browser's Import button does; Cancel ends the selector with nothing done. For every importer
+ * with options (USD, OBJ, STL, PLY, FBX...); Open and Link / Append keep their own ways.
+ * \{ */
+
+/** An importer (its idname says so: `WM_OT_usd_import`, `IMPORT_SCENE_OT_fbx`) with options a
+ * person sets: a property that isn't hidden and isn't the File Browser's own. */
+static bool import_sheet_wanted(const wmOperator *op)
+{
+  if (op == nullptr || op->type == nullptr || !BLI_strcasestr(op->type->idname, "import")) {
+    return false;
+  }
+  static const char *k_file_browser[] = {"filepath", "directory", "filename", "files",
+                                         "check_existing", "display_type", "sort_method",
+                                         "hide_props_region", "relative_path"};
+  bool any = false;
+  RNA_STRUCT_BEGIN (op->ptr, prop) {
+    const char *id = RNA_property_identifier(prop);
+    if (any || STREQ(id, "rna_type") || (RNA_property_flag(prop) & PROP_HIDDEN) ||
+        StringRef(id).startswith("filter_"))
+    {
+      continue;
+    }
+    bool own = false;
+    for (const char *name : k_file_browser) {
+      own = own || STREQ(id, name);
+    }
+    any = !own;
+  }
+  RNA_STRUCT_END;
+  return any;
+}
+
+static void import_sheet_show();
+
+void picked(bContext *C, const std::vector<std::string> &paths)
+{
+  wmOperator *op = g_pending.op;
+  if (!paths.empty() && op_alive(C, op) && import_sheet_wanted(op)) {
+    g_pending.import_sheet = true;
+    g_pending.import_paths = paths;
+    import_sheet_show();
+    return;
+  }
+  finish(C, true, paths);
+}
+
+static void import_rows_build(const float width)
+{
+  const wmOperator *op = g_pending.op;
+  enqueue_edit(nullptr, [=](bContext *C) {
+    if (!(g_pending.active && g_pending.op == op) || !op_alive(C, op)) {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        settings_sheet_set_rows(nullptr, width);
+      });
+      return;
+    }
+    wmWindowManager *wm = CTX_wm_manager(C);
+    wmWindow *win = CTX_wm_window(C) ? CTX_wm_window(C) : wm->windows.first();
+    static const char *k_set = R"JSON({
+  "root": "node", "needs": "",
+  "sections": [
+    {"id": "SHARIT_PT_file_import_options", "hide_header": true, "rows": [{"auto": ""}]}
+  ]
+})JSON";
+    panel_set_register("sharit_file_import_options", k_set);
+    const PointerRNA op_ptr = RNA_pointer_create_discrete(&wm->id, op->ptr->type, op->ptr->data);
+    bScreen *screen = win ? WM_window_get_active_screen(win) : nullptr;
+    ScrArea *rows_area = screen ? frame_main_area(screen) : nullptr;
+    if (rows_area == nullptr && screen) {
+      rows_area = screen->areabase.first();
+    }
+    ARegion *rows_region = rows_area ? BKE_area_find_region_type(rows_area, RGN_TYPE_WINDOW) :
+                                       nullptr;
+    UIView *options = (__bridge_transfer UIView *)panel_rows_view(
+        "sharit_file_import_options", op_ptr, win, rows_area, rows_region, width);
+    const std::vector<std::string> &paths = g_pending.import_paths;
+    NSString *what = paths.size() == 1 ?
+                         ns(paths[0]).lastPathComponent :
+                         [NSString stringWithFormat:@"%lu files", (unsigned long)paths.size()];
+    SKLabel *file = [SKLabel labelWithText:what icon:@"FILE"];
+    file.accessibilityIdentifier = @"files.import_file";
+    SKPropertyRow *file_row = [[SKPropertyRow alloc] initWithLabel:paths.size() == 1 ? @"File" :
+                                                                                        @"Files"
+                                                           control:file
+                                                         decorator:nil];
+    UIStackView *stack = [[UIStackView alloc] init];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.spacing = 8.0;
+    [stack addArrangedSubview:file_row];
+    if (options) {
+      [stack addArrangedSubview:options];
+      [options.heightAnchor constraintEqualToConstant:options.frame.size.height].active = YES;
+    }
+    const CGSize fit = [stack systemLayoutSizeFittingSize:CGSizeMake(width, 0.0)
+                            withHorizontalFittingPriority:UILayoutPriorityRequired
+                                  verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
+    stack.frame = CGRectMake(0.0, 0.0, width, fit.height);
+    void *retained = (__bridge_retained void *)stack;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      settings_sheet_set_rows(retained, width);
+    });
+  });
+}
+
+static void import_sheet_show()
+{
+  const wmOperator *op = g_pending.op;
+  auto still_this = [op]() { return g_pending.active && g_pending.op == op; };
+  const std::string title = op && op->type && op->type->name ? op->type->name : "Import";
+  auto end = [=](const bool execute) {
+    enqueue_edit(nullptr, [=](bContext *C) {
+      if (still_this()) {
+        const std::vector<std::string> paths = g_pending.import_paths;
+        g_pending.import_sheet = false;
+        g_pending.import_paths.clear();
+        finish(C, execute, execute ? paths : std::vector<std::string>());
+      }
+    });
+  };
+  const bool shown = settings_sheet_show(
+      title, "Import", "file import for " + g_pending.idname,
+      [](const float width) { import_rows_build(width); },
+      [=]() { end(true); },
+      [=]() { end(false); });
+  if (!shown) {
+    end(false);
+  }
+}
+
+/** \} */
+
 /** What the operator starts with (its `filepath`, as its invoke set it): the name without its
  * extension, the extension, and the folder when it can be written in. */
 void save_begin(wmOperator *op)
@@ -1381,7 +1532,7 @@ bool fileselect_native(bContext *C, wmOperator *op)
     }
   }
   prune(C);
-  if (op == nullptr || !frame_active() || GPU_ios_dev_switch("touch_files_off_")) {
+  if (op == nullptr || !frame_active() || SHARIT_DEV_SWITCH("touch_files_off_")) {
     return false;
   }
   Pending pending;
@@ -1467,7 +1618,7 @@ bool file_unreadable_ask(bContext *C, const char *filepath)
   const bool chained = g_unreadable_chain;
   g_unreadable_chain = false;
   if (filepath == nullptr || !filepath[0] || G.background || !frame_active() ||
-      GPU_ios_dev_switch("touch_files_off_") || C == nullptr || CTX_wm_window(C) == nullptr)
+      SHARIT_DEV_SWITCH("touch_files_off_") || C == nullptr || CTX_wm_window(C) == nullptr)
   {
     return false;
   }
@@ -1497,7 +1648,7 @@ bool file_unreadable_ask(bContext *C, const char *filepath)
   const std::string folder = dir;
   const bool asked = alert_native(
       C, "\u201c" + name + "\u201d can\u2019t be opened",
-      "It may have been moved, renamed or deleted, or SHARiT\u2019s permission to open it has ended.",
+      "It may have been moved, renamed or deleted, or the permission to open it has ended.",
       {{"Choose File\u2026", 1, true, false, false}, {"Cancel", 0, false, true, false}},
       [path, folder](bContext *C, const int id) {
         if (id != 1) {
@@ -1651,7 +1802,8 @@ void files_check_tick(bContext *C)
     }
     else {
       window_close();
-      finish(C, true, paths);
+      /* -=S=- hook (usd U4): as the picker's answer (an importer's Import sheet next). */
+      picked(C, paths);
       answer = "picked " + std::to_string(paths.size());
     }
   }
@@ -1695,18 +1847,21 @@ void files_check_tick(bContext *C)
   else if (step == "library:confirm" && g_library) {
     answer = [g_library sk_confirm] ? "confirmed" : "nothing picked FAIL";
   }
-  else if (step.rfind("set:", 0) == 0 && (g_pending.kind == Kind::Save || g_pending.kind == Kind::Library)) {
+  else if (step.rfind("set:", 0) == 0 && (g_pending.kind == Kind::Save || g_pending.kind == Kind::Library ||
+                                       g_pending.import_sheet /* -=S=- usd U4 */)) {
     /* "set:<identifier>=<value>": one of the sheet's settings, as a finger sets it. */
     const std::string rest = step.substr(4);
     const size_t eq = rest.find('=');
     answer = eq == std::string::npos ? "set:<identifier>=<value> FAIL" :
                                        settings_sheet_dev_set(rest.substr(0, eq), rest.substr(eq + 1));
   }
-  else if (step == "rows" && (g_pending.kind == Kind::Save || g_pending.kind == Kind::Library)) {
+  else if (step == "rows" && (g_pending.kind == Kind::Save || g_pending.kind == Kind::Library ||
+                                       g_pending.import_sheet /* -=S=- usd U4 */)) {
     /* The Save sheet's rows as shown: its labels and texts, " | " between. */
     answer = settings_sheet_dev_labels();
   }
-  else if (step == "save" && (g_pending.kind == Kind::Save || g_pending.kind == Kind::Library)) {
+  else if (step == "save" && (g_pending.kind == Kind::Save || g_pending.kind == Kind::Library ||
+                                       g_pending.import_sheet /* -=S=- usd U4 */)) {
     answer = settings_sheet_dev_press(true) ? "save pressed" : "no sheet to press FAIL";
   }
   else if ((step == "overwrite:replace" || step == "overwrite:cancel") &&

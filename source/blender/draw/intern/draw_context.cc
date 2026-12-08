@@ -2518,13 +2518,13 @@ bool DRWContext::is_playback() const
 
 #ifdef WITH_APPLE_CROSSPLATFORM
 /* Development: `Documents/force_navigating_<n>` "on" draws as if navigating (benchmarks). */
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
+#include "BLI_sharit_dev_switch.hh"
 #endif
 
 bool DRWContext::is_navigating() const
 {
 #ifdef WITH_APPLE_CROSSPLATFORM
-  if (rv3d && (GPU_ios_dev_switch("force_navigating_") || GPU_ios_dev_switch("force_painting_")))
+  if (rv3d && (SHARIT_DEV_SWITCH("force_navigating_") || SHARIT_DEV_SWITCH("force_painting_")))
   {
     return true;
   }
@@ -2537,7 +2537,7 @@ bool DRWContext::is_painting() const
 #ifdef WITH_APPLE_CROSSPLATFORM
   /* Development: `Documents/force_painting_<n>` "on" draws as if a stroke were in progress
    * (scripted strokes clear #RV3D_PAINTING before the redraw). */
-  if (rv3d && GPU_ios_dev_switch("force_painting_")) {
+  if (rv3d && SHARIT_DEV_SWITCH("force_painting_")) {
     return true;
   }
 #endif

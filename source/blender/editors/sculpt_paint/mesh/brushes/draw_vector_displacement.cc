@@ -29,6 +29,10 @@
 
 #include "bmesh.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "editors/sculpt_paint/mesh/sculpt_gpu_mesh.hh"
+#endif
+
 namespace blender::ed::sculpt_paint::brushes {
 
 inline namespace draw_vector_displacement_cc {
@@ -244,6 +248,12 @@ void do_draw_vector_displacement_brush(const Depsgraph &depsgraph,
   threading::EnumerableThreadSpecific<LocalData> all_tls;
   switch (pbvh.type()) {
     case bke::pbvh::Type::Mesh: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT: on the GPU when it can take the dab (the node bounds are made there too). */
+      if (gpu_sculpt::mesh_vdm_brush(depsgraph, sd, object, brush, node_mask)) {
+        break;
+      }
+#endif
       Mesh &mesh = *id_cast<Mesh *>(object.data);
       const PositionDeformData position_data(depsgraph, object);
       const Span<float3> vert_normals = bke::pbvh::vert_normals_eval(depsgraph, object);

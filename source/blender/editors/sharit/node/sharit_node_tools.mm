@@ -42,7 +42,6 @@
 #import "SKItems.h"
 #import "SKSegmented.h"
 
-extern "C" bool GPU_ios_dev_switch(const char *name);
 
 using namespace blender;
 using namespace blender::ed::sharit;
@@ -61,10 +60,11 @@ using namespace blender::ed::sharit;
 
 namespace blender::ed::sharit::node {
 
-bool node_part_on(const char *part)
+bool node_part_on(const char * /*part*/)
 {
-  const std::string off = std::string("sharit_nodes_") + part + "_off_";
-  return !GPU_ios_dev_switch(off.c_str());
+  /* Every part is on. (Each had a development switch, `sharit_nodes_<part>_off_`, back to
+   * Blender's drawing of it, for comparisons: gone with F6, 12-05.) */
+  return true;
 }
 
 bool find_region(const ARegion *region, wmWindow **r_win, ScrArea **r_area)

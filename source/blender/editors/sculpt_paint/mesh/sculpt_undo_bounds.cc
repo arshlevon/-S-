@@ -20,13 +20,13 @@
 
 #include "sculpt_undo_bounds.hh"
 
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
+#include "BLI_sharit_dev_switch.hh"
 
 namespace blender::ed::sculpt_paint::undo::sharit_bounds {
 
 bool enabled()
 {
-  return !GPU_ios_dev_switch("undo_bounds_off_");
+  return !SHARIT_DEV_SWITCH("undo_bounds_off_");
 }
 
 void record_push(StepBounds &step,

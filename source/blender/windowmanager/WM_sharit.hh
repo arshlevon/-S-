@@ -18,5 +18,11 @@ namespace blender {
  * second finger gives fine adjustment). Main thread.
  */
 void WM_sharit_kit_setup(void *uiwindow);
+/**
+ * The kit's icons (Blender's, by name) and the name as VoiceOver says it, without a window: for
+ * native views shown before the kit's setup (the welcome sheet at the launch). Part of
+ * #WM_sharit_kit_setup; once. Main thread.
+ */
+void WM_sharit_kit_icons(void);
 
 }  // namespace blender

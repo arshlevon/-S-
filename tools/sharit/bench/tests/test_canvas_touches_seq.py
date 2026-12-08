@@ -24,18 +24,12 @@ their keymaps (`blender_default.py`):
 Each test acts by touch and reads the result from Blender.
 """
 
-import functools
 import time
 
 import test_input_table as rows
 
-# The Sequencer's native canvases are behind a dev switch (`seq_native_on`,
-# `sharit_seq_canvas.mm`: a file "sharit_seq_<digits>" in the app's Documents that says "on"; the
-# app reads it again whenever that folder changes). Each test turns it on with a file of its own
-# (the highest suffix: the newest wins) and takes the file away after, whatever happened.
-SWITCH = "import os\np = os.path.expanduser('~/Documents/sharit_seq_99999999')\n"
-SWITCH_ON = SWITCH + "open(p, 'w').write('on')"
-SWITCH_OFF = SWITCH + "if os.path.exists(p):\n    os.remove(p)"
+# The Sequencer's native canvases are on in Touch (`seq_native_on`, `sharit_seq_canvas.mm`; the
+# user, 12-05: "Keep it on". The switch `sharit_seq_` is gone).
 CANVASES = ("import _sharit_frame\nresult = []\n"
             "for a in bpy.context.screen.areas:\n"
             "    if a.type == 'SEQUENCE_EDITOR':\n"
@@ -43,16 +37,6 @@ CANVASES = ("import _sharit_frame\nresult = []\n"
             "            if r.type in ('WINDOW', 'PREVIEW', 'CHANNELS') and r.width > 8 and r.height > 8:\n"
             "                result.append(_sharit_frame.canvas_state(r.as_pointer()))")
 
-
-def _native(test):
-    @functools.wraps(test)
-    def run(b):
-        b.py(SWITCH_ON)
-        try:
-            test(b)
-        finally:
-            b.py(SWITCH_OFF)
-    return run
 
 # The startup file has no Video Editing workspace: the Animation workspace's Dope Sheet becomes
 # the timeline and its 3D View the preview (`_video_editing`). Its sequencer scene is the scene,
@@ -144,7 +128,6 @@ def _beside_the_strip(b):
     return _point(b, TIMELINE, 25.0, 5.5)
 
 
-@_native
 def test_fingers_and_pencil_in_the_sequencer_timeline(b):
     """Select Box (Blender's default timeline tool): the Pencil from empty space across strip A
     draws Blender's box, which selects it; a finger on the strip moves it in time and the view
@@ -173,7 +156,6 @@ def test_fingers_and_pencil_in_the_sequencer_timeline(b):
     assert b.py(SELECTED) == [], "the finger's drag beside the strip drew a box"
 
 
-@_native
 def test_blade_cuts_with_the_pencil_and_a_finger_moves_the_view(b):
     """Blade: a finger's tap on strip A cuts nothing and its drag moves the view; the Pencil's tap
     on the strip cuts it in two (`sequencer.split` on a click, `use_cursor_position`)."""
@@ -194,7 +176,6 @@ def test_blade_cuts_with_the_pencil_and_a_finger_moves_the_view(b):
                  what="the Pencil's tap cutting strip A in two (%r)" % b.py(NAMES))
 
 
-@_native
 def test_fingers_and_pencil_in_the_sequencer_preview(b):
     """Preview, Tweak: a finger on the strip's image moves it (its offset) and the view stays; a
     finger beside the image moves the view. Move: a finger on the image (away from its gizmo)
@@ -238,7 +219,6 @@ def test_fingers_and_pencil_in_the_sequencer_preview(b):
     assert not _moved(_view(b, PREVIEW), view, 1.0), "the finger's drag on the gizmo moved the view"
 
 
-@_native
 def test_the_sequencer_channels_are_a_list(b):
     """The channels beside the timeline: a finger's drag there moves the timeline's view (the list
     scrolls with it) and changes no strip."""
@@ -263,7 +243,6 @@ def _steps_after(b, steps):
     return after[len(steps):]
 
 
-@_native
 def test_a_tap_and_a_double_tap_on_a_strip_are_blenders_clicks(b):
     """Select Box: a finger's tap on strip A is Blender's click there (`sequencer.select`): A
     selected, one undo step. A double tap is Blender's click and double click, as a mouse's: the

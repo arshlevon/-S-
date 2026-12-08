@@ -312,7 +312,7 @@ NSInteger SKFuzzyMatch(NSString *query, NSString *text, NSArray<NSValue *> **r_r
 
   /* VoiceOver. */
   self.isAccessibilityElement = !separator;
-  self.accessibilityLabel = row.title;
+  self.accessibilityLabel = SKSpoken(row.title);
   NSMutableArray<NSString *> *value = [NSMutableArray array];
   if (row.checked) {
     [value addObject:NSLocalizedString(@"checked", nil)];
@@ -393,6 +393,11 @@ NSInteger SKFuzzyMatch(NSString *query, NSString *text, NSArray<NSValue *> **r_r
   CADisplayLink *_autoscroll;
   CGPoint _drag_point; /* In self. */
   BOOL _dragging;
+  /** The press resting for a context menu: its start, its row, and whether it fired. */
+  NSTimer *_rest;
+  CGPoint _rest_start;
+  NSInteger _rest_index;
+  BOOL _rest_fired;
   SKGlassView *_highlight;
   BOOL _icon_column;
   NSInteger _hover_index;
@@ -711,6 +716,23 @@ NSInteger SKFuzzyMatch(NSString *query, NSString *text, NSArray<NSValue *> **r_r
 {
   SKOverlayRowCell *cell = [tableView dequeueReusableCellWithIdentifier:@"row" forIndexPath:ip];
   [cell sk_configure:_rows[ip.row] lit:[self sk_lit:ip.row] iconColumn:_icon_column];
+  /* VoiceOver's way to the row's context menu (no hold needed): the "Options" action. */
+  cell.accessibilityCustomActions = nil;
+  if (_onContext != nil && _rows[ip.row].selectable) {
+    __weak SKOverlayListView *weak_self = self;
+    SKOverlayRow *row = _rows[ip.row];
+    cell.accessibilityCustomActions = @[ [[UIAccessibilityCustomAction alloc]
+        initWithName:NSLocalizedString(@"Options", nil)
+       actionHandler:^BOOL(UIAccessibilityCustomAction *) {
+         SKOverlayListView *s = weak_self;
+         const NSUInteger i = s ? [s->_rows indexOfObject:row] : NSNotFound;
+         if (s == nil || i == NSNotFound || s->_onContext == nil) {
+           return NO;
+         }
+         s->_onContext(row, (NSInteger)i);
+         return YES;
+       }] ];
+  }
   return cell;
 }
 
@@ -790,24 +812,73 @@ NSInteger SKFuzzyMatch(NSString *query, NSString *text, NSArray<NSValue *> **r_r
   }
 }
 
+/** How long a finger rests still on a row before its context menu (iPadOS's own timing), and
+ * how far it may drift meanwhile. */
+static const NSTimeInterval k_context_hold = 0.6;
+static const CGFloat k_context_slop = 10.0;
+
+- (void)sk_restCancel
+{
+  [_rest invalidate];
+  _rest = nil;
+}
+
 - (void)sk_press:(UILongPressGestureRecognizer *)gr
 {
   const CGPoint p = [gr locationInView:self];
   switch (gr.state) {
-    case UIGestureRecognizerStateBegan:
+    case UIGestureRecognizerStateBegan: {
       _dragging = YES;
+      _rest_fired = NO;
       [self sk_dragTo:p];
+      [self sk_restCancel];
+      const NSInteger index = [self sk_indexAtPoint:p];
+      if (_onContext != nil && index >= 0 && _rows[index].selectable) {
+        _rest_start = p;
+        _rest_index = index;
+        __weak SKOverlayListView *weak_self = self;
+        _rest = [NSTimer scheduledTimerWithTimeInterval:k_context_hold
+                                                repeats:NO
+                                                  block:^(NSTimer *) {
+                                                    [weak_self sk_restFired];
+                                                  }];
+      }
       break;
+    }
     case UIGestureRecognizerStateChanged:
-      [self sk_dragTo:p];
+      if (_rest != nil && hypot(p.x - _rest_start.x, p.y - _rest_start.y) > k_context_slop) {
+        [self sk_restCancel]; /* It moves: press-drag-release, as before. */
+      }
+      if (!_rest_fired) {
+        [self sk_dragTo:p];
+      }
       break;
     case UIGestureRecognizerStateEnded:
-      [self sk_endDragAt:p pick:YES];
+      [self sk_restCancel];
+      /* After the context menu opened, the release picks nothing. */
+      [self sk_endDragAt:p pick:!_rest_fired];
+      _rest_fired = NO;
       break;
     default:
+      [self sk_restCancel];
       [self sk_endDragAt:p pick:NO];
       self.highlightedIndex = -1;
+      _rest_fired = NO;
       break;
+  }
+}
+
+- (void)sk_restFired
+{
+  _rest = nil;
+  if (!_dragging || _rest_index < 0 || _rest_index >= (NSInteger)_rows.count) {
+    return;
+  }
+  _rest_fired = YES;
+  self.highlightedIndex = _rest_index;
+  [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+  if (_onContext) {
+    _onContext(_rows[_rest_index], _rest_index);
   }
 }
 

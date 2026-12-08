@@ -39,6 +39,7 @@
 #include "BKE_global.hh"
 #include "BKE_main.hh"
 #include "BLI_listbase.hh"
+#include "BLI_sharit_dev_switch.hh"
 #include "BKE_icons.hh"
 #include "BKE_preview_image.hh"
 
@@ -58,7 +59,6 @@
 #include "sharit_internal.hh"
 #include "sharit_panel_bind.hh"
 
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
 extern "C" bool GHOST_iosForwardPointer(
     int phase, double x_px, double y_px, bool pencil, float pressure, float tilt_x, float tilt_y);
 
@@ -248,7 +248,7 @@ static void feedback_watch()
     g_watch = false;
     wmWindowManager *wm = G_MAIN ? static_cast<wmWindowManager *>(G_MAIN->wm.first()) : nullptr;
     const bool dragging = wm && wm->runtime && !BLI_listbase_is_empty(&wm->runtime->drags);
-    if (!dragging || !frame_active() || GPU_ios_dev_switch("touch_drag_feedback_off_")) {
+    if (!dragging || !frame_active() || SHARIT_DEV_SWITCH("touch_drag_feedback_off_")) {
       feedback_hide();
       return;
     }
@@ -273,7 +273,7 @@ static const char *picture_name(const DragFeedbackData &d)
 bool drag_feedback(bContext *C, wmWindow *win, wmDrag *drag, const int xy[2])
 {
   if (C == nullptr || win == nullptr || drag == nullptr || !frame_active() ||
-      GPU_ios_dev_switch("touch_drag_feedback_off_"))
+      SHARIT_DEV_SWITCH("touch_drag_feedback_off_"))
   {
     return false;
   }

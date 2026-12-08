@@ -32,6 +32,8 @@ the Apple Pencil:
 - **Native iPadOS controls** for Blender's panels, menus, headers and tool settings.
 - **A bar for every running tool** (Move, Bevel, Loop Cut and the rest), with Confirm and Cancel
   always on it.
+- **A puck and game controllers**: Shift, Ctrl, Alt and the Quick Menu under your thumb, with an
+  on-screen stick and L1/L2. Joy-Con, Xbox, PlayStation and MFi controllers work in either hand.
 - **Sculpting on the GPU** with Metal, multiresolution included.
 - **Desktop** style is still there: Blender's own interface, as on a computer.
 
@@ -50,13 +52,16 @@ This is an early public beta. Expect rough edges: some editors are only partly c
 and it can crash. **Save often**, and please [report what you find](https://github.com/arshlevon/-S-/issues/new):
 your iPad model, iPadOS version, what you did, and what happened.
 
+The current release is **beta 1.01**. What's new in it is in the
+[release notes](https://github.com/arshlevon/-S-/releases/tag/beta-1.01).
+
 Known issues:
 
-- The downloadable `S-beta-1.ipa` still shows the app's old name, "SHARiT", in a few places (the
-  Home Screen, menus, About). The TestFlight build is newer and shows the new name.
+- Three Preferences sections (Asset Libraries, Add-ons and Get Extensions) and the headers of some
+  editors still look like Blender inside Touch.
 - Cycles' OpenImageDenoise denoising isn't in the TestFlight build yet.
-- `S-beta-1.ipa` was tuned for the M5 chip and may not open on older iPads; use TestFlight there.
 - A hardware keyboard reaches text fields only; full keyboard and mouse support comes later.
+- Xbox, PlayStation and other controllers are supported but not yet tested on every model.
 
 ## Install
 
@@ -64,13 +69,13 @@ Known issues:
 app, then open **[https://testflight.apple.com/join/xrTsUMHr](https://testflight.apple.com/join/xrTsUMHr)** and tap **Accept** and **Install**. No computer and no
 Developer Mode are needed, and new builds arrive through TestFlight.
 
-**Sideloading (alternative).** Download `S-beta-1.ipa` from the
+**Sideloading (alternative).** Download `S-beta-1.01.ipa` from the
 [latest release](https://github.com/arshlevon/-S-/releases/latest) and sideload it with your own
 Apple ID, using **AltStore**, **SideStore** or **Sideloadly**.
 
 Step-by-step instructions for both: **[doc/ipad/INSTALL.md](doc/ipad/INSTALL.md)**.
 
-Requirements for the TestFlight build: an iPad with an **M1 or A14 chip or newer** (iPad Pro M1 and later, iPad Air 4th
+Requirements: an iPad with an **M1 or A14 chip or newer** (iPad Pro M1 and later, iPad Air 4th
 generation and later, iPad mini 6th generation and later, iPad 10th generation and later). It runs
 best on M-series iPads with 8 GB of memory or more; tested on iPad Pro 13-inch, M5. Sideloading
 also needs iPadOS 17.4 or later for AltStore, and a Mac or Windows PC for the first install.

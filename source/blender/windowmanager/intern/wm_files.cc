@@ -1696,8 +1696,11 @@ void wm_history_file_read()
   BLI_file_free_lines(lines);
 #ifdef WITH_APPLE_CROSSPLATFORM
   /* SHARiT (iPad): the app's data container gets a new path when the app is installed again;
-   * recent files recorded under an old one are found under the present one. */
-  WM_ios_recent_files_rebase();
+   * recent files recorded under an old one are found under the present one. -=S=- (12-05): the
+   * list is written back then, so the old paths don't come back with the next read. */
+  if (WM_ios_recent_files_rebase()) {
+    wm_history_file_write();
+  }
 #endif
 }
 
@@ -2745,7 +2748,7 @@ static wmOperatorStatus wm_homefile_write_invoke(bContext *C,
     return WM_operator_confirm_ex(C,
                                   op,
                                   IFACE_("Overwrite Startup File"),
-                                  IFACE_("SHARiT will start next time as it is now."),
+                                  IFACE_("-=S=- will start next time as it is now."),
                                   IFACE_("Overwrite"),
                                   ui::AlertIcon::Question,
                                   false);

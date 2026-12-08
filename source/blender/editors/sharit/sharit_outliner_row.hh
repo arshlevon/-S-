@@ -45,6 +45,10 @@ NS_ASSUME_NONNULL_BEGIN
  * render, a big folder): the icon's side in points, scaled to fit and rounded. 0 (the Outliner):
  * the kit's icon size, the image as it is. */
 @property(nonatomic) CGFloat largeIconSize;
+/** The eye drawn larger than the kit's icons (-=S=- editors, 12-06: the sculpt rail's Objects
+ * panel, the user: "double or triple the size ... it should be pretty big"): the glyph's scale,
+ * its column as wide as the glyph needs and never under 44 pt. 0 (the Outliner): the kit's. */
+@property(nonatomic) CGFloat eyeScale;
 
 /** A row's height, its icons' size and its name's font, for these traits (the kit's). */
 + (CGFloat)rowHeightForTraits:(UITraitCollection *)traits;

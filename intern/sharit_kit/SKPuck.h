@@ -6,8 +6,9 @@
  * \ingroup sharit_kit
  *
  * The puck (new element N1, decision 14): a round glass control with four quadrant keys around
- * a center handle, from Blender's iPad prototype ("iPad v3 polishing"): Shift at the top, Alt on
- * the left, Ctrl at the bottom, Quick Menu on the right (#layout changes it).
+ * a center handle, from Blender's iPad prototype ("iPad v3 polishing"); since 12-07 (the user)
+ * Shift at the top, Ctrl on the right, Alt at the bottom and Quick Menu on the left (#layout
+ * changes it).
  *
  * - Shift, Ctrl, Alt: tap latches the key for the next touch (`-[SKModifiers tapKey:]`),
  *   double-tap locks it, holding works like holding the key (`setKey:held:`). On keys are blue;
@@ -47,7 +48,8 @@ typedef struct SKPuckLayout {
   SKPuckKey top, right, bottom, left;
 } SKPuckLayout;
 
-/** Blender's prototype: Shift top, Quick Menu right, Ctrl bottom, Alt left. */
+/** The layout: Shift top, Ctrl right, Alt bottom, Quick Menu left (-=S=- 12-07, the user; the
+ * prototype had Ctrl at the bottom, Quick Menu right and Alt left). */
 extern const SKPuckLayout SKPuckLayoutPrototype;
 
 @interface SKPuck : SKControl
@@ -72,6 +74,36 @@ extern const SKPuckLayout SKPuckLayoutPrototype;
 
 /** Default YES: hidden while a hardware keyboard is attached (the keyboard has the keys). */
 @property(nonatomic) BOOL hidesWithHardwareKeyboard;
+/** Hidden by the person's own choice (default NO), whatever the keyboard (-=S=- editors, 12-06:
+ * Touch's "Puck" option, for someone who uses a game controller instead). */
+@property(nonatomic) BOOL userHidden;
+
+/** (-=S=- editors, 12-07) A view shown above the puck while it is expanded (the on-screen
+ * controller, `SKPuckControls`): as wide as the puck, as tall as its `sizeThatFits:` for that
+ * width says, centred over it with a gap. It moves, hides and resizes with the puck; when it
+ * hides (the puck shrinks to a dot or hides) and it answers `releaseAll`, that is sent. */
+@property(nonatomic, nullable, strong) UIView *accessoryView;
+/** Whether the accessory shows now (set, the puck expanded and shown). */
+@property(nonatomic, readonly) BOOL accessoryShown;
+/** What the puck shows, in its superview: the circle (or dot) and, while it shows, the
+ * accessory over it (for the host's layout: nothing of its own may lie under it). */
+@property(nonatomic, readonly) CGRect visibleFrame;
+
+/** Called after what the puck shows moved or changed (a move, the dot, hidden or shown, a new
+ * size): the host's layout around #visibleFrame may follow. */
+@property(nonatomic, nullable, copy) void (^layoutChanged)(SKPuck *puck);
+
+/** (-=S=- editors, 12-07) Keys a game controller holds now (bits `1 << SKPuckKey`): lit as a
+ * key in use, for as long as it holds them, so a viewer sees what is pressed (the host sets it
+ * each turn from the controller's state). Lit is one look for every key in use: a modifier on, a
+ * finger on a key, the controller's: the accent filled, the label white, the accent's glow. */
+@property(nonatomic) NSUInteger padKeys;
+/** Development: the names of the keys lit now ("Shift", "Ctrl", "Alt", "Quick Menu"). */
+- (NSArray<NSString *> *)litKeyNamesForCheck;
+
+/** (-=S=- editors, 12-07) A person dragged the puck this session (its centre moved by a finger):
+ * the host's own placements stop then. */
+@property(nonatomic, readonly) BOOL movedByPerson;
 
 /** Diameter in points (default 170, the prototype's size). */
 @property(nonatomic) CGFloat diameter;

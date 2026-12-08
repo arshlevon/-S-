@@ -31,6 +31,7 @@
 #  include "BLI_string.hh"
 
 #  include "editors/sculpt_paint/mesh/sculpt_gpu.hh"
+#  include "editors/sculpt_paint/mesh/sculpt_gpu_mesh.hh"
 #endif
 
 namespace blender::ed::sculpt_paint::brushes {
@@ -116,6 +117,7 @@ static void apply_masks_faces(const Depsgraph &depsgraph,
 }
 
 static void do_smooth_brush_mesh(const Depsgraph &depsgraph,
+                                 const Sculpt &sd,
                                  const Brush &brush,
                                  Object &object,
                                  const IndexMask &node_mask,
@@ -143,6 +145,22 @@ static void do_smooth_brush_mesh(const Depsgraph &depsgraph,
   bke::SpanAttributeWriter<float> mask = write_attributes.lookup_for_write_span<float>(
       ".sculpt_mask");
   const VArraySpan hide_vert = *attributes.lookup<bool>(".hide_vert", bke::AttrDomain::Point);
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: on the GPU when it can take the dab (the node mask flags are made there too). */
+  if (mask && gpu_sculpt::mesh_smooth_mask_brush(depsgraph,
+                                                 sd,
+                                                 object,
+                                                 brush,
+                                                 iteration_strengths(brush_strength),
+                                                 mask.span,
+                                                 node_mask))
+  {
+    pbvh.tag_masks_changed(node_mask);
+    mask.finish();
+    return;
+  }
+#endif
 
   threading::EnumerableThreadSpecific<LocalData> all_tls;
   for (const float strength : iteration_strengths(brush_strength)) {
@@ -311,7 +329,7 @@ void do_smooth_mask_brush(const Depsgraph &depsgraph,
   boundary::ensure_boundary_info(object);
   switch (pbvh.type()) {
     case bke::pbvh::Type::Mesh: {
-      do_smooth_brush_mesh(depsgraph, brush, object, node_mask, brush_strength);
+      do_smooth_brush_mesh(depsgraph, sd, brush, object, node_mask, brush_strength);
       break;
     }
     case bke::pbvh::Type::Grids: {

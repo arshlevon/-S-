@@ -16,12 +16,15 @@
 
 #import <UIKit/UIKit.h>
 
+#include "WM_sharit.hh"
+
 #include <functional>
 #include <string>
 #include <vector>
 
 #include "sharit_internal.hh"
 
+#import "SKItems.h"
 #import "SKTheme.h"
 
 namespace blender::ed::sharit {
@@ -96,6 +99,7 @@ using blender::ed::sharit::InfoSheetLink;
 
 @interface SHInfoSheetController : UITableViewController <UIAdaptivePresentationControllerDelegate>
 - (instancetype)initWithTitle:(NSString *)title
+                       marked:(BOOL)marked
                    paragraphs:(NSArray<NSString *> *)paragraphs
                         links:(const std::vector<InfoSheetLink> &)links;
 @end
@@ -103,9 +107,11 @@ using blender::ed::sharit::InfoSheetLink;
 @implementation SHInfoSheetController {
   NSArray<NSString *> *_paragraphs;
   std::vector<InfoSheetLink> _links;
+  BOOL _marked;
 }
 
 - (instancetype)initWithTitle:(NSString *)title
+                       marked:(BOOL)marked
                    paragraphs:(NSArray<NSString *> *)paragraphs
                         links:(const std::vector<InfoSheetLink> &)links
 {
@@ -113,7 +119,8 @@ using blender::ed::sharit::InfoSheetLink;
   if (self) {
     _paragraphs = [paragraphs copy];
     _links = links;
-    self.navigationItem.title = title;
+    _marked = marked;
+    self.navigationItem.title = marked ? @"S" : title;
   }
   return self;
 }
@@ -121,7 +128,23 @@ using blender::ed::sharit::InfoSheetLink;
 - (void)viewDidLoad
 {
   [super viewDidLoad];
-  self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAlways;
+  self.navigationItem.largeTitleDisplayMode = _marked ? UINavigationItemLargeTitleDisplayModeNever :
+                                                        UINavigationItemLargeTitleDisplayModeAlways;
+  if (_marked) {
+    /* -=S=-: the title is the S mark in its orange (as the welcome sheet's); VoiceOver "S", a
+     * heading. */
+    blender::WM_sharit_kit_icons();
+    UIImageView *mark = [[UIImageView alloc] initWithImage:[SKIcons icon:@"SHARIT_MARK"
+                                                                   size:28.0]];
+    mark.contentMode = UIViewContentModeScaleAspectFit;
+    mark.isAccessibilityElement = YES;
+    mark.accessibilityLabel = @"S";
+    mark.accessibilityTraits = UIAccessibilityTraitHeader | UIAccessibilityTraitImage;
+    mark.accessibilityIdentifier = @"SHARiTInfoMark";
+    [mark.heightAnchor constraintEqualToConstant:28.0].active = YES;
+    [mark.widthAnchor constraintEqualToConstant:28.0].active = YES;
+    self.navigationItem.titleView = mark;
+  }
   self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
       initWithBarButtonSystemItem:UIBarButtonSystemItemClose
                            target:self
@@ -231,6 +254,7 @@ using blender::ed::sharit::InfoSheetLink;
 namespace blender::ed::sharit {
 
 bool info_sheet_show(const std::string &title,
+                     const bool marked,
                      const std::vector<std::string> &paragraphs,
                      const std::vector<InfoSheetLink> &links,
                      std::function<void(int id)> picked,
@@ -248,6 +272,7 @@ bool info_sheet_show(const std::string &title,
   }
   SHInfoSheetController *controller = [[SHInfoSheetController alloc]
       initWithTitle:[NSString stringWithUTF8String:title.c_str()] ?: @""
+             marked:marked
          paragraphs:ns_paragraphs
               links:links];
   UINavigationController *nav = [[UINavigationController alloc]

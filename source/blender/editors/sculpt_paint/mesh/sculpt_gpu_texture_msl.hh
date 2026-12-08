@@ -397,8 +397,10 @@ static float4 stex_boxsample(constant SculptTexParams &t,
 }
 
 /* #RE_texture_evaluate of an image texture (placement, `do_2d_mapping` with flat mapping,
- * `imagewrap`), returning the intensity: the luminance of the color. */
-static float stex_evaluate(constant SculptTexParams &t, device const uchar *pixels, const float3 vec)
+ * `imagewrap`), returning the color (`texres.trgba` after `BRICONTRGB`; #paint_get_tex_pixel's
+ * `r_rgba`). */
+static float4 stex_evaluate_rgba(constant SculptTexParams &t, device const uchar *pixels,
+                                 const float3 vec)
 {
   float texvec[3];
   for (int i = 0; i < 3; i++) {
@@ -459,12 +461,12 @@ static float stex_evaluate(constant SculptTexParams &t, device const uchar *pixe
   if (t.extend == 4) {
     if (x < 0 || y < 0 || x >= t.width || y >= t.height || texvec[2] < -1.0f || texvec[2] > 1.0f)
     {
-      return 0.0f;
+      return float4(0.0f); /* (clipped: no color; the intensity 0) */
     }
   }
   else if (t.extend == 2) {
     if (x < 0 || y < 0 || x >= t.width || y >= t.height) {
-      return 0.0f;
+      return float4(0.0f); /* (clipped: no color; the intensity 0) */
     }
   }
   else {
@@ -546,6 +548,13 @@ static float stex_evaluate(constant SculptTexParams &t, device const uchar *pixe
     }
   }
 
+  return c;
+}
+
+/* #RE_texture_evaluate of an image texture, returning the intensity: the luminance of the color. */
+static float stex_evaluate(constant SculptTexParams &t, device const uchar *pixels, const float3 vec)
+{
+  const float4 c = stex_evaluate_rgba(t, pixels, vec);
   /* #IMB_colormanagement_get_luminance (#dot_v3v3). */
   return t.luma[0] * c.x + t.luma[1] * c.y + t.luma[2] * c.z;
 }
@@ -622,6 +631,44 @@ static float sculpt_texture_value(constant SculptTexParams &t,
     y = flen * precise::sin(angle);
   }
   return stex_evaluate(t, pixels, float3(x, y, 0.0f)) + t.bias;
+}
+
+/**
+ * #apply_brush_texture's color for a vertex at `position` with the area plane mapping (what the
+ * vector displacement brush moves a vertex by, before its factor): 1 without a texture.
+ */
+static float3 sculpt_texture_rgb_area(constant SculptTexParams &t,
+                                      device const uchar *pixels,
+                                      const float3 position)
+{
+  if (t.enabled == 0) {
+    return float3(1.0f);
+  }
+  float3 point = float3(position.x - t.plane_offset[0],
+                        position.y - t.plane_offset[1],
+                        position.z - t.plane_offset[2]);
+  if (t.radial != 0) {
+    point = stex_mul_m4_v3(t.symm_rot_inv, point);
+  }
+  if ((t.flip & 1) != 0) {
+    point.x = -point.x;
+  }
+  if ((t.flip & 2) != 0) {
+    point.y = -point.y;
+  }
+  if ((t.flip & 4) != 0) {
+    point.z = -point.z;
+  }
+  const float3 local = stex_mul_m4_v3(t.local_mat, point);
+  float x = local.x;
+  float y = local.y;
+  x *= t.size[0];
+  y *= t.size[1];
+  x += t.ofs[0];
+  y += t.ofs[1];
+  const float4 c = stex_evaluate_rgba(t, pixels, float3(x, y, 0.0f));
+  /* `add_v3_fl(r_rgba, brush.texture_sample_bias)`. */
+  return float3(c.x + t.bias, c.y + t.bias, c.z + t.bias);
 }
 )MSL";
 

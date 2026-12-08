@@ -218,6 +218,9 @@ struct wmGamepadState {
   /** SHARiT: the battery, see #GHOST_GamepadState (-1 while not read). */
   int16_t power_info;
   bool battery_lost;
+  /** -=S=-: a controller iPadOS knows, its own battery (see #GHOST_GamepadState). */
+  float battery_level;
+  int8_t battery_state;
 };
 /** SHARiT: whether the Gamepad preferences are on screen (renew about each second while they
  * are): the controller's battery level is sampled meanwhile. */
@@ -317,9 +320,10 @@ void WM_ios_native_ui_file_loaded();
  * After Blender has read its recent files: an entry recorded under an earlier data container of
  * this app (`.../Containers/Data/Application/<UUID>/...`: iOS gives the container a new path
  * when the app is installed again) is pointed at the same file under the present container,
- * when it is there. An entry that then names a file already in the list is dropped.
+ * when it is there. An entry that then names a file already in the list is dropped. True when
+ * the list changed (the caller writes it back).
  */
-void WM_ios_recent_files_rebase();
+bool WM_ios_recent_files_rebase();
 /** File path of the iOS system interface font, false when not found. */
 bool WM_ios_system_ui_font_path(char *r_buf, size_t buf_size);
 /** File path of the iOS system monospaced font (SF Mono). */

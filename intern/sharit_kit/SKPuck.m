@@ -11,13 +11,17 @@
 #import "SKGlass.h"
 #import "SKItems.h"
 #import "SKPuck.h"
+#import "SKPuckControls.h" /* (#accessoryView's `releaseAll`.) */
 
 #if !__has_feature(objc_arc)
 #  error "sharit_kit must be compiled with -fobjc-arc"
 #endif
 
+/* (-=S=- editors, 12-07, the user: "the top should be Shift, the right should be Control, the
+ * bottom should be Alt, and then the left still stay quick menu". A game controller's D-pad
+ * matches it, `wm_ios_native_ui.cc` #gamepad_tick.) */
 const SKPuckLayout SKPuckLayoutPrototype = {
-    SKPuckKeyShift, SKPuckKeyQuickMenu, SKPuckKeyCtrl, SKPuckKeyAlt};
+    SKPuckKeyShift, SKPuckKeyCtrl, SKPuckKeyAlt, SKPuckKeyQuickMenu};
 
 /** Hold longer than this and a key works like a held key. */
 static const NSTimeInterval k_hold_time = 0.35;
@@ -29,6 +33,8 @@ static const CGFloat k_drag_slop = 8.0;
 static const CGFloat k_dot_diameter = 30.0;
 /** Distance kept from the safe area's edges. */
 static const CGFloat k_edge_margin = 8.0;
+/** The gap between the puck's circle and the accessory above it. */
+static const CGFloat k_accessory_gap = 12.0;
 
 enum { k_part_none = -1, k_part_center = 4 };
 
@@ -384,6 +390,7 @@ static const CGFloat k_default_diameter = 170.0;
   self.bounds = CGRectMake(0, 0, _diameter, _diameter);
   self.center = c;
   [self invalidateIntrinsicContentSize];
+  [self sk_layoutChanged];
 }
 
 - (CGSize)intrinsicContentSize
@@ -397,6 +404,63 @@ static const CGFloat k_default_diameter = 170.0;
 {
   return _collapsed ? k_dot_diameter * 0.5 :
                       MIN(self.bounds.size.width, self.bounds.size.height) * 0.5;
+}
+
+- (CGFloat)sk_accessoryHeight
+{
+  if (_accessoryView == nil) {
+    return 0.0;
+  }
+  const CGFloat w = MIN(self.bounds.size.width, self.bounds.size.height);
+  return [_accessoryView sizeThatFits:CGSizeMake(w, CGFLOAT_MAX)].height;
+}
+
+- (void)setAccessoryView:(UIView *)accessoryView
+{
+  if (_accessoryView == accessoryView) {
+    return;
+  }
+  [_accessoryView removeFromSuperview];
+  _accessoryView = accessoryView;
+  if (accessoryView) {
+    accessoryView.alpha = _collapsed ? 0.0 : 1.0;
+    accessoryView.userInteractionEnabled = !_collapsed;
+    [self insertSubview:accessoryView atIndex:0];
+  }
+  [self setNeedsLayout];
+  [self layoutIfNeeded];
+  [self keepOnScreenAnimated:NO];
+  [self sk_updateAccessibilityValues];
+}
+
+- (BOOL)accessoryShown
+{
+  return _accessoryView != nil && !_collapsed && !self.hidden;
+}
+
+/** How far above the circle's middle the puck shows (the accessory, while expanded). */
+- (CGFloat)sk_extentAbove
+{
+  const CGFloat r = [self sk_visibleRadius];
+  if (_accessoryView == nil || _collapsed) {
+    return r;
+  }
+  return r + k_accessory_gap + [self sk_accessoryHeight];
+}
+
+- (CGRect)visibleFrame
+{
+  const CGPoint v = [self sk_visibleCenter];
+  const CGFloat r = [self sk_visibleRadius];
+  const CGFloat up = [self sk_extentAbove];
+  return CGRectMake(v.x - r, v.y - up, r * 2.0, up + r);
+}
+
+- (void)sk_releaseAccessory
+{
+  if ([_accessoryView respondsToSelector:@selector(releaseAll)]) {
+    [(SKPuckControls *)_accessoryView releaseAll];
+  }
 }
 
 - (void)layoutSubviews
@@ -413,6 +477,11 @@ static const CGFloat k_default_diameter = 170.0;
   _center_view.frame = CGRectMake(c.x - rc, c.y - rc, rc * 2.0, rc * 2.0);
   _center_view.layer.cornerRadius = rc;
   _grip.frame = _center_view.bounds;
+  if (_accessoryView) {
+    const CGFloat ah = [self sk_accessoryHeight];
+    _accessoryView.frame = CGRectMake(c.x - r_out, c.y - r_out - k_accessory_gap - ah, r_out * 2.0,
+                                      ah);
+  }
 
   if (_collapsed) {
     return;
@@ -471,15 +540,17 @@ static const CGFloat k_default_diameter = 170.0;
   for (int q = 0; q < 4; q++) {
     const SKPuckKey key = [self sk_keyForQuadrant:q];
     const SKModifierFlags flag = flag_for_key(key);
-    const BOOL on = flag && (active & flag);
-    UIColor *fill = UIColor.clearColor;
-    if (on) {
-      fill = SKTheme.accent;
-    }
-    else if (_pressed[q]) {
-      fill = [UIColor colorWithWhite:1.0 alpha:0.16];
-    }
-    _fills[q].fillColor = fill.CGColor;
+    /* (12-07) Lit: on, a finger on it, or the controller holding it; one look for all of them,
+     * the tool in use's (`sharit_touch_layout.mm` #SHToolGlow): the accent filled, a 1 pt
+     * accent edge, the accent's glow around it, the label white. */
+    const BOOL on = (flag && (active & flag)) || _pressed[q] || ((_padKeys >> key) & 1);
+    _fills[q].fillColor = (on ? SKTheme.accent : UIColor.clearColor).CGColor;
+    _fills[q].strokeColor = SKTheme.accent.CGColor;
+    _fills[q].lineWidth = on ? 1.0 : 0.0;
+    _fills[q].shadowColor = SKTheme.accent.CGColor;
+    _fills[q].shadowOffset = CGSizeZero;
+    _fills[q].shadowRadius = 6.0;
+    _fills[q].shadowOpacity = on ? 0.8f : 0.0f;
     _labels[q].text = label_for_key(key, q == 1 || q == 3);
     _labels[q].textColor = on ? UIColor.whiteColor : SKTheme.labelPrimary;
     _locks[q].hidden = !(flag && (locked & flag));
@@ -497,6 +568,29 @@ static const CGFloat k_default_diameter = 170.0;
   [self sk_updateAccessibilityValues];
 }
 
+- (void)setPadKeys:(NSUInteger)padKeys
+{
+  if (_padKeys == padKeys) {
+    return;
+  }
+  _padKeys = padKeys;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES]; /* (At once: a frame behind the controller at most.) */
+  [self sk_updateKeys];
+  [CATransaction commit];
+}
+
+- (NSArray<NSString *> *)litKeyNamesForCheck
+{
+  NSMutableArray<NSString *> *out = [NSMutableArray array];
+  for (int q = 0; q < 4; q++) {
+    if (_fills[q].lineWidth > 0.0) {
+      [out addObject:name_for_key([self sk_keyForQuadrant:q])];
+    }
+  }
+  return out;
+}
+
 - (void)sk_modifiersChanged
 {
   [self sk_updateKeys];
@@ -505,11 +599,24 @@ static const CGFloat k_default_diameter = 170.0;
 - (void)sk_keyboardChanged
 {
   const BOOL keyboard = GCKeyboard.coalescedKeyboard != nil;
-  const BOOL hide = _hidesWithHardwareKeyboard && keyboard;
+  const BOOL hide = (_hidesWithHardwareKeyboard && keyboard) || _userHidden;
   if (hide && !self.hidden) {
     [SKModifiers.shared reset];
+    [self sk_releaseAccessory];
   }
-  self.hidden = hide;
+  if (self.hidden != hide) {
+    self.hidden = hide;
+    [self sk_layoutChanged];
+  }
+}
+
+- (void)setUserHidden:(BOOL)userHidden
+{
+  if (_userHidden == userHidden) {
+    return;
+  }
+  _userHidden = userHidden;
+  [self sk_keyboardChanged];
 }
 
 - (void)setHidesWithHardwareKeyboard:(BOOL)hides
@@ -536,6 +643,11 @@ static const CGFloat k_default_diameter = 170.0;
 {
   if (self.hidden || self.alpha < 0.01) {
     return NO;
+  }
+  if (_accessoryView && !_collapsed &&
+      [_accessoryView pointInside:[self convertPoint:point toView:_accessoryView] withEvent:event])
+  {
+    return YES;
   }
   const CGPoint c = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
   const CGFloat r = MAX([self sk_visibleRadius] + 4.0, SKTheme.minimumHitSize * 0.5);
@@ -709,6 +821,7 @@ static const CGFloat k_default_diameter = 170.0;
     const CGPoint p = [touch locationInView:self];
     if (t.part == k_part_center) {
       if (t.moved) {
+        _movedByPerson = YES;
         [self keepOnScreenAnimated:YES];
         [self sk_savePosition];
         [self sk_haptic:SKHapticEventDrop at:p];
@@ -778,8 +891,13 @@ static const CGFloat k_default_diameter = 170.0;
     return;
   }
   _collapsed = collapsed;
+  if (collapsed) {
+    [self sk_releaseAccessory];
+  }
+  _accessoryView.userInteractionEnabled = !collapsed;
   void (^apply)(void) = ^{
     self->_keys_view.alpha = collapsed ? 0.0 : 1.0;
+    self->_accessoryView.alpha = collapsed ? 0.0 : 1.0;
     [self setNeedsLayout];
     [self layoutIfNeeded];
   };
@@ -794,6 +912,7 @@ static const CGFloat k_default_diameter = 170.0;
     [self keepOnScreenAnimated:NO];
   }
   [self sk_updateAccessibilityValues];
+  [self sk_layoutChanged];
 }
 
 /* Position. */
@@ -802,6 +921,14 @@ static const CGFloat k_default_diameter = 170.0;
 {
   _offset = offset;
   self.transform = CGAffineTransformMakeTranslation(offset.x, offset.y);
+  [self sk_layoutChanged];
+}
+
+- (void)sk_layoutChanged
+{
+  if (_layoutChanged) {
+    _layoutChanged(self);
+  }
 }
 
 /** Where the puck shows, in the superview (its laid-out center plus the user's move). */
@@ -830,7 +957,7 @@ static const CGFloat k_default_diameter = 170.0;
   const CGPoint v = [self sk_visibleCenter];
   CGPoint c = v;
   c.x = MAX(CGRectGetMinX(safe) + r, MIN(c.x, CGRectGetMaxX(safe) - r));
-  c.y = MAX(CGRectGetMinY(safe) + r, MIN(c.y, CGRectGetMaxY(safe) - r));
+  c.y = MAX(CGRectGetMinY(safe) + [self sk_extentAbove], MIN(c.y, CGRectGetMaxY(safe) - r));
   if (CGPointEqualToPoint(c, v)) {
     return;
   }
@@ -1050,6 +1177,10 @@ static const CGFloat k_default_diameter = 170.0;
   center.accessibilityHint = _collapsed ? NSLocalizedString(@"Shows the modifier keys", nil) :
                                           NSLocalizedString(@"Shrinks the puck to a dot", nil);
   [visible insertObject:center atIndex:0];
+  if (_accessoryView && !_collapsed) {
+    /* (Top to bottom: the accessory over the puck first.) */
+    [visible insertObject:_accessoryView atIndex:0];
+  }
   self.accessibilityElements = visible;
 }
 

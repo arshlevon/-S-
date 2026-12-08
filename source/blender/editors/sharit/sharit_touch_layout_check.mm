@@ -2639,13 +2639,14 @@ static void anchor_after(const double seconds, std::function<void(bContext *)> f
 
 static void anchor_check_step(FILE *out, const std::string &tag, const size_t i)
 {
-  static const char *names[] = {"Transform Orientations", "Snapping",
-                                "Proportional Editing options", "Selectability & Visibility",
-                                "Gizmos", "Overlays", "Mode Overlays", "Shading options",
+  /* (-=S=- 12-05: Snapping's, Proportional Editing's, Gizmos', Overlays' and Shading's
+   * popovers open on their buttons' holds, which this check's tap doesn't make: not here.) */
+  static const char *names[] = {"Transform Orientation", "Selectability & Visibility",
+                                "Mode Overlays",
                                 "Mesh Options", "Color Attributes", "Vertex Groups",
                                 "Sculpt Snapping", "Auto-Masking", "Texture Slots", "Texture Masking",
                                 "Stroke Placement", "Drawing Plane", "Layers", "Guides",
-                                "Brushes", "Search"};
+                                "Brushes"}; /* (No Search button since 12-06.) */
   if (i >= ARRAY_SIZE(names)) {
     enqueue_edit(nullptr, [out, tag](bContext *C) {
       popups_close_blender(C);

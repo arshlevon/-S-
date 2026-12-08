@@ -329,7 +329,7 @@ void eval_limit_point_and_derivatives(Subdiv *subdiv,
 
 #ifdef WITH_APPLE_CROSSPLATFORM
 /* Development switches (`mtl_ios_shader_stats.mm`): `subdiv_cpu_` "on" evaluates on the CPU. */
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
+#include "BLI_sharit_dev_switch.hh"
 #endif
 
 void eval_limit_points_and_derivatives(Subdiv *subdiv,
@@ -353,7 +353,7 @@ void eval_limit_points_and_derivatives(Subdiv *subdiv,
   /* The GPU pays off from about this many points (one round trip a batch). */
   if (points.size() >= 16384) {
 #  ifdef WITH_APPLE_CROSSPLATFORM
-    const bool use_gpu = !GPU_ios_dev_switch("subdiv_cpu_");
+    const bool use_gpu = !SHARIT_DEV_SWITCH("subdiv_cpu_");
 #  else
     const bool use_gpu = true;
 #  endif
@@ -413,7 +413,7 @@ void eval_limit_points_as_batch(Subdiv *subdiv,
   /* As #eval_limit_points_and_derivatives decides for a batch of `batch_points`. */
   if (batch_points >= 16384) {
 #  ifdef WITH_APPLE_CROSSPLATFORM
-    const bool use_gpu = !GPU_ios_dev_switch("subdiv_cpu_");
+    const bool use_gpu = !SHARIT_DEV_SWITCH("subdiv_cpu_");
 #  else
     const bool use_gpu = true;
 #  endif

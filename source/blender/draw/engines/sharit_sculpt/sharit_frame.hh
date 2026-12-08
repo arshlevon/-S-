@@ -74,6 +74,15 @@ void paint_cursor_draw_set(PaintCursorDrawFn fn);
 PaintCursorDrawFn paint_cursor_draw_get();
 
 /**
+ * Called by the renderer before the frame's pass begins (inside the draw, outside any render
+ * pass), for work the paint cursor callback must not do inside the pass: the window manager draws
+ * the region's text once into a tiny target there, so the font's glyph uploads (a blit, which
+ * would end the frame's pass on Metal) happen first. Set and cleared with the paint cursors.
+ */
+void pre_pass_draw_set(PaintCursorDrawFn fn);
+PaintCursorDrawFn pre_pass_draw_get();
+
+/**
  * The region SHARiT's frame draws (set by the window manager around each frame it hands over;
  * nullptr after), and whether drawing for \a region happens inside SHARiT's frame now: its paint
  * cursors then draw in the frame's pass (immediate mode flipped in Y), where the overlay hook's

@@ -12,6 +12,7 @@ list gives a wrapped label's lines), never from a picture."""
 
 import time
 
+import test_header_hold as hold
 import test_modifiers as tm
 
 
@@ -60,7 +61,7 @@ def _popups(b):
 
 
 def test_switch_names_in_viewport_overlays_are_whole_and_lead_their_rows(b):
-    b.tap(b.one(text="Overlays", cls="SKButton"))
+    hold.open_options(b, "Overlays")  # (A hold on Show Overlays.)
     b.wait_for(text="Viewport Overlays")
     time.sleep(0.6)
     faults = _broken_words(b, "Viewport Overlays") + _switch_rows(b, "Viewport Overlays")
@@ -73,7 +74,7 @@ def test_switch_names_in_every_floating_row_popup_are_whole(b):
     for name, shows in (("Gizmos", "Viewport Gizmos"), ("Selectability & Visibility", "Mesh"),
                         ("Snapping", "Snap Target"), ("Shading", "Lighting"),
                         ("Proportional Editing options", "Proportional Size")):
-        b.tap(b.one(text=name, cls="SKButton"))
+        hold.open_options(b, name)
         b.wait_for(text=shows)
         time.sleep(0.6)
         faults += _broken_words(b, name) + _switch_rows(b, name)

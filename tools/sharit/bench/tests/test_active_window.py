@@ -63,6 +63,7 @@ def test_a_latched_shift_reaches_the_first_tap_after_preferences_closes(b):
     (`GHOST_WindowManager::removeWindow`), so the puck's Shift went to no window, and the tap that
     gave the focus back came without it."""
     _puck(b, "show")
+    _puck(b, "expand")  # (Every launch starts it as its dot, 12-07.)
     try:
         b.py(SETUP)
         time.sleep(0.5)

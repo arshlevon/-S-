@@ -47,12 +47,12 @@
 
 #include "WM_api.hh"
 
+#include "BLI_sharit_dev_switch.hh"
 #include "../sharit_editor_canvas.hh"
 #include "../sharit_internal.hh" /* next_turn, documents_dir. */
 #include "../node/sharit_node_intern.hh" /* find_region. */
 #include "info_intern.hh" /* info_report_mask. */
 
-extern "C" bool GPU_ios_dev_switch(const char *name);
 
 using namespace blender;
 using namespace blender::ed::sharit;
@@ -325,7 +325,7 @@ namespace {
  * (as the long press's actions), "read" (the rows: count, selected rows, the last message). */
 void dev_requests(const std::shared_ptr<InfoShared> &shared)
 {
-  if (!GPU_ios_dev_switch("sharit_info_log_")) {
+  if (!SHARIT_DEV_SWITCH("sharit_info_log_")) {
     return;
   }
   const std::string path = documents_dir() + "/sharit_info_request";
@@ -490,7 +490,7 @@ bool info_region_native(const bContext *C, const ARegion *region)
   if (C == nullptr || region == nullptr || region->regiontype != RGN_TYPE_WINDOW) {
     return false;
   }
-  const bool on = CTX_wm_space_info(C) != nullptr && GPU_ios_dev_switch("sharit_info_") &&
+  const bool on = CTX_wm_space_info(C) != nullptr && SHARIT_DEV_SWITCH("sharit_info_") &&
                   U.interface_style.style == USER_INTERFACE_STYLE_TOUCH && frame_active();
   static bool hosted = false;
   if (on) {

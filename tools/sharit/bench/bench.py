@@ -23,6 +23,7 @@ import glob
 import json
 import math
 import os
+import re
 import subprocess
 import time
 
@@ -142,6 +143,128 @@ class Bench:
                                        "Application Support", "Blender", "*", "config"))
         return os.path.join(found[0], "recovery")
 
+    LSREGISTER = ("/System/Library/Frameworks/CoreServices.framework/Frameworks/"
+                  "LaunchServices.framework/Support/lsregister")
+
+    @staticmethod
+    def _stale_mounts(mount_text, app=None):
+        """The mount points of translocation mounts of `app`'s Wrapper (default: this copy's) in
+        `mount`'s output: lines "<app>/Wrapper on <mount point> (nullfs, ...)"."""
+        prefix = os.path.join(app or APP, "Wrapper") + " on "
+        return [l[len(prefix):].rsplit(" (", 1)[0] for l in mount_text.splitlines()
+                if l.startswith(prefix)]
+
+    @staticmethod
+    def _clear_plan(mount_points, app_running, open_files):
+        """What to do about mounts still there after the wait: ("launch", []) with none;
+        ("clear", mount points) when the copy isn't running and nothing has a file open on them
+        (a mount lsd failed to remove: 12-06, errno 16 at the app's death); ("stop", why) when
+        the copy runs or something holds them (they are someone's, not left over)."""
+        if not mount_points:
+            return "launch", []
+        if app_running:
+            return "stop", "the copy is running (%s)" % app_running
+        if open_files:
+            return "stop", "files are open on it: %s" % open_files
+        return "clear", list(mount_points)
+
+    # How long the copy must stay settled (no translocation mount, not running) before a launch:
+    # lsd's removal of the last mount runs on past the mount's going (see below).
+    SETTLE = 2.0
+
+    @classmethod
+    def _settle_step(cls, clear, gone_at, now):
+        """One look of the launch's wait. `clear`: the copy has no mount and isn't running;
+        `gone_at`: since when it has been clear (None: it wasn't). Returns the new `gone_at` and
+        whether it has been clear for SETTLE seconds."""
+        if not clear:
+            return None, False
+        gone_at = now if gone_at is None else gone_at
+        return gone_at, now - gone_at >= cls.SETTLE
+
+    @classmethod
+    def _wait_translocation_gone(cls, timeout=10.0):
+        """macOS runs a wrapped iPad app from a translocation mount of its Wrapper (lsd's
+        `SecTranslocateCreateGeneric`, one per app path) and removes it after the app quits. A
+        launch in that moment (12-06 09:24: 58 ms after the last instance quit) takes the mount
+        while lsd removes it; lsd finds it busy (errno 16), leaves it for good, and every later
+        launch of that copy brings macOS's modal "the developer did not intend for it to run on
+        this Mac" in front of whoever uses the Mac. So: wait until the copy's mount is gone. If
+        it stays and is only a leftover (the copy isn't running, no file is open on it), clear
+        it as the master did by hand (12-06): `diskutil unmount` (the user's own mount: no root;
+        `umount` is refused), `lsregister -u` its translocated app, `lsregister -f` the copy's
+        real app. Stop rather than launch into a mount that is still there.
+
+        The mount going is not the end of lsd's work: a launch within ms of lsd's "removed
+        mountpoint" (12-06 19:41 and 23:04, 12-07 06:14; 1-2 ms each) fails to translocate
+        (ENOENT), and the launch's retry leaves a mount whose app is missing ("expected app not
+        inside mountpoint") that the kernel holds busy for good: no process, no open file, and
+        `diskutil` fails; only root's `umount -f` clears it. Half of all relaunches came within
+        0.25 s of the removal (251 of 497, 12-06 to 12-07). So the launch waits until the copy has
+        been settled (no mount, not running) for SETTLE seconds, not only until the mount is
+        gone."""
+        end = time.time() + timeout
+        gone_at = None
+        while True:
+            mounts = cls._stale_mounts(
+                subprocess.run(["/sbin/mount"], capture_output=True, text=True).stdout)
+            running = subprocess.run(["pgrep", "-f", PROCESS_MATCH], capture_output=True,
+                                     text=True).stdout.split()
+            now = time.time()
+            gone_at, settled = cls._settle_step(not mounts and not running, gone_at, now)
+            if settled or (mounts and now > end):
+                break
+            if not mounts and now > end + cls.SETTLE:
+                break
+            time.sleep(0.1)
+        held = []
+        for point in mounts:
+            held += subprocess.run(["lsof", "-nP", "+f", "--", point], capture_output=True,
+                                   text=True, timeout=30).stdout.splitlines()[1:]
+        action, what = cls._clear_plan(mounts, " ".join(running), "; ".join(held[:3]))
+        if action == "launch":
+            return
+        if action == "clear":
+            wrapper = os.path.join(APP, "Wrapper")
+            wrapped = [n for n in os.listdir(wrapper) if n.endswith(".app")]
+            left = list(what)
+            # Up to three tries, 2 s apart (12-06: a mount that was busy for a moment, the last
+            # instance's exit or lsd's own clean-up, was free by the next test's launch), the
+            # copy and the files open on it asked again before each.
+            for attempt in range(3):
+                if attempt:
+                    time.sleep(2.0)
+                    running = subprocess.run(["pgrep", "-f", PROCESS_MATCH], capture_output=True,
+                                             text=True).stdout.split()
+                    held = []
+                    for point in left:
+                        held += subprocess.run(["lsof", "-nP", "+f", "--", point],
+                                               capture_output=True, text=True,
+                                               timeout=30).stdout.splitlines()[1:]
+                    again, why = cls._clear_plan(left, " ".join(running), "; ".join(held[:3]))
+                    if again != "clear":
+                        what = why
+                        break
+                for point in left:
+                    print("bench: clearing a leftover translocation mount of %s: %s (try %d)" % (
+                        APP, point, attempt + 1))
+                    subprocess.run(["/usr/sbin/diskutil", "unmount", point], capture_output=True)
+                    for name in wrapped:
+                        subprocess.run([cls.LSREGISTER, "-u",
+                                        os.path.join(point, "d", "Wrapper", name)],
+                                       capture_output=True)
+                left = cls._stale_mounts(
+                    subprocess.run(["/sbin/mount"], capture_output=True, text=True).stdout)
+                if not left:
+                    subprocess.run([cls.LSREGISTER, "-f", APP], capture_output=True)
+                    return
+            else:
+                what = "diskutil could not unmount %s in three tries" % left[0]
+        raise BenchError("a translocation mount of %s is still there (%s); launching into it "
+                         "brings macOS's 'did not intend to run on this Mac' alert. Clear it with "
+                         "`diskutil unmount <mount point>`, then `lsregister -u` its translocated "
+                         "app and `lsregister -f` the copy's app." % (APP, what))
+
     def launch(self, timeout=120.0, keep_recovery=False, env=None):
         """Starts the app if it is not running, and waits until it answers. `env`: environment
         variables for this launch (e.g. {"MallocScribble": "1"}: freed memory is overwritten, so
@@ -163,6 +286,7 @@ class Bench:
             os.makedirs(self.run, exist_ok=True)
             for old in ([] if keep_recovery else glob.glob(recovery)):
                 self._remove(old)
+            self._wait_translocation_gone()
             # macOS now and then refuses one launch (`open` error -600, a busy Mac). That is the
             # Mac, not SHARiT, and it must not end a whole run (two were lost to it, 12-02 and
             # 12-03): tried again once, and then a BenchError, which costs one test.
@@ -185,6 +309,9 @@ class Bench:
                     raise BenchError("macOS did not launch the bench app (`open` exit %d: %s)" % (
                         opened.returncode, (opened.stderr or "").strip()[:200]))
                 time.sleep(3.0)
+                # A refused launch may have been a failed translocation (12-07 06:14:57): the
+                # retry 3 s later met the half-made mount. Wait for the copy to settle again.
+                self._wait_translocation_gone()
         end = time.time() + timeout
         while time.time() < end:
             if self.alive():
@@ -250,7 +377,8 @@ def _sizes():
         presentations (a panel does not open). A test failing so failed for the Mac, not SHARiT.
         The app's state (UIApplicationStateBackground, 2) or a window's scene's
         (UISceneActivationStateBackground, 2): a window on another macOS desktop leaves the app
-        active (0) while its scene is in the background (the master's bench, 11-30)."""
+        active (0) while its scene is in the background (the master's bench, 11-30). None when the
+        app couldn't be asked (unknown)."""
         try:
             return self.py(self._OBJC + (
                 "_set = _msg(_msg(_app, b'connectedScenes'), b'allObjects')\n"
@@ -260,7 +388,23 @@ def _sizes():
                 "any(int(_msg(s, b'activationState', restype=ctypes.c_long)) == 2 for s in _scenes)"),
                 timeout=10.0) is True
         except Exception:
+            # -=S=- (12-06): unknown, not "no" (a read that failed was taken for an app in front,
+            # so a failure in the background read as a real FAIL); falsy for callers that ask
+            # yes or no.
+            return None
+
+    @staticmethod
+    def screen_locked():
+        """True while the Mac's screen is locked (the console session's `CGSSessionScreenIsLocked`,
+        absent when unlocked): every app's scenes are in the background then, UIKit holds back
+        sheets and a text field takes no caret move (12-05: a run in a locked stretch failed or
+        voided test after test)."""
+        try:
+            out = subprocess.run(["ioreg", "-d1", "-w0", "-k", "IOConsoleUsers"],
+                                 capture_output=True, text=True, timeout=5.0).stdout
+        except (OSError, subprocess.SubprocessError):
             return False
+        return '"CGSSessionScreenIsLocked"=Yes' in out
 
     def size_window(self, width, height):
         """Sizes the app's window so the app sees `width` x `height` points (the Mac shows an
@@ -816,7 +960,7 @@ def _sizes():
                        "select": 1 << 12, "start": 1 << 13, "home": 1 << 14}
 
     def gamepad(self, buttons=(), stick=(0.0, 0.0), l2=0.0, hold=0.25, settle=0.3,
-                release=True):
+                release=True, right_stick=(0.0, 0.0), r2=0.0):
         """A made-up game controller: `buttons` (names of GAMEPAD_BUTTONS) held, the left stick
         at `stick` (up and right positive), the L2 trigger at `l2`, for `hold` seconds; then
         everything let go (the controller stays connected) unless `release` is False.
@@ -825,7 +969,8 @@ def _sizes():
         for name in buttons:
             bits |= self.GAMEPAD_BUTTONS[name]
         self._answered("sharit_gamepad_request", "sharit_gamepad.txt",
-                       ["pad %d %.3f %.3f 0 0 %.3f 0" % (bits, stick[0], stick[1], l2)],
+                       ["pad %d %.3f %.3f %.3f %.3f %.3f %.3f" % (
+                           bits, stick[0], stick[1], right_stick[0], right_stick[1], l2, r2)],
                        "the controller")
         time.sleep(hold)
         if release:
@@ -1027,7 +1172,7 @@ def _sizes():
         one entry per block: `area` and `region` (their type names), `name`, `panel` (its idname)
         and `panel_data` (an instanced panel's own data, a modifier, as a Python expression), and
         `buttons`: `type`, `text`, `key` (the property it edits, as `prop_key()` gives for a
-        native control), `op` (its operator), `disabled`, `inactive`, `f` (its frame, screen
+        native control), `op` (its operator), `menu` (the menu a menu button opens), `disabled`, `inactive`, `f` (its frame, screen
         points). This is how a test reads "what Blender shows" to compare the native interface
         with; in Desktop style a touch at a button's frame works Blender's own button.
         `expand=True` first opens every panel and sub-panel (a folded panel has no buttons);
@@ -1215,25 +1360,60 @@ if _ui:
         """The pie system's pies as they come (see `_PIE_RESET`); returns what was done."""
         return self.py("import bpy\n" + self._OBJC + self._PIE_RESET, window=False)
 
-    def reset(self, style="TOUCH", pie=True):
+    # A native editor's text size, as a pinch on it sets it, is kept across launches
+    # (`sharit.panels.scale.<editor>`, `sharit.outliner.scale`, `sharit_panels.mm` and
+    # `sharit_outliner.mm`). Found 12-06: bench copy 2's Properties were kept at 0.75 (pinched by
+    # random touches over them), and from then on every test that taps a place inside a
+    # Properties text field (`text_fields`) failed there, for days, on any build. So every test
+    # starts at the editors' own size: a kept size is removed with the app closed (the app reads
+    # it when it makes the editor) and the app is started again. Only when one was kept.
+    _PINCH_SCALE = re.compile(r'^\s*"?(sharit\.[A-Za-z_.]*scale[A-Za-z_.]*)"?\s*=', re.M)
+
+    def _prefs_domain(self):
+        return os.path.join(os.path.dirname(self.docs), "Library", "Preferences", BUNDLE_ID)
+
+    def _reset_pinch_scales(self):
+        domain = self._prefs_domain()
+        kept = subprocess.run(["defaults", "read", domain], capture_output=True, text=True).stdout
+        keys = sorted(set(self._PINCH_SCALE.findall(kept)))
+        if not keys:
+            return
+        self.quit()
+        for key in keys:
+            subprocess.run(["defaults", "delete", domain, key], capture_output=True)
+        self.launch()
+
+    def reset(self, style="TOUCH", pie=True, tools=True):
         """Blender's factory startup file in the given interface style, popups closed, and (with
         `pie`) the pie system's pies as they come. A test that checks that a changed pie is kept
-        across a relaunch passes `pie=False` on the reset after the relaunch."""
+        across a relaunch passes `pie=False` on the reset after the relaunch. With `tools`, Touch's
+        tool column open (it is kept across launches when folded into its Tools button: a test
+        that left it folded would leave every later test without tools); a test of the folded
+        column kept across a relaunch passes `tools=False`."""
         # The pie first: a pie left open (a test that failed with it open) stands at the middle
         # of the screen, and a tap there (the popup taps below, the next test's) is a tap on its
         # centre, which steps to the next palette and saves it. Four such steps left bench copy
         # 1's pie on Cloth (12-03, 11:59), and every later test there that picks from the pie's
         # first palette failed.
+        self._reset_pinch_scales()
         if pie:
             self.reset_pie()
         # A native menu or popup the test before left open (it failed with one open, or ended
         # so) stays over the next file and covers its buttons: a tap beside it closes it, as a
         # person would. Before the file is loaded, so whatever that tap did goes with the file.
+        # (The places are the 1376 x 1032 window's, scaled to the window as it is: a test that
+        # sized it smaller (sculpt_controls at 1194 x 834) left the first one below the window,
+        # and the reset failed there, hiding what the test had found, 12-06.)
         for _ in range(4):
-            left = [v for v in self.views() if v.cls in self.POPUP_CLASSES]
+            views = self.views()
+            left = [v for v in views if v.cls in self.POPUP_CLASSES]
             if not left:
                 break
-            for x, y in ((688.0, 1000.0), (688.0, 560.0), (240.0, 1000.0), (1130.0, 1000.0), (688.0, 130.0)):
+            win = [v for v in views if v.cls == "GHOSTUIWindow"]
+            sx = win[0].frame[2] / 1376.0 if win else 1.0
+            sy = win[0].frame[3] / 1032.0 if win else 1.0
+            for x, y in ((688.0 * sx, 1000.0 * sy), (688.0 * sx, 560.0 * sy), (240.0 * sx, 1000.0 * sy),
+                         (1130.0 * sx, 1000.0 * sy), (688.0 * sx, 130.0 * sy)):
                 if not any(v.frame[0] - 8 <= x <= v.frame[0] + v.frame[2] + 8 and
                            v.frame[1] - 8 <= y <= v.frame[1] + v.frame[3] + 8 for v in left):
                     self.tap((x, y), settle=0.6)
@@ -1260,6 +1440,10 @@ if _ui:
             "import bpy\n"
             "if bpy.context.preferences.view.interface_style != %r:\n"
             "    bpy.context.preferences.view.interface_style = %r\n"
+            # (editors, 12-06) Touch's puck shown, as it comes (a test that hid it and failed
+            # before showing it again must not leave every later test without it).
+            "if not getattr(bpy.context.preferences.view, 'show_touch_puck', True):\n"
+            "    bpy.context.preferences.view.show_touch_puck = True\n"
             "bpy.ops.wm.read_homefile(use_factory_startup=True, use_empty=False)\n" % (style, style),
             timeout=60.0, window=False)
         # The dock closed, Blender's popups (the splash) closed and the frame's row of reports
@@ -1296,6 +1480,12 @@ if _ui:
                     break
                 count = now
                 time.sleep(0.2)
+            # (editors, 12-05) The tool column open, as a person would open it: a tap on its Tools
+            # button.
+            toggle = [v for v in self.views() if v.get("id") == "tools-toggle"]
+            if tools and toggle and toggle[0].get("v") == "collapsed":
+                self.tap(toggle[0], settle=0.8)
+                self._views = None
 
     def region_point(self, x_px, y_px):
         """A point in Blender's window pixels (y up from the bottom) as screen points."""

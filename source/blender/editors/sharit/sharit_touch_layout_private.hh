@@ -170,6 +170,11 @@ std::string mode_list_for_check(bContext *C);
 - (std::string)sk_toolTapForCheck:(const std::string &)active_tool;
 - (UIControl *)sk_controlNamed:(NSString *)name;
 - (NSString *)sk_puckRequest:(NSString *)request;
+/** (editors, 12-06) The Quick Menu as the puck's key opens it. */
+- (void)sk_openQuickMenu;
+/** (editors, 12-07) The mode's pie as the puck's key held opens it; returns where (window
+ * points). */
+- (CGPoint)sk_openQuickPie;
 - (NSString *)sk_drawerDragProbe:(CGFloat)dy ok:(BOOL *)r_ok;
 - (void)sk_drawerDragSteps:(CGFloat)total done:(void (^)(NSString *summary, BOOL ok))done;
 - (NSString *)sk_modeGroupSummary:(BOOL *)r_ok;

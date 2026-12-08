@@ -6,6 +6,7 @@
  * \ingroup sharit_kit
  */
 
+#import "SKItems.h"
 #import "SKNumberField.h"
 
 #import <UIKit/UIGestureRecognizerSubclass.h>
@@ -1572,7 +1573,7 @@ typedef NS_ENUM(NSInteger, SKMultiPhase) {
 - (void)setTitle:(NSString *)title
 {
   _title = [title copy];
-  self.accessibilityLabel = title;
+  self.accessibilityLabel = SKSpoken(title);
   for (SKNumberField *field in _fields) {
     field.sk_accessibilityPrefix = title;
   }

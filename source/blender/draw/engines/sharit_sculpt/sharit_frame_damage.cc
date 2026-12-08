@@ -26,7 +26,7 @@
 
 #include "sharit_frame_damage.hh"
 
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
+#include "BLI_sharit_dev_switch.hh"
 
 namespace blender::draw::sharit_frame {
 
@@ -146,7 +146,7 @@ FrameDamage DamageTracker::update(const Object &ob_orig,
 
 bool damage_log_enabled()
 {
-  return GPU_ios_dev_switch("sharit_frame_damage_log_");
+  return SHARIT_DEV_SWITCH("sharit_frame_damage_log_");
 }
 
 void damage_log(const FrameDamage &damage, const int2 &size, const char *plan)

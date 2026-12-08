@@ -600,6 +600,9 @@ void EDBM_redo_state_restore_and_free(BMBackup *backup,
                                       bool recalc_looptris) ATTR_NONNULL(1, 2, 3);
 void EDBM_redo_state_free(BMBackup *backup) ATTR_NONNULL(1);
 
+/** -=S=- hook (12-06): whether this knife operator is drawing a cut line now (`editmesh_knife.cc`). */
+bool EDBM_knife_is_drawing_cut(const wmOperator *op);
+
 namespace ed::mesh {
 
 wmOperatorStatus join_objects_exec(bContext *C, wmOperator *op);

@@ -218,6 +218,7 @@ def _moved(before, after):
 
 def _two_parts_stroked(b):
     """The two-part Multires object with a stroke on its left cube; its shapes before."""
+    s.object_start(b)
     s.run(b, TWO_PARTS)
     assert s.levels(b) == [2, 2, 2], s.levels(b)
     s.brush(b, "Draw")

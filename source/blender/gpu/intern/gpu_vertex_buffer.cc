@@ -304,6 +304,21 @@ void GPU_vertbuf_wrap_handle(VertBuf *verts, uint64_t handle)
   verts->wrap_handle(handle);
 }
 
+#ifdef WITH_METAL_BACKEND
+namespace gpu {
+double mtl_wait_for_work_reading_host_memory();
+}
+#endif
+
+double GPU_vertbuf_host_memory_write_wait()
+{
+#ifdef WITH_METAL_BACKEND
+  return gpu::mtl_wait_for_work_reading_host_memory();
+#else
+  return -1.0;
+#endif
+}
+
 bool GPU_vertbuf_wrap_host_memory(VertBuf &verts, const void *data, const uint vertex_len)
 {
   BLI_assert(verts.format.packed);

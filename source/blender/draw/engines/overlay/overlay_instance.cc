@@ -20,7 +20,7 @@
 
 #ifdef WITH_APPLE_CROSSPLATFORM
 /* Development switches (`mtl_ios_shader_stats.mm`). */
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
+#include "BLI_sharit_dev_switch.hh"
 #endif
 
 namespace blender::draw::overlay {
@@ -28,7 +28,7 @@ namespace blender::draw::overlay {
 bool phase8_off()
 {
 #ifdef WITH_APPLE_CROSSPLATFORM
-  return GPU_ios_dev_switch("p8_off_");
+  return SHARIT_DEV_SWITCH("p8_off_");
 #else
   return true;
 #endif
@@ -157,7 +157,7 @@ void Instance::init()
   {
     const DrawEngine *sculpt_engine = ctx->view_data_active->sharit_sculpt.instance;
     state.sharit_grid_direct = sculpt_engine != nullptr && sculpt_engine->used &&
-                               !GPU_ios_dev_switch("sharit_grid_direct_off_");
+                               !SHARIT_DEV_SWITCH("sharit_grid_direct_off_");
   }
 #endif
 

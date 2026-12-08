@@ -34,6 +34,8 @@
 
 #include "BKE_context.hh"
 
+#include "BLI_sharit_dev_switch.hh"
+
 #include "WM_api.hh"
 
 #include "ED_sharit_frame.hh"
@@ -45,7 +47,6 @@
 using namespace blender;
 using namespace blender::ed::sharit;
 
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
 
 namespace {
 
@@ -406,7 +407,7 @@ void sculpt_rail_tick(bContext *C)
 {
   /* Shown in the SHARiT style while the window's main editor is a 3D view. */
   bool want = U.interface_style.style == USER_INTERFACE_STYLE_NATIVE_IOS &&
-              !GPU_ios_dev_switch("sculpt_rail_off_");
+              !SHARIT_DEV_SWITCH("sculpt_rail_off_");
   if (want) {
     wmWindowManager *wm = CTX_wm_manager(C);
     wmWindow *win = wm ? static_cast<wmWindow *>(wm->windows.first()) : nullptr;

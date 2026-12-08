@@ -30,10 +30,10 @@
 #include "NOD_eval_log.hh"
 #include "NOD_warning.hh"
 
+#include "BLI_sharit_dev_switch.hh"
 #include "../sharit_internal.hh"
 #include "sharit_node_intern.hh"
 
-extern "C" bool GPU_ios_dev_switch(const char *name);
 
 namespace blender::ed::sharit::node {
 
@@ -102,7 +102,7 @@ void node_warnings_update(const bContext &C, const SpaceNode &snode, const bNode
 
   /* Development (`sharit_nodes_log_`): a line in `Documents/run/sharit_nodes.log` whenever what
    * the tree's nodes warn about changes ("warnings 1: Sample Nearest Surface=0"). */
-  if (GPU_ios_dev_switch("sharit_nodes_log_")) {
+  if (SHARIT_DEV_SWITCH("sharit_nodes_log_")) {
     std::string line = "warnings " + std::to_string(s.by_node.size()) + ":";
     for (const bNode *node : ntree.all_nodes()) {
       if (const NodeWarnings *warnings = s.by_node.lookup_ptr(node->identifier)) {

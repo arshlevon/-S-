@@ -72,11 +72,11 @@
 #include "WM_ios_input_table.hh"
 #include "wm_event_system.hh"
 
+#include "BLI_sharit_dev_switch.hh"
 #include "sharit_editor_canvas.hh"
 #include "sharit_door.hh"
 #include "sharit_internal.hh"
 
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
 
 namespace blender::ed::sharit::canvas {
 
@@ -593,7 +593,7 @@ static Touch touch_make(CanvasHost &host, UIGestureRecognizer *gr, UITouch *touc
  * (`notes/editors-F1-node-gestures-1204.md`). */
 static void act_ms_note(const char *what, const double touch_time)
 {
-  if (!GPU_ios_dev_switch("canvas_act_ms_") || touch_time <= 0.0) {
+  if (!SHARIT_DEV_SWITCH("canvas_act_ms_") || touch_time <= 0.0) {
     return;
   }
   NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES)
@@ -890,7 +890,7 @@ static bool forward_send(CanvasHost &host, const ForwardPhase phase, const Touch
     tilt_y = -cosf(t.tilt.y) * cosf(t.tilt.x);
   }
   host.forward_last = t;
-  if (GPU_ios_dev_switch("sharit_forward_trace_")) {
+  if (SHARIT_DEV_SWITCH("sharit_forward_trace_")) {
     /* Development: each forwarded call (the gesture's start begins a new trace). */
     if (phase == FORWARD_BEGIN || (phase == FORWARD_TAP && !host.forwarding) || host.forward_trace.empty()) {
       host.forward_trace.clear();
@@ -1159,7 +1159,7 @@ static void forward_end(CanvasHost &host, const Touch &t, const bool cancelled)
   }
   std::vector<std::string> trace_names;
   std::vector<const void *> trace_running;
-  if (GPU_ios_dev_switch("sharit_forward_trace_") && host.win()) {
+  if (SHARIT_DEV_SWITCH("sharit_forward_trace_") && host.win()) {
     /* Development: the operators running at the release, before it is taken. */
     for (wmEventHandler &handler_base : host.win()->runtime->modalhandlers) {
       if (handler_base.type == WM_HANDLER_TYPE_OP) {
@@ -1174,7 +1174,7 @@ static void forward_end(CanvasHost &host, const Touch &t, const bool cancelled)
   forward_send(host,
                host.forward_modal ? FORWARD_TAP : (cancelled ? FORWARD_CANCEL : FORWARD_END),
                t);
-  if (GPU_ios_dev_switch("sharit_forward_trace_") && host.region() != nullptr) {
+  if (SHARIT_DEV_SWITCH("sharit_forward_trace_") && host.region() != nullptr) {
     forward_trace_after(host.id, trace_names, trace_running, std::string(), 50);
   }
   if (!cancelled && !host.forward_modal && t.pointer == Pointer::Finger && host.region() != nullptr) {
@@ -1962,7 +1962,7 @@ static void canvas_frame_counted()
 {
   static int frames = 0;
   frames++;
-  if (frames % 10 != 0 || !GPU_ios_dev_switch("sharit_canvas_count_")) {
+  if (frames % 10 != 0 || !SHARIT_DEV_SWITCH("sharit_canvas_count_")) {
     return;
   }
   NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES)
@@ -2018,7 +2018,7 @@ static void canvas_popup_counted(const bool hidden)
   static int hidden_n = 0, shown_n = 0;
   (hidden ? hidden_n : shown_n)++;
   NSLog(@"SHARiT canvas %s", hidden ? "hidden for popup" : "shown");
-  if (!GPU_ios_dev_switch("sharit_canvas_count_")) {
+  if (!SHARIT_DEV_SWITCH("sharit_canvas_count_")) {
     return;
   }
   NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES)
@@ -2495,7 +2495,7 @@ void canvas_hosts_sync(bContext & /*C*/)
 {
   /* Development (`Documents/canvas_sync_hold_<n>` "on"): no validity pass, so a test can reach a
    * canvas whose region has gone and whose pass has not come yet (`test_canvas_gone_tap.py`). */
-  if (GPU_ios_dev_switch("canvas_sync_hold_")) {
+  if (SHARIT_DEV_SWITCH("canvas_sync_hold_")) {
     return;
   }
   /* The SHARiT style's sculpt rail finds its Brush and Objects panels by their class names, and

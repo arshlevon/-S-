@@ -81,13 +81,13 @@
 #include "filelist.hh"
 #include "interface_intern.hh"
 
+#include "BLI_sharit_dev_switch.hh"
 #include "../sharit_editor_canvas.hh"
 #include "../sharit_internal.hh" /* next_turn, documents_dir. */
 #include "../node/sharit_node_intern.hh" /* find_region. */
 
 #import "SKItems.h"
 
-extern "C" bool GPU_ios_dev_switch(const char *name);
 /* The window's pointer, as GHOST's own touches make it (phase 1 a move, 2 a move and the release;
  * the window's pixels from its top). */
 extern "C" bool GHOST_iosForwardPointer(
@@ -1095,7 +1095,7 @@ NSString *json_string(id obj)
  * "download:<index>", "size:<n>", "hint:<action>" (runs the hint's button), "state". */
 void files_dev_requests(const std::shared_ptr<FilesShared> &shared)
 {
-  if (!GPU_ios_dev_switch("sharit_files_log_")) {
+  if (!SHARIT_DEV_SWITCH("sharit_files_log_")) {
     return;
   }
   const std::string path = documents_dir() + "/sharit_files_request";
@@ -1326,7 +1326,7 @@ bool file_region_native(const bContext *C, ARegion *region)
   if (C == nullptr || region == nullptr || region->regiontype != RGN_TYPE_WINDOW) {
     return false;
   }
-  const bool on = CTX_wm_space_file(C) != nullptr && GPU_ios_dev_switch("sharit_files_") &&
+  const bool on = CTX_wm_space_file(C) != nullptr && SHARIT_DEV_SWITCH("sharit_files_") &&
                   U.interface_style.style == USER_INTERFACE_STYLE_TOUCH && frame_active();
   if (on) {
     return true;

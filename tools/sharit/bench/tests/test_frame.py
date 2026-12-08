@@ -6,6 +6,7 @@
 
 import time
 
+import test_header_hold as hold
 import workspace_steps as steps
 
 
@@ -232,15 +233,27 @@ def _view_text(b):
     return [round(x) for x in found[0].frame[:2]]
 
 
+SEARCH = ("_w = bpy.context.window\n"
+          "_a = max((a for a in _w.screen.areas if a.type == 'VIEW_3D'), key=lambda a: a.width * a.height)\n"
+          "_r = [r for r in _a.regions if r.type == 'WINDOW'][0]\n"
+          "with bpy.context.temp_override(window=_w, area=_a, region=_r):\n"
+          "    bpy.ops.wm.search_menu('INVOKE_DEFAULT')\n")
+
+
 def test_the_3d_views_text_stays_while_a_menu_or_search_is_open(b):
     """Seen 11-29: with the SHARiT menu open the text jumped from beside the tool column to
     right of the window's middle, with Search open further still (the reports row at the bottom
     was counted as part of the tool column)."""
     home = _view_text(b)
     faults = []
-    for name, shows in (("SHARiT", {"text": "About SHARiT"}), ("Search", {"cls": "SHSearchListView"}),
+    for name, shows in (("S", {"text": "About -=S=-"}), ("Search", {"cls": "SHSearchListView"}),
                         ("Overlays", {"text": "Viewport Overlays"})):
-        b.tap(b.one(text=name, cls="SKButton"))
+        if name == "Search":
+            # (Touch's right column has no Search button since 12-07: Menu Search as F3 over the
+            # 3D view opens it, as `test_search.py` does.)
+            b.py(SEARCH)
+        else:
+            hold.open_options(b, name)  # (Overlays: a hold on its switch.)
         b.wait_for(**shows)
         time.sleep(1.0)  # (Blender's next draws.)
         if _view_text(b) != home:

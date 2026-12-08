@@ -31,6 +31,7 @@
 #include "BKE_screen.hh"
 
 #include "BLI_listbase_iterator.hh"
+#include "BLI_sharit_dev_switch.hh"
 
 #include "BLF_api.hh"
 
@@ -45,8 +46,6 @@
 #include "WM_api.hh"
 
 #include "sharit_internal.hh"
-
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
 
 namespace blender::ed::sharit {
 
@@ -246,7 +245,7 @@ static wmWindow *main_window(wmWindowManager *wm)
 /** The main window's main 3D view's own region (not a quad view's), in Touch. */
 static bool is_main_view_region(const ARegion *region)
 {
-  if (region == nullptr || !frame_active() || GPU_ios_dev_switch("touch_view_text_off_") ||
+  if (region == nullptr || !frame_active() || SHARIT_DEV_SWITCH("touch_view_text_off_") ||
       region->regiontype != RGN_TYPE_WINDOW || region->alignment == RGN_ALIGN_QSPLIT)
   {
     return false;

@@ -22,8 +22,9 @@ CONTROLS = (
     ("transform_pivot_point", "Pivot Point"),
     ("use_snap", "Snap"),
     ("use_proportional_edit", "Proportional Editing"),      # (also ..._objects)
-    ("proportional_edit_falloff", "Proportional Editing Falloff"),
 )
+# (Blender's header also draws `proportional_edit_falloff` as a button of its own; Touch's is in
+# Proportional Editing's options, on its hold (-=S=- 12-05): not a control of the group.)
 NAMES = [name for _, name in CONTROLS]
 
 ARMATURE = ("import bpy\nbpy.ops.object.mode_set(mode='OBJECT')\n"

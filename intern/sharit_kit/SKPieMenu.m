@@ -239,7 +239,7 @@ static double angle_distance(double a, double b)
   while (_slots.count < 8) {
     [_slots addObject:NSNull.null];
   }
-  self.accessibilityLabel = title;
+  self.accessibilityLabel = SKSpoken(title);
   [self sk_registerForKitTraitChanges:@selector(sk_traitsChanged)];
   return self;
 }
@@ -355,7 +355,7 @@ static double angle_distance(double a, double b)
   if (_title.length) {
     UIAccessibilityElement *title = [[UIAccessibilityElement alloc]
         initWithAccessibilityContainer:self];
-    title.accessibilityLabel = _title;
+    title.accessibilityLabel = SKSpoken(_title);
     title.accessibilityTraits = UIAccessibilityTraitHeader;
     title.accessibilityFrameInContainerSpace = _title_label.frame;
     [elements addObject:title];
@@ -369,7 +369,7 @@ static double angle_distance(double a, double b)
     capsule.frame = CGRectOffset(f, c.x, c.y);
     SKPieAccessibilityElement *e = [[SKPieAccessibilityElement alloc]
         initWithAccessibilityContainer:self];
-    e.accessibilityLabel = capsule.item.name;
+    e.accessibilityLabel = SKSpoken(capsule.item.name);
     e.accessibilityHint = capsule.item.itemDescription;
     UIAccessibilityTraits t = UIAccessibilityTraitButton;
     if (!capsule.item.enabled) {

@@ -57,6 +57,7 @@
 
 #include "WM_api.hh"
 
+#include "BLI_sharit_dev_switch.hh"
 #include "../sharit_editor_canvas.hh"
 #include "../sharit_internal.hh" /* next_turn. */
 #include "../node/sharit_node_intern.hh" /* find_region. */
@@ -262,7 +263,6 @@ struct SeqChannelRow {
 
 @end
 
-extern "C" bool GPU_ios_dev_switch(const char *name);
 
 namespace blender::ed::sharit {
 
@@ -282,7 +282,7 @@ int &dev_popover()
 }
 void dev_write()
 {
-  if (!GPU_ios_dev_switch("sharit_seq_log_")) {
+  if (!SHARIT_DEV_SWITCH("sharit_seq_log_")) {
     return;
   }
   const std::string text = dev_rows() + "\npopover: " + std::to_string(dev_popover()) + "\n";
@@ -667,10 +667,9 @@ class ChannelsDrawer : public ContentDrawer {
       }
       [keep->view setRows:rows];
       channels_state_note(std::string(keep->view.devState.UTF8String));
-      /* Development: the device checks close the popover (Documents/sharit_seqpopover_close; not
-       * named with the prefix `sharit_seq_`, which would read as that switch's newest file). */
+      /* Development: the device checks close the popover (Documents/sharit_seqpopover_close). */
       const std::string close = documents_dir() + "/sharit_seqpopover_close";
-      if (GPU_ios_dev_switch("sharit_seq_log_") && BLI_exists(close.c_str())) {
+      if (SHARIT_DEV_SWITCH("sharit_seq_log_") && BLI_exists(close.c_str())) {
         BLI_delete(close.c_str(), false, false);
         [SKPopover dismissCurrentAnimated:NO];
       }

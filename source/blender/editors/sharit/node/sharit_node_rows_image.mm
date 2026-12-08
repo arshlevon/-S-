@@ -34,7 +34,6 @@
 #include "BLI_fileops.hh"
 #include "BLI_time.hh"
 
-extern "C" bool GPU_ios_dev_switch(const char *name);
 #include "BLI_vector.hh"
 
 #include "BKE_node.hh"
@@ -52,6 +51,7 @@ extern "C" bool GPU_ios_dev_switch(const char *name);
 #include "RNA_access.hh"
 #include "RNA_prototypes.hh"
 
+#include "BLI_sharit_dev_switch.hh"
 #include "../sharit_editor_canvas.hh"
 #include "../sharit_internal.hh"
 #include "sharit_node_intern.hh"
@@ -293,7 +293,7 @@ struct PassTiming {
   PassTiming(const char *n, int *c) : name(n), start(BLI_time_now_seconds()), count(c) {}
   ~PassTiming()
   {
-    if (!GPU_ios_dev_switch("sharit_nodes_timing_")) {
+    if (!SHARIT_DEV_SWITCH("sharit_nodes_timing_")) {
       return;
     }
     const double end = BLI_time_now_seconds();

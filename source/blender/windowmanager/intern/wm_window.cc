@@ -23,6 +23,8 @@
 #include "DNA_listBase.h"
 #include "DNA_screen_types.h"
 #include "DNA_windowmanager_types.h"
+#include "DNA_userdef_types.h"
+#include "DNA_view3d_types.h"
 #include "DNA_workspace_types.h"
 #if (WITH_APPLE_CROSSPLATFORM)
 #  include "DNA_object_types.h"
@@ -48,6 +50,7 @@
 #include "BLI_string_utf8.hh"
 #include "BLI_system.hh"
 #include "BLI_time.hh"
+#include "BLI_timer.hh"
 
 #include "BLT_translation.hh"
 
@@ -102,6 +105,7 @@
 #include "GPU_context.hh"
 #include "GPU_framebuffer.hh"
 #include "GPU_init_exit.hh"
+#include "GPU_shader.hh"
 
 #include "UI_resources.hh"
 
@@ -608,7 +612,7 @@ static void wm_window_title_text(wmWindowManager *wm,
       }
     }
     else {
-      win_title.append(StringRef("SHARiT"));
+      win_title.append(StringRef("-=S=-"));
     }
     return;
   }
@@ -2022,6 +2026,11 @@ static bool ghost_event_proc(const GHOST_IEvent *ghost_event, GHOST_TUserDataPtr
     case GHOST_kEventOpenMainFile: {
       const char *path = static_cast<const char *>(data);
 
+      /* -=S=- hook (usd U3): a document Blender imports rather than opens (USD) is imported into
+       * the open file (`wm_sharit_open_document.cc`). */
+      if (path && path[0] != '\0' && wm_open_document_import(C, win, path)) {
+        break;
+      }
       if (path && path[0] != '\0') {
         wmOperatorType *ot = WM_operatortype_find("WM_OT_open_mainfile", false);
         /* Operator needs a valid window in context, ensures it is correctly set. */
@@ -2249,6 +2258,118 @@ static bool wm_window_timers_process(const bContext *C, int *sleep_us_p)
 
   return has_event;
 }
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+/* -------------------------------------------------------------------- */
+/** \name SHARiT: whether the main loop has anything to do (F7 step 4, the idle stop)
+ *
+ * iOS's main loop runs one turn per display frame (GHOST_SystemIOS). After a second with nothing
+ * happening, GHOST asks here whether a turn can find work: when not, the display's frames stop
+ * until a wake (an event pushed, a control's action, the system) or the next timer due. Read only.
+ * \{ */
+
+/**
+ * Why the loop can't stop now (0: nothing, it can). Kept in step with GHOST_SystemIOS.mm's
+ * names, for perf.log: 1 events, 2 notifiers, 3 draw, 4 modal, 5 playback, 6 job, 7 shaders,
+ * 8 view_render, 9 gamepad.
+ * \a r_due_in: seconds until the next timer of the window manager's or of Python's
+ * (`bpy.app.timers`) is due (0 when one is late); -1 with none.
+ */
+int WM_ios_loop_busy(double *r_due_in)
+{
+  *r_due_in = -1.0;
+  Main *bmain = G_MAIN;
+  wmWindowManager *wm = bmain ? bmain->wm.first() : nullptr;
+  if (wm == nullptr) {
+    return 0;
+  }
+  if (!BLI_listbase_is_empty(&wm->runtime->notifier_queue)) {
+    return 2;
+  }
+  for (wmWindow &win : wm->windows) {
+    if (!BLI_listbase_is_empty(&win.runtime->event_queue)) {
+      return 1;
+    }
+    /* A running tool (an operator's modal handler) or Blender's interface handling something
+     * (a menu, a popover, a button or panel being dragged). Not the window's standing keymaps:
+     * "Screen Editing" is always on the modal list (`wm_window_ghostwindow_add`). */
+    for (const wmEventHandler &handler : win.runtime->modalhandlers) {
+      if (handler.type == WM_HANDLER_TYPE_UI ||
+          (handler.type == WM_HANDLER_TYPE_OP &&
+           reinterpret_cast<const wmEventHandler_Op &>(handler).op != nullptr))
+      {
+        return 4;
+      }
+    }
+    bScreen *screen = WM_window_get_active_screen(&win);
+    if (screen == nullptr) {
+      continue;
+    }
+    /* As `wm_draw_update_test_window`: something tagged for its next draw. */
+    if (screen->do_refresh || screen->do_draw || screen->do_draw_gesture ||
+        screen->do_draw_paintcursor || screen->do_draw_drag)
+    {
+      return 3;
+    }
+    for (ARegion &region : screen->regionbase) {
+      if (region.runtime->visible && (region.runtime->do_draw || region.runtime->do_draw_paintcursor))
+      {
+        return 3;
+      }
+    }
+    ED_screen_areas_iter (&win, screen, area) {
+      for (ARegion &region : area->regionbase) {
+        if (region.runtime->visible &&
+            (region.runtime->do_draw || region.runtime->do_draw_paintcursor))
+        {
+          return 3;
+        }
+        /* A render engine drawing in the 3D view (Cycles' viewport): it asks for its draws from
+         * its own thread, read by the turn's draw test. */
+        if (area->spacetype == SPACE_VIEW3D && region.regiontype == RGN_TYPE_WINDOW &&
+            region.regiondata &&
+            static_cast<const RegionView3D *>(region.regiondata)->view_render != nullptr)
+        {
+          return 8;
+        }
+      }
+    }
+  }
+  if (ED_screen_ios_edges_animating()) {
+    return 3;
+  }
+  if (ED_screen_animation_playing(wm)) {
+    return 5;
+  }
+  if (WM_jobs_has_running(wm, nullptr, WM_JOB_TYPE_ANY)) {
+    return 6;
+  }
+  /* Shader compiles are not jobs (`bpy.app.is_job_running('SHADER_COMPILATION')` reads this). */
+  if (GPU_is_init() && GPU_shader_compiler_has_pending_work()) {
+    return 7;
+  }
+  /* A connected pad steering the view: its state is read each turn (`gamepad_tick`). */
+  wmGamepadState pad;
+  if ((U.gamepad_navigation.flag & USER_GAMEPAD_NAV_ENABLED) && WM_gamepad_state_get(&pad) &&
+      pad.connected)
+  {
+    return 9;
+  }
+  const double now = BLI_time_now_seconds();
+  double due = BLI_timer_next_due();
+  for (const wmTimer &wt : wm->runtime->timers) {
+    if (!(wt.flags & WM_TIMER_TAGGED_FOR_REMOVAL) && !wt.sleep) {
+      due = std::min(due, wt.time_next);
+    }
+  }
+  if (due != DBL_MAX) {
+    *r_due_in = std::max(0.0, due - now);
+  }
+  return 0;
+}
+
+/** \} */
+#endif /* WITH_APPLE_CROSSPLATFORM */
 
 void wm_window_events_process(const bContext *C)
 {
@@ -2650,6 +2771,8 @@ bool WM_gamepad_state_get(wmGamepadState *r_state)
   /* SHARiT: the battery. */
   r_state->power_info = state.power_info;
   r_state->battery_lost = state.battery_lost;
+  r_state->battery_level = state.battery_level;
+  r_state->battery_state = state.battery_state;
   return connected;
 }
 

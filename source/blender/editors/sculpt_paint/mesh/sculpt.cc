@@ -36,6 +36,7 @@
 #include "BLI_math_vector.hh"
 #include "BLI_rect.hh"
 #include "BLI_set.hh"
+#include "BLI_sharit_dev_switch.hh"
 #include "BLI_span.hh"
 #include "BLI_string.hh"
 #include "BLI_task.hh"
@@ -1404,7 +1405,6 @@ void restore_position_from_undo_step(const Depsgraph &depsgraph, Object &object)
 #ifdef WITH_APPLE_CROSSPLATFORM
 /** SHARiT: set while a stroke step puts its vertices back before the step's own dab (see the
  * normals note in #restore_from_undo_step); main thread. */
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
 static bool g_sharit_restore_before_dab = false;
 /** SHARiT: the step's restore left the normals of the tiles it put back to the next update. */
 static bool g_sharit_restore_normals_left = false;
@@ -1415,6 +1415,10 @@ static void restore_from_undo_step(const Depsgraph &depsgraph, const Sculpt &sd,
 #ifdef WITH_APPLE_CROSSPLATFORM
   gpu_sculpt::grids_queue_drain(true);
   gpu_sculpt::mesh_queue_drain(true);
+  /* -=S=-: the positions are put back in place, in arrays the last frame may still be drawn from
+   * (the draw cache's direct buffers): that frame first, or it shows some tiles put back and some
+   * not (the tearing while a Grab moved a dense Multires mesh, 12-07). */
+  bke::pbvh::direct_draw_wait();
 #endif
   SculptSession &ss = *object.runtime->sculpt_session;
   const Brush *brush = BKE_paint_brush_for_read(&sd.paint);
@@ -1455,7 +1459,7 @@ static void restore_from_undo_step(const Depsgraph &depsgraph, const Sculpt &sd,
                SCULPT_BRUSH_TYPE_ROTATE,
                SCULPT_BRUSH_TYPE_ELASTIC_DEFORM) &&
           g_sharit_restore_before_dab && ss.cache != nullptr && !ss.cache->automasking &&
-          !GPU_ios_dev_switch("gpu_restore_normals_"))
+          !SHARIT_DEV_SWITCH("gpu_restore_normals_"))
       {
         g_sharit_restore_normals_left = true;
         break;
@@ -2197,7 +2201,6 @@ static AreaNormalCenterData calc_area_normal_and_center_reduce(const AreaNormalC
 }
 
 #ifdef WITH_APPLE_CROSSPLATFORM
-extern "C" bool GPU_ios_dev_switch(const char *prefix);
 
 /**
  * SHARiT: the multires area sample on the GPU (the sums of
@@ -2283,7 +2286,7 @@ static bool calc_area_normal_and_center_grids_gpu(const Object &object,
                                                   AreaNormalCenterData &r_anctd)
 {
   /* (The dev switch `gpu_area_cpu_`: the CPU's sample, a control for benchmarks.) */
-  if (GPU_ios_dev_switch("gpu_area_cpu_")) {
+  if (SHARIT_DEV_SWITCH("gpu_area_cpu_")) {
     return false;
   }
   Array<gpu_sculpt::GridsAreaSource> sources;
@@ -2474,7 +2477,7 @@ std::optional<float3> calc_area_normal(const Depsgraph &depsgraph,
 #ifdef WITH_APPLE_CROSSPLATFORM
   /* (The dev switch `gpu_area_fresh_normals_`: the vertex normals made current first, a
    * control.) */
-  if (GPU_ios_dev_switch("gpu_area_fresh_normals_")) {
+  if (SHARIT_DEV_SWITCH("gpu_area_fresh_normals_")) {
     bke::pbvh::update_normals(
         depsgraph, const_cast<Object &>(ob), const_cast<bke::pbvh::Tree &>(pbvh));
   }
@@ -3139,7 +3142,7 @@ static bool node_in_tube(const float3 &location,
 
 static bool tube_all_nodes()
 {
-  return GPU_ios_dev_switch("sculpt_tube_all_nodes_");
+  return SHARIT_DEV_SWITCH("sculpt_tube_all_nodes_");
 }
 #endif
 
@@ -3451,12 +3454,12 @@ static std::optional<brushes::CursorSampleResult> defer_clay_strips_plane_to_gpu
     }
   }
   /* The dev switches: `gpu_strips_fused_off_` (the two submissions, a control), `gpu_area_cpu_`. */
-  if (GPU_ios_dev_switch("gpu_strips_fused_off_") || GPU_ios_dev_switch("gpu_area_cpu_")) {
+  if (SHARIT_DEV_SWITCH("gpu_strips_fused_off_") || SHARIT_DEV_SWITCH("gpu_area_cpu_")) {
     return std::nullopt;
   }
   bke::sculpt_timing::Scope setup_timing(bke::sculpt_timing::AreaSetup);
   /* (Development, `strips_setup_log_`: the setup's parts in ms, a line a dab in sculpt_verify.log.) */
-  const bool setup_log = GPU_ios_dev_switch("strips_setup_log_");
+  const bool setup_log = SHARIT_DEV_SWITCH("strips_setup_log_");
   double t_mark = setup_log ? BLI_time_now_seconds() : 0.0;
   double t_parts[5] = {};
   const auto mark = [&](const int part) {
@@ -3513,7 +3516,7 @@ static std::optional<brushes::CursorSampleResult> defer_clay_strips_plane_to_gpu
    * (auto-smooth, gravity). */
   IndexMask undo_mask = node_mask;
   if (!(brush.autosmooth_factor > 0.0f) && !cache.supports_gravity &&
-      !math::is_zero(cache.sculpt_normal) && !GPU_ios_dev_switch("gpu_strips_wide_undo_"))
+      !math::is_zero(cache.sculpt_normal) && !SHARIT_DEV_SWITCH("gpu_strips_wide_undo_"))
   {
     const Span<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
     const float3 z_axis = cache.sculpt_normal * (flip ? 1.0f : -1.0f);
@@ -4322,6 +4325,9 @@ static void do_brush_action(const Depsgraph &depsgraph,
   IndexMaskMemory memory;
   bke::sculpt_timing::Scope timing(bke::sculpt_timing::Brush);
 #ifdef WITH_APPLE_CROSSPLATFORM
+  /* -=S=-: the step writes positions in place; the frame still being drawn from them first (see
+   * #restore_from_undo_step; nothing in flight costs nothing). */
+  bke::pbvh::direct_draw_wait();
   /* SHARiT: a dab that can't be queued finds the queued ones done (it may read or move what they
    * write). */
   if (!gpu_sculpt::grids_queue_wanted(ob, brush)) {

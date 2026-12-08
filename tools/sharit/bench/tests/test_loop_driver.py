@@ -59,18 +59,29 @@ def _idle(b, seconds):
     return lines[1:]  # (The first window began before the wait.)
 
 
+def _asleep_percent(b):
+    """The newest perf.log "loop:" line's share of its window the loop was stopped (F7 step 4)."""
+    with open(os.path.join(b.docs, "perf.log"), errors="replace") as f:
+        found = re.findall(r" loop: .* asleep=(\d+)%", f.read())
+    return int(found[-1]) if found else 0
+
+
 def test_with_preferences_open_the_main_window_is_the_one_clock(b):
     """Preferences open, both windows' frames running, nothing happening: the main window runs
-    every turn, at the idle rate (30 a second). Preferences' own frames run none (before, they ran
+    every turn, at the idle rate (30 a second), or the loop stops (F7 step 4: nothing to do, the
+    main window's frames paused). Preferences' own frames run none either way (before, they ran
     one whenever 30 ms passed without a turn, under the idle rate's 33 ms frame: about as many
-    again, and the loop never idled)."""
+    again, and the loop never idled; with the stop, they ran it at ~20 a second while it was
+    stopped, `ghost_ios_window_turn_due` in `GHOST_SystemIOS.mm`)."""
     tp._open(b)
     try:
         for rules, main, hidden, window, _ in _idle(b, 12.0):
             assert rules == "new", rules
             assert window < 1.0, "Preferences' frames ran %.1f turns/s beside the main window's" % (
                 window)
-            assert main >= 20.0, "the main window ran %.1f turns/s at idle" % main
+            asleep = _asleep_percent(b)
+            assert main >= 20.0 or asleep >= 60, (
+                "the main window ran %.1f turns/s at idle, %d%% asleep" % (main, asleep))
     finally:
         tp._close(b)
 
@@ -101,6 +112,9 @@ def test_a_second_window_takes_turns_and_input_while_the_main_window_has_none(b)
         b.tap(b.one(text="Done", cls="UIButton"))
         b.wait_gone(text="Done", cls="UIButton", timeout=2.0)
         took = time.time() - started
+        # (The native sheet comes back after Blender's window, opened from it: closed too.)
+        import prefs_steps
+        prefs_steps.sheet_back_closed(b)
         assert took < 2.0, "Done took %.1f s with the main window's turns off" % took
     finally:
         b._remove(path)

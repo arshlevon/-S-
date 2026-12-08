@@ -91,6 +91,20 @@ void free_watch_hook(const void *vmemh)
   g_in_hook = false;
 }
 
+}  // namespace
+
+double mtl_wait_for_work_reading_host_memory()
+{
+  {
+    std::lock_guard lock(g_watch_mutex);
+    if (g_watched.empty()) {
+      return -1.0;
+    }
+  }
+  return mtl_wait_for_committed_work();
+}
+
+namespace {
 void watch_memory(MTLVertBuf *vbuf, const void *data, const size_t size)
 {
   std::lock_guard lock(g_watch_mutex);

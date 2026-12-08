@@ -14,7 +14,8 @@
  * Selecting, moving and trimming strips are Blender's own tools, a touch handed to them (S2, see
  * TimelineGestures). Pan and pinch are the host's; the 2D views of the channels
  * and the ruler follow the timeline's as Blender's own pan keeps them.
- * Development switch `sharit_seq_` (off by default), Touch only.
+ * Touch only. On for everyone since 12-05 (the user: "Keep it on"; it was the development
+ * switch `sharit_seq_`).
  */
 
 #import <UIKit/UIKit.h>
@@ -61,13 +62,13 @@
 #include "WM_api.hh"
 #include "WM_toolsystem.hh"
 
+#include "BLI_sharit_dev_switch.hh"
 #include "../sharit_editor_canvas.hh"
 #include "../sharit_internal.hh" /* documents_dir. */
 #include "../node/sharit_node_intern.hh" /* text_texture, text_frame_end. */
 #include "sequencer_intern.hh"
 #include "sharit_seq_intern.hh"
 
-extern "C" bool GPU_ios_dev_switch(const char *name);
 
 namespace blender::ed::sharit {
 
@@ -404,7 +405,7 @@ class TimelineDrawer final : public canvas::ContentDrawer {
     GPU_matrix_pop();
     GPU_matrix_pop_projection();
     node::text_frame_end();
-    if (GPU_ios_dev_switch("sharit_seq_log_")) {
+    if (SHARIT_DEV_SWITCH("sharit_seq_log_")) {
       /* Development: the texts drawn natively, when they change (Documents/run/sharit_seq.txt). */
       std::string line = "texts " + std::to_string(texts_.size()) + ":";
       for (const TimelineText &t : texts_) {
@@ -709,11 +710,11 @@ std::unique_ptr<canvas::CanvasClient> make_client(ScrArea & /*area*/, ARegion & 
 
 }  // namespace
 
-/** Whether the native Sequencer is on for this editor (Touch, the switch). Its regions, the
+/** Whether the native Sequencer is on for this editor (Touch, with the frame). Its regions, the
  * timeline and the channels column, go native or Blender's together. */
 static bool seq_native_on(const bContext *C)
 {
-  return CTX_wm_space_seq(C) != nullptr && GPU_ios_dev_switch("sharit_seq_") &&
+  return CTX_wm_space_seq(C) != nullptr &&
          U.interface_style.style == USER_INTERFACE_STYLE_TOUCH && frame_active();
 }
 

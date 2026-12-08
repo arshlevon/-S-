@@ -151,9 +151,32 @@ FRONT_VIEW = (
     "_v.view_distance = %r\n")
 
 
+SETTLED = "result = bool(bpy.context.scene.get('_bench_start_settled'))\n"
+
+
+def object_start(b):
+    """Object Mode for a set-up that wants it. The -=S=- style opens every file in the Sculpting
+    workspace and its Sculpt Mode, a moment after the load (the user, 12-06): a set-up waits for
+    that first (an Object Mode set before it would be undone by it), then leaves Sculpt Mode, with
+    an undo step as a person's mode change has. Once a test's file has settled (the scene is
+    marked), a later call doesn't wait again."""
+    if not b.py(SETTLED):
+        if b.py("result = bpy.context.preferences.view.interface_style == 'NATIVE_IOS' and "
+                "'Sculpting' in bpy.data.workspaces"):
+            b.wait_until(lambda: b.py("result = [bpy.context.window.workspace.name, "
+                                      "bpy.context.mode]") == ["Sculpting", "SCULPT"],
+                         timeout=10.0, what="the -=S=- start in Sculpting and Sculpt Mode")
+        b.py("bpy.context.scene['_bench_start_settled'] = True\n")
+    b.py("if bpy.context.object and bpy.context.object.mode != 'OBJECT':\n"
+         "    bpy.ops.object.mode_set(mode='OBJECT')\n"
+         "    " + UNDO_STEP % "Object Mode")
+    b.wait_until(lambda: b.py("result = bpy.context.mode") == "OBJECT", what="Object Mode")
+
+
 def ball(b, level=6, distance=7.0, noise=0.0):
     """The cube as a ball of 6 * 4^level faces (level 6: 24,576), seen from the front. `noise`:
     each vertex moved in or out by up to that much (a surface with something to smooth)."""
+    object_start(b)
     run(b,
         "_o = _ob()\n"
         "_m = _o.modifiers.new('s', 'SUBSURF')\n"
@@ -170,6 +193,7 @@ def ball(b, level=6, distance=7.0, noise=0.0):
 
 def multires_ball(b, levels=4, distance=7.0):
     """The cube with a Multires modifier subdivided `levels` times, seen from the front."""
+    object_start(b)
     run(b,
         "_o = _ob()\n"
         "_m = _o.modifiers.new('Multires', 'MULTIRES')\n"

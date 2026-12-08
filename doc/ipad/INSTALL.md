@@ -7,10 +7,8 @@ There are two ways to install the beta:
 - **[Sideloading](#sideloading)**: you install the `.ipa` file yourself, signed with your own
   Apple ID, using AltStore, SideStore, Sideloadly or Xcode.
 
-The TestFlight build needs an iPad with an **M1 or A14 chip or newer** (iPad Pro M1 and later, iPad Air 4th
-generation and later, iPad mini 6th generation and later, iPad 10th generation and later). The
-downloadable `S-beta-1.ipa` is older and was tuned for the M5 chip, so it may not open on other
-iPads.
+Both need an iPad with an **M1 or A14 chip or newer** (iPad Pro M1 and later, iPad Air 4th
+generation and later, iPad mini 6th generation and later, iPad 10th generation and later).
 
 ## TestFlight (recommended)
 
@@ -35,11 +33,10 @@ enough.
 ### Before you start
 
 - **An iPad** on iPadOS 17.4 or later (needed by AltStore; SideStore needs 15.0 or later).
-  `S-beta-1.ipa` was tuned for the M5 chip and was tested on an iPad Pro 13-inch (M5); on older
-  iPads it may not open, so use TestFlight there.
+  The app needs an M1 or A14 chip or newer and was tested on an iPad Pro 13-inch (M5).
 - **A Mac or a Windows PC** for the first install, and a USB cable for the iPad.
 - **An Apple ID.** You can make a separate free one just for sideloading if you prefer.
-- **The app file**: download `S-beta-1.ipa` from the
+- **The app file**: download `S-beta-1.01.ipa` from the
   [latest release](https://github.com/arshlevon/-S-/releases/latest) and keep it where you can find
   it. AltStore and SideStore install it from the iPad's Files app, so save a copy there too
   (AirDrop, iCloud Drive or a cable).
@@ -75,7 +72,7 @@ larger memory allowance Blender needs (AltStore 2.2 and later).
 5. Open **Settings > General > VPN & Device Management**, tap your Apple ID, and trust it (on iPadOS
    18 and later the button is **Allow & Restart**).
 6. Turn on **Developer Mode**: see [below](#developer-mode).
-7. Open AltStore, go to **My Apps**, tap **+**, and choose `S-beta-1.ipa` in Files. Wait while it
+7. Open AltStore, go to **My Apps**, tap **+**, and choose `S-beta-1.01.ipa` in Files. Wait while it
    installs (the file is large; it can take a few minutes).
 
 **Refreshing:** AltStore refreshes in the background while your computer runs AltServer on the same
@@ -90,7 +87,7 @@ VPN app and a pairing file), so choose it if you don't want to keep a computer a
 Follow [SideStore's installation guide](https://docs.sidestore.io/docs/installation/prerequisites):
 you'll install the **iloader** app on a computer and the **LocalDevVPN** app on the iPad, install
 SideStore with iloader, trust it, turn on Developer Mode, and connect LocalDevVPN. Then in SideStore,
-open **My Apps**, tap **+**, and choose `S-beta-1.ipa`. Keep LocalDevVPN connected (on Wi-Fi)
+open **My Apps**, tap **+**, and choose `S-beta-1.01.ipa`. Keep LocalDevVPN connected (on Wi-Fi)
 whenever you install or refresh.
 
 SideStore counts as one of your 3 apps.
@@ -98,7 +95,7 @@ SideStore counts as one of your 3 apps.
 ### Option C: Sideloadly
 
 [Sideloadly](https://sideloadly.io) (Mac or Windows; on Windows it needs Apple's own iTunes and
-iCloud) has the fewest steps: drag `S-beta-1.ipa` into it, enter your Apple ID, start, then trust
+iCloud) has the fewest steps: drag `S-beta-1.01.ipa` into it, enter your Apple ID, start, then trust
 the app and turn on Developer Mode on the iPad. It can refresh in the background while your computer
 is on the same network.
 

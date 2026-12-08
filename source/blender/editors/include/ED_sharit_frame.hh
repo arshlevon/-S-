@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <string>
 
@@ -278,5 +279,27 @@ std::string dev_drag_feedback_state();
 bool dev_drag_start(bContext *C, const char *kind);
 bool dev_drag_move(float x_px, float y_px);
 bool dev_drag_cancel(bContext *C);
+
+/** (editors, 12-06) Touch's Quick Menu (Quick Favorites), opened as the puck's key opens it:
+ * native, from the puck while it shows. False when Touch's layout isn't there (another style):
+ * the caller opens Blender's own then. A game controller's left button calls it. */
+bool touch_quick_menu_open();
+/** (editors, 12-07) The mode's pie, as the puck's Quick Menu key held opens it: where the puck
+ * is (the view's middle when it's hidden). False outside Touch. A game controller's held left
+ * button calls it; #touch_quick_pie_point then points in it as the finger would. */
+bool touch_quick_pie_open();
+/** (editors, 12-07) The controller's state as Blender reads it, each turn: the puck's keys and its
+ * on-screen controller (stick, L1, L2) light up what it holds while they show (D-pad up / right /
+ * down / left: Shift / Ctrl / Alt / Quick Menu; L1; L2 past half way; the left stick moves the
+ * on-screen thumb, its click lights it). `connected` false: nothing lit. */
+void touch_pad_mirror(bool connected, uint32_t buttons, float left_x, float left_y,
+                      float left_trigger);
+/** The pie opened by #touch_quick_pie_open, pointed at from its middle by a stick (`x`, `y` in
+ * -1..1, up positive) as a finger dragging from it; `ended`: let go there (the entry pointed at
+ * runs; at the middle, none). */
+void touch_quick_pie_point(float x, float y, bool ended);
+/** The pie opened by #touch_quick_pie_open closed with nothing picked (the stick let go at its
+ * middle). */
+void touch_quick_pie_cancel(bContext *C);
 
 }  // namespace blender::ed::sharit
