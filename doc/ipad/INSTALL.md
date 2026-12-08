@@ -22,8 +22,8 @@ for 90 days; a newer build replaces it before then. Please send crashes and feed
 TestFlight (take a screenshot in -=S=- and tap **Share Beta Feedback**) or in an
 [issue](https://github.com/arshlevon/-S-/issues).
 
-If the link says the beta isn't accepting new testers, it is full for now; try again later, or
-sideload.
+If the link says the beta isn't accepting new testers, Apple may still be reviewing the newest
+build, or the beta is full for now. Try again later, or sideload.
 
 ## Sideloading
 
