@@ -1,13 +1,42 @@
 # Installing -=S=- on your iPad (beta)
 
-You install -=S=- yourself by sideloading it onto your iPad, signed with **your own Apple ID**.
-A free Apple ID is enough.
+There are two ways to install the beta:
 
-## Before you start
+- **[TestFlight](#testflight-recommended)** (recommended): Apple's beta app installs -=S=- and
+  keeps it up to date. It takes a minute, on the iPad alone.
+- **[Sideloading](#sideloading)**: you install the `.ipa` file yourself, signed with your own
+  Apple ID, using AltStore, SideStore, Sideloadly or Xcode.
 
-- **An iPad** on iPadOS 17.4 or later (needed by AltStore; SideStore needs 15.0 or later). It runs
-  best on iPads with an Apple M-series chip and 8 GB of memory or more. The beta was tested on an
-  iPad Pro 13-inch (M5).
+The TestFlight build needs an iPad with an **M1 or A14 chip or newer** (iPad Pro M1 and later, iPad Air 4th
+generation and later, iPad mini 6th generation and later, iPad 10th generation and later). The
+downloadable `S-beta-1.ipa` is older and was tuned for the M5 chip, so it may not open on other
+iPads.
+
+## TestFlight (recommended)
+
+1. On your iPad, install **TestFlight** from the App Store
+   ([link](https://apps.apple.com/app/testflight/id899247664)).
+2. On the iPad, open the beta's public link: **[https://testflight.apple.com/join/xrTsUMHr](https://testflight.apple.com/join/xrTsUMHr)**.
+3. Tap **Accept**, then **Install**. -=S=- appears on your Home Screen.
+
+New builds show up in TestFlight, which can update the app for you. Each TestFlight build works
+for 90 days; a newer build replaces it before then. Please send crashes and feedback with
+TestFlight (take a screenshot in -=S=- and tap **Share Beta Feedback**) or in an
+[issue](https://github.com/arshlevon/-S-/issues).
+
+If the link says the beta isn't accepting new testers, it is full for now; try again later, or
+sideload.
+
+## Sideloading
+
+You sideload -=S=- onto your iPad yourself, signed with **your own Apple ID**. A free Apple ID is
+enough.
+
+### Before you start
+
+- **An iPad** on iPadOS 17.4 or later (needed by AltStore; SideStore needs 15.0 or later).
+  `S-beta-1.ipa` was tuned for the M5 chip and was tested on an iPad Pro 13-inch (M5); on older
+  iPads it may not open, so use TestFlight there.
 - **A Mac or a Windows PC** for the first install, and a USB cable for the iPad.
 - **An Apple ID.** You can make a separate free one just for sideloading if you prefer.
 - **The app file**: download `S-beta-1.ipa` from the
@@ -15,12 +44,7 @@ A free Apple ID is enough.
   it. AltStore and SideStore install it from the iPad's Files app, so save a copy there too
   (AirDrop, iCloud Drive or a cable).
 
-## TestFlight is coming
-
-The project's Apple developer account is now verified, and the beta is moving to TestFlight. Once
-the TestFlight beta opens, installing takes a tap; this guide will link to it.
-
-## Option A: AltStore Classic (recommended)
+### Option A: AltStore Classic (recommended for sideloading)
 
 AltStore signs every part of the app, including the Python modules -=S=- loads, and supports the
 larger memory allowance Blender needs (AltStore 2.2 and later).
@@ -57,7 +81,7 @@ larger memory allowance Blender needs (AltStore 2.2 and later).
 **Refreshing:** AltStore refreshes in the background while your computer runs AltServer on the same
 Wi-Fi, or you can tap **Refresh All** in My Apps.
 
-## Option B: SideStore (no computer after setup)
+### Option B: SideStore (no computer after setup)
 
 SideStore is a community version of AltStore that refreshes apps on the iPad itself after a
 one-time setup with a computer. It also signs every part of the app. It has more moving parts (a
@@ -71,7 +95,7 @@ whenever you install or refresh.
 
 SideStore counts as one of your 3 apps.
 
-## Option C: Sideloadly
+### Option C: Sideloadly
 
 [Sideloadly](https://sideloadly.io) (Mac or Windows; on Windows it needs Apple's own iTunes and
 iCloud) has the fewest steps: drag `S-beta-1.ipa` into it, enter your Apple ID, start, then trust
@@ -82,11 +106,11 @@ is on the same network.
 Python modules inside the app. If the app closes right after it opens, use AltStore instead, and
 please tell us in an [issue](https://github.com/arshlevon/-S-/issues).
 
-## Option D: build it yourself with Xcode
+### Option D: build it yourself with Xcode
 
 For developers with a Mac: see [BUILDING.md](BUILDING.md).
 
-## Developer Mode
+### Developer Mode
 
 iPadOS asks for Developer Mode before it opens sideloaded apps
 ([Apple](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)):
@@ -99,7 +123,8 @@ iPadOS asks for Developer Mode before it opens sideloaded apps
 ## If something goes wrong
 
 - **"Untrusted Developer"**: trust your Apple ID in Settings > General > VPN & Device Management.
-- **The app won't open any more**: its signing expired. Refresh it in AltStore or SideStore (or sideload
+- **TestFlight says the build expired**: open TestFlight and install the newest build.
+- **A sideloaded app won't open any more**: its signing expired. Refresh it in AltStore or SideStore (or sideload
   it again); your files are kept.
 - **"Maximum number of apps"**: free Apple IDs can have 3 sideloaded apps at once. Remove one, or
   deactivate it in AltStore.
@@ -110,4 +135,5 @@ iPadOS asks for Developer Mode before it opens sideloaded apps
 ## Your files
 
 -=S=- keeps its files in its own folder, which you can reach in the **Files** app under
-**On My iPad**. Deleting the app deletes that folder, so copy anything you want to keep first.
+**On My iPad**. Deleting the app deletes that folder, so copy anything you want to keep first, also before
+switching between a sideloaded copy and TestFlight.

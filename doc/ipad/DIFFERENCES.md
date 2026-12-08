@@ -6,8 +6,8 @@ interface built from native iPadOS controls, made for fingers and the Apple Penc
 needed to run well on an iPad's Metal GPU.
 
 This page lists what -=S=- changes compared with desktop Blender 5.3, what works differently or
-isn't available yet, and what is planned. Items marked *(after beta 1)* are in the source code and
-arrive with the next build.
+isn't available yet, and what is planned. Items marked *(after beta 1)* are in the
+[TestFlight beta](https://testflight.apple.com/join/xrTsUMHr) but not yet in the downloadable `S-beta-1.ipa`.
 
 ## Running on the iPad
 
@@ -80,6 +80,9 @@ Choose in Preferences > Interface:
 - **Modifier keys under your thumb.** The puck is a small floating control that holds Shift,
   Ctrl and Alt for touch, plus the Quick Menu key: tap it for Quick Favorites, hold it for the
   mode pie.
+- **Laid out like a controller's D-pad:** Shift on top, Ctrl right, Alt bottom, Quick Menu left,
+  with an on-screen analog stick and L1/L2 buttons above the expanded puck that work like a game
+  controller's. Its controls light up as a connected controller is pressed. *(after beta 1)*
 - **Can be hidden.** A Puck switch in the Gizmos popover hides it; the choice is saved.
   *(after beta 1)*
 
@@ -160,8 +163,6 @@ what matters.
 ### Touch interface
 - **Nothing Blender-styled in Touch:** the remaining menus, popovers, dialogs, the 3D view's
   sidebar (as a dock tab) and the last Preferences sections, all as native controls.
-- **A new puck:** Shift on top, Ctrl right, Alt bottom, Quick Menu left, with an on-screen analog
-  stick and L1/L2 buttons that match a game controller.
 - **Tool handles sized for a finger and the Pencil,** checked tool by tool.
 - **Every non-mesh object type made easy by touch,** and Geometry Nodes made easier still.
 - **The editors finished one at a time:** every control inside each editor, single header rows.

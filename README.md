@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/arshlevon/-S-/releases/latest"><b>Download the beta</b></a> ·
+  <a href="https://testflight.apple.com/join/xrTsUMHr"><b>Join the beta on TestFlight</b></a> ·
   <a href="doc/ipad/INSTALL.md"><b>How to install</b></a> ·
   <a href="doc/ipad/DIFFERENCES.md"><b>What's different from Blender</b></a> ·
   <a href="https://github.com/arshlevon/-S-/issues"><b>Report a bug</b></a> ·
@@ -50,22 +50,30 @@ This is an early public beta. Expect rough edges: some editors are only partly c
 and it can crash. **Save often**, and please [report what you find](https://github.com/arshlevon/-S-/issues/new):
 your iPad model, iPadOS version, what you did, and what happened.
 
-Known in beta 1:
+Known issues:
 
-- The app still shows its old name, "SHARiT", in a few places (the Home Screen, menus, About). The
-  next build shows the new name.
-- The project's Apple developer account is now verified and a TestFlight beta is being set up.
+- The downloadable `S-beta-1.ipa` still shows the app's old name, "SHARiT", in a few places (the
+  Home Screen, menus, About). The TestFlight build is newer and shows the new name.
+- Cycles' OpenImageDenoise denoising isn't in the TestFlight build yet.
+- `S-beta-1.ipa` was tuned for the M5 chip and may not open on older iPads; use TestFlight there.
 - A hardware keyboard reaches text fields only; full keyboard and mouse support comes later.
 
 ## Install
 
-1. Download `S-beta-1.ipa` from the [latest release](https://github.com/arshlevon/-S-/releases/latest).
-2. Sideload it with your own Apple ID, using **AltStore** (recommended), **SideStore**, or
-   **Sideloadly**. Step-by-step instructions for each, for Mac and Windows:
-   **[doc/ipad/INSTALL.md](doc/ipad/INSTALL.md)**.
+**TestFlight (recommended).** On your iPad, install Apple's [TestFlight](https://apps.apple.com/app/testflight/id899247664)
+app, then open **[https://testflight.apple.com/join/xrTsUMHr](https://testflight.apple.com/join/xrTsUMHr)** and tap **Accept** and **Install**. No computer and no
+Developer Mode are needed, and new builds arrive through TestFlight.
 
-Requirements: an iPad on iPadOS 17.4 or later (best on M-series iPads with 8 GB of memory or more;
-tested on iPad Pro 13-inch, M5), and a Mac or Windows PC for the first install.
+**Sideloading (alternative).** Download `S-beta-1.ipa` from the
+[latest release](https://github.com/arshlevon/-S-/releases/latest) and sideload it with your own
+Apple ID, using **AltStore**, **SideStore** or **Sideloadly**.
+
+Step-by-step instructions for both: **[doc/ipad/INSTALL.md](doc/ipad/INSTALL.md)**.
+
+Requirements for the TestFlight build: an iPad with an **M1 or A14 chip or newer** (iPad Pro M1 and later, iPad Air 4th
+generation and later, iPad mini 6th generation and later, iPad 10th generation and later). It runs
+best on M-series iPads with 8 GB of memory or more; tested on iPad Pro 13-inch, M5. Sideloading
+also needs iPadOS 17.4 or later for AltStore, and a Mac or Windows PC for the first install.
 
 ## Build from source
 
