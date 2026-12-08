@@ -6,9 +6,10 @@ interface built from native iPadOS controls, made for fingers and the Apple Penc
 needed to run well on an iPad's Metal GPU.
 
 This page lists what -=S=- changes compared with desktop Blender 5.3, what works differently or
-isn't available yet, and what is planned. Items marked *(new in beta 1.01)* arrived with beta 1.01, the build on
-[TestFlight](https://testflight.apple.com/join/xrTsUMHr) and in the
-[latest release](https://github.com/arshlevon/-S-/releases/latest).
+isn't available yet, and what is planned. Items marked *(new in beta 1.02)* arrived with beta
+1.02, the build on [TestFlight](https://testflight.apple.com/join/xrTsUMHr) and in the
+[latest release](https://github.com/arshlevon/-S-/releases/latest); *(new in beta 1.01)* marks
+the release before it.
 
 ## Running on the iPad
 
@@ -19,6 +20,11 @@ isn't available yet, and what is planned. Items marked *(new in beta 1.01)* arri
 - **The iPad's Files app.** Open, Save and the welcome screen use native iPadOS sheets and can
   reach files anywhere the Files app can. Recent files survive an app update. A `.blend` opened
   from another app is edited and saved back in place. *(new in beta 1.01)*
+- **Add-ons and extensions.** Blender's add-ons and extensions install and run: from
+  extensions.blender.org in Preferences > Get Extensions, or from a `.zip` or `.py` with
+  Preferences > Add-ons > Install from Disk. numpy is included. An add-on's panels are reached
+  from an Add-ons section at the end of a Properties tab and from buttons in the dock. See
+  **[Add-ons and extensions](ADDONS.md)**. *(new in beta 1.02)*
 - **Layouts stay intact.** Touch shows a workspace its own way (see below), but your file's own
   layout is kept: open it in the Desktop style, or on a computer, and it is as you left it.
 - **Cycles warms up in the background.** The first Cycles render after an install needs its Metal
@@ -76,9 +82,8 @@ Every launch starts in Touch *(new in beta 1.01)*; switch styles in Preferences 
 - **Header buttons: tap to toggle, hold for options.** Snap, Proportional Editing, Gizmos and
   Overlays turn on and off with a tap and show their options when held. Transform Orientation
   and Pivot Point show a list with Blender's names and icons. *(new in beta 1.01)*
-- **Native Preferences.** Preferences open as a native sheet. Interface, Themes, Viewport, Lights,
-  Editing, Animation, Input, Navigation, System, Save & Load, File Paths and Buy Me Coffee are
-  native. *(new in beta 1.01)*
+- **Native Preferences.** Preferences open as a native sheet, and every section is native
+  *(new in beta 1.01)*, Asset Libraries, Add-ons and Get Extensions included *(new in beta 1.02)*.
 - **A clean start.** New files open without the navigation gizmo, the view's text, the 3D cursor
   or object origins; turn each on in Gizmos and Viewport Overlays. *(new in beta 1.01)*
 - **Messages never block you.** Blender's reports and errors show in a capsule that fades by
@@ -168,11 +173,11 @@ Every launch starts in Touch *(new in beta 1.01)*; switch styles in Preferences 
   don't reach it yet. A mouse or trackpad moves the pointer but doesn't yet click or scroll in
   Blender. Touch is the way in for now.
 - **Some screens still look like Blender.** A few menus, popovers and dialogs, the 3D view's
-  sidebar, tooltips, and the headers or sidebars of most editors placed in the drawer can still
-  appear in Blender's own style inside Touch.
-- **Preferences not yet native in Touch:** Asset Libraries, Add-ons and Get Extensions open
-  Blender's own Preferences at that section. The Keymap section is hidden in Touch until keyboard
-  shortcuts work.
+  sidebar, tooltips, an add-on's panels, and the headers or sidebars of some editors placed in the
+  drawer can still appear in Blender's own style inside Touch.
+- **Add-ons with compiled code.** An add-on that brings compiled libraries for Windows, macOS or
+  Linux, or that starts another program, cannot run: iPadOS only runs code that is part of the app.
+- **The Keymap section of Preferences** is hidden in Touch until keyboard shortcuts work.
 - **Landscape first.** Touch is laid out for landscape; portrait is not supported yet.
 - **One window.** Blender's extra windows don't become separate iPadOS windows yet.
 - **Not available on the iPad:** OSL shaders in Cycles (iPadOS doesn't allow the code generation
@@ -190,8 +195,8 @@ what matters.
 
 ### Touch interface
 - **Nothing Blender-styled in Touch:** the remaining menus, popovers, dialogs, the 3D view's
-  sidebar (as a dock tab), every editor's header in the drawer, and the last Preferences sections
-  (Asset Libraries, Add-ons, Get Extensions), all as native controls.
+  sidebar (as a dock tab), every editor's header in the drawer, and an add-on's panels, all as
+  native controls.
 - **A new home for Menu Search.**
 - **Tool handles sized for a finger and the Pencil,** checked tool by tool.
 - **Every non-mesh object type made easy by touch,** and Geometry Nodes made easier still.

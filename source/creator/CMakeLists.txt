@@ -623,8 +623,9 @@ if(WITH_PYTHON)
     endif()
   endif()
 
-  # Building static draco lib so do not need to install on iOS.
-  if(WITH_DRACO AND NOT WITH_APPLE_CROSSPLATFORM)
+  # -=S=- (usd, 12-08): installed on iOS too. The bridge is a shared library on every platform
+  # and the glTF add-on loads it by name; without it Draco was unavailable on the iPad.
+  if(WITH_DRACO)
     if(GLTF_BRIDGE_RPATH)
       set_target_properties(bf_intern_draco_bridge PROPERTIES
         BUILD_WITH_INSTALL_RPATH TRUE

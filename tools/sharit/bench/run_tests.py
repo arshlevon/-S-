@@ -43,6 +43,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import bench  # noqa: E402
+import layout_check  # noqa: E402
 
 
 def discover(pattern):
@@ -117,6 +118,11 @@ def frozen(b, name):
     return True
 
 
+# The layout check's findings of this run, by test (F5): written to
+# `<results>/layout_run.json` at the end, for `tools/sharit/checks/check_layout.py`.
+LAYOUT = {}
+
+
 def run_once(b, tests, verbose):
     failed = []
     for name, fn in tests:
@@ -149,6 +155,9 @@ def run_once(b, tests, verbose):
             if not b.alive():
                 raise bench.AppCrashed("the app went away at the end of the test")
             print("pass   %-52s %5.1f s" % (name, time.time() - started), flush=True)
+            # F5 (editors, 12-06): the screen the test left, checked for overlapping controls,
+            # small targets and cut text; reported, never failed (`layout_check.py`).
+            LAYOUT[name] = layout_check.after_test(b, name, bench.RESULTS_DIR)
         except bench.AppCrashed as e:
             print("CRASH  %-52s %s" % (name, e), flush=True)
             keep_crash_evidence(b, name)
@@ -248,6 +257,22 @@ def main():
             print("--- run %d of %d" % (turn + 1, args.repeat), flush=True)
         failed = run_once(b, tests, args.verbose)
         print("%d of %d passed" % (len(tests) - len(failed), len(tests)), flush=True)
+        if LAYOUT:
+            total = sum(len(v) for v in LAYOUT.values())
+            # Merged into what earlier runs wrote, test by test (a set run in parts, `--part`, adds
+            # up; delete the file to start a count afresh).
+            path = os.path.join(bench.RESULTS_DIR, "layout_run.json")
+            try:
+                with open(path) as f:
+                    merged = json.load(f)
+            except (OSError, ValueError):
+                merged = {}
+            merged.update({k: [list(x) for x in v] for k, v in LAYOUT.items()})
+            with open(path, "w") as f:
+                json.dump(merged, f, indent=1, sort_keys=True)
+            print("layout: %d finding(s) in %d of %d checked test(s) (%s)" % (
+                total, sum(1 for v in LAYOUT.values() if v), len(LAYOUT),
+                os.path.join(bench.RESULTS_DIR, "layout_run.json")), flush=True)
         if failed:
             worst = 1
     return worst

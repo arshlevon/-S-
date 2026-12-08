@@ -79,14 +79,15 @@ def test_viewport_is_native_too(b):
 
 
 def test_a_section_not_native_yet_opens_blenders_own(b):
-    """Add-ons (not native yet; Themes and Lights are since 12-07): its sidebar row opens
-    Blender's own Preferences at Add-ons, so no setting is out of reach. That window shows that
+    """Developer Tools (not native yet; every section shown without Developer Extras is, since
+    12-07): its sidebar row opens Blender's own Preferences at Developer Tools, so no setting is
+    out of reach. That window shows that
     section only (the user, 12-07: from Blender's own list "even if I go back up to interface
     or viewport ... it never goes back to liquid glass"): its sections' list, Blender's
     navigation bar, is not drawn; Done closes it and the native sheet is back."""
-    prefs.open_blender(b, "Add-ons")
+    prefs.open_blender(b, "Developer Tools")
     try:
-        assert b.py("result = bpy.context.preferences.active_section") == "ADDONS"
+        assert b.py("result = bpy.context.preferences.active_section") == "DEVELOPER_TOOLS"
         time.sleep(0.8)
         nav = [blk for blk in b.blender_ui()
                if blk.get("area") == "PREFERENCES" and blk.get("region") == "NAVIGATION_BAR" and
@@ -108,6 +109,7 @@ def test_a_section_not_native_yet_opens_blenders_own(b):
             b.wait_gone(text="Done", cls="UIButton")
         if b.find(ident=prefs.SIDEBAR):
             prefs.close_native(b)
+        prefs.restore_developer_ui(b)
         b.py("bpy.context.preferences.active_section = 'INTERFACE'")
 
 
@@ -385,3 +387,363 @@ def test_navigation_is_native_with_the_gamepads_live_lines(b):
         b.gamepad_off()
         if b.find(ident=prefs.SIDEBAR):
             prefs.close_native(b)
+
+
+LIBS = "bpy.context.preferences.filepaths.asset_libraries"
+BENCH_LIBS = "result = [l.name for l in %s if l.name.startswith('bench_assets')]" % LIBS
+CLEAR_LIBS = ("for i in reversed(range(len(%s))):\n"
+              "    if %s[i].name.startswith('bench_assets'):\n"
+              "        bpy.ops.preferences.asset_library_remove(index=i)\nresult = 1" % (LIBS, LIBS))
+ESSENTIALS = "bpy.context.preferences.asset_libraries.use_online_essentials"
+
+
+def test_asset_libraries_is_native_and_a_library_is_added_set_and_removed(b):
+    """Asset Libraries (`USERPREF_PT_file_paths_asset_libraries`, drawn by
+    `userpref_asset_libraries_panel_draw`): native. Add opens the system's folder picker
+    (`preferences.asset_library_add` with type LOCAL is a folder selector; the library is named
+    after its folder); each library by its name with `draw_active_library_settings`' rows: its
+    Enabled switch sets `enabled`, its Remove removes that one
+    (`asset_library_remove(index=i)`): of two, the second's Remove leaves the first. Essentials'
+    Include Online Essentials sets `asset_libraries.use_online_essentials`."""
+    import os
+    for name in ("bench_assets_a", "bench_assets_b"):
+        os.makedirs(os.path.join(b.docs, name), exist_ok=True)
+    b.py(CLEAR_LIBS)
+    essentials_before = b.py("result = " + ESSENTIALS)
+    prefs.open_native(b)
+    try:
+        prefs.show_section(b, "Asset Libraries")
+        assert not b.find(text="Done", cls="UIButton"), "Blender's Preferences window opened"
+        assert b.py("result = bpy.context.preferences.active_section") == "ASSETS"
+        detail = b.one(ident=prefs.DETAIL)
+        headers = [v.text for v in b.find(cls="SKSectionHeader", inside=detail, shown=False)]
+        for title in ("Asset Libraries", "Essentials"):
+            assert title in headers, (title, headers)
+        scroller = b.first(cls="SKScrollView", inside=detail)
+        for folder in ("bench_assets_a", "bench_assets_b"):
+            b.tap(b.scroll_to(scroller, text="Add Local Asset Library", cls="SKButton"),
+                  settle=0.5)
+            _picked(b, folder)
+            b.wait_until(lambda: folder in b.py(BENCH_LIBS), timeout=4.0,
+                         what="%s added as an asset library" % folder)
+        # The second's own section (closed, by its name): Enabled, then Remove.
+        b.tap(b.scroll_to(scroller, text="bench_assets_b", cls="SKSectionHeader"), settle=0.8)
+        enabled = "[l for l in %s if l.name == 'bench_assets_b'][0].enabled" % LIBS
+        _flip_switch(b, "Enabled", enabled)
+        assert b.py("result = " + enabled) is False, "Enabled's tap left it on"
+        _flip_switch(b, "Enabled", enabled)
+        b.tap(b.scroll_to(scroller, text="Remove", cls="SKButton"), settle=0.8)
+        b.wait_until(lambda: b.py(BENCH_LIBS) == ["bench_assets_a"], timeout=4.0,
+                     what="the second removed by its Remove, the first kept")
+        # Essentials (closed): Include Online Essentials.
+        b.tap(b.scroll_to(scroller, text="Essentials", cls="SKSectionHeader"), settle=0.8)
+        _flip_switch(b, "Include Online Essentials", ESSENTIALS)
+        _flip_switch(b, "Include Online Essentials", ESSENTIALS)
+        assert b.py("result = " + ESSENTIALS) == essentials_before
+    finally:
+        import test_modifier_reach as picker
+        if not picker.files(b, "read").startswith("none"):
+            picker.files(b, "cancel")
+        if b.find(ident=prefs.SIDEBAR):
+            prefs.close_native(b)
+        b.py(CLEAR_LIBS)
+        b.py("%s = %r\nresult = 1" % (ESSENTIALS, essentials_before))
+
+
+ONLINE = ("p = bpy.context.preferences\n"
+          "result = [p.system.use_online_access, p.extensions.use_online_access_handled, "
+          "p.asset_libraries.use_online_essentials]")
+
+
+def test_asset_libraries_internet_notice_continue_offline(b):
+    """`USERPREF_PT_assets`: while online access is off and not yet handled, and an online
+    library (Online Essentials) is on, Blender asks "Internet Access Required"; its Continue
+    Offline is `wm.context_set_boolean` on `preferences.extensions.use_online_access_handled`,
+    after which the notice is gone."""
+    before = b.py(ONLINE)
+    b.py("p = bpy.context.preferences\np.system.use_online_access = False\n"
+         "p.extensions.use_online_access_handled = False\n"
+         "p.asset_libraries.use_online_essentials = True\nresult = 1")
+    prefs.open_native(b)
+    try:
+        prefs.show_section(b, "Asset Libraries")
+        detail = b.one(ident=prefs.DETAIL)
+        b.wait_for(text="Internet Access Required", cls="SKSectionHeader", shown=False,
+                   timeout=5.0)
+        scroller = b.first(cls="SKScrollView", inside=detail)
+        b.tap(b.scroll_to(scroller, text="Continue Offline", cls="SKButton"), settle=0.8)
+        b.wait_until(lambda: b.py("result = bpy.context.preferences.extensions."
+                                  "use_online_access_handled") is True,
+                     timeout=4.0, what="Continue Offline sets use_online_access_handled")
+        b.wait_until(lambda: not b.find(text="Internet Access Required", cls="SKSectionHeader",
+                                        inside=b.one(ident=prefs.DETAIL), shown=False),
+                     timeout=4.0, what="the notice gone")
+    finally:
+        if b.find(ident=prefs.SIDEBAR):
+            prefs.close_native(b)
+        b.py("p = bpy.context.preferences\np.system.use_online_access = %r\n"
+             "p.extensions.use_online_access_handled = %r\n"
+             "p.asset_libraries.use_online_essentials = %r\nresult = 1" % tuple(before))
+
+
+NW = "node_wrangler"
+NW_ON = "result = %r in {a.module for a in bpy.context.preferences.addons}" % NW
+ADDON_SEARCH = "bpy.context.window_manager.addon_search"
+ADDON_STATE = ("p = bpy.context.preferences\nwm = bpy.context.window_manager\n"
+               "result = [%r in {a.module for a in p.addons}, wm.addon_search, "
+               "p.view.show_addons_enabled_only]" % NW)
+
+
+def _addons_restore(b, state):
+    on, search, enabled_only = state
+    b.py("import addon_utils\n"
+         "p = bpy.context.preferences\n"
+         "if %r and %r not in {a.module for a in p.addons}:\n"
+         "    addon_utils.enable(%r, default_set=True)\n"
+         "if not %r and %r in {a.module for a in p.addons}:\n"
+         "    addon_utils.disable(%r, default_set=True)\n"
+         "bpy.context.window_manager.addon_search = %r\n"
+         "p.view.show_addons_enabled_only = %r\n"
+         "for t in bpy.context.window_manager.addon_tags:\n"
+         "    t.show_tag = True\n"
+         "result = 1" % (on, NW, NW, on, NW, NW, search, enabled_only))
+
+
+def _addon_headers(b):
+    return [v.text for v in b.find(cls="SKSectionHeader", inside=b.one(ident=prefs.DETAIL),
+                                   shown=False)]
+
+
+def test_addons_is_native_a_search_finds_one_and_its_switch_enables_it(b):
+    """Add-ons (the extensions add-on's `addons_panel_draw`): native. Its search
+    (`window_manager.addon_search`, typed) narrows the list as `addons_panel_draw_items` does
+    (name or tagline): "wrangler" shows Node Wrangler, not Rigify. Its switch is Blender's
+    checkbox (`preferences.addon_enable` / `addon_disable` with its module); open, a core
+    add-on shows "Built-in" (`addon_draw_item_expanded`) and, enabled, Preferences... (its
+    `AddonPreferences` has a draw of its own)."""
+    import test_search as ts
+    state = b.py(ADDON_STATE)
+    b.py("import addon_utils\naddon_utils.disable(%r, default_set=True)\n"
+         "bpy.context.window_manager.addon_search = ''\n"
+         "bpy.context.preferences.view.show_addons_enabled_only = False\nresult = 1" % NW)
+    prefs.open_native(b)
+    try:
+        prefs.show_section(b, "Add-ons")
+        assert not b.find(text="Done", cls="UIButton"), "Blender's Preferences window opened"
+        assert b.py("result = bpy.context.preferences.active_section") == "ADDONS"
+        b.wait_until(lambda: "Rigify" in _addon_headers(b), timeout=5.0, what="the add-ons listed")
+        detail = b.one(ident=prefs.DETAIL)
+        field = b.first(cls="SKTextField", inside=detail)
+        b.tap(field, settle=0.6)
+        ts.keys(b, "wrangler{RETURN}")
+        b.wait_until(lambda: b.py("result = " + ADDON_SEARCH) == "wrangler", timeout=4.0,
+                     what="the search typed")
+        b.wait_until(lambda: "Node Wrangler" in _addon_headers(b) and
+                     "Rigify" not in _addon_headers(b), timeout=5.0, what="the list narrowed")
+        b.tap(b.one(ident="addon.enable:" + NW), settle=0.8)
+        b.wait_until(lambda: b.py(NW_ON), timeout=5.0, what="Node Wrangler enabled by its switch")
+        scroller = b.first(cls="SKScrollView", inside=b.one(ident=prefs.DETAIL))
+        b.tap(b.scroll_to(scroller, text="Node Wrangler", cls="SKSectionHeader"), settle=0.8)
+        b.wait_for(text="Built-in", shown=False, timeout=4.0)
+        b.wait_for(ident="addon.preferences:" + NW, shown=False, timeout=4.0)
+        b.tap(b.one(ident="addon.enable:" + NW), settle=0.8)
+        b.wait_until(lambda: not b.py(NW_ON), timeout=5.0, what="Node Wrangler disabled by its switch")
+        assert not b.find(ident="addon.preferences:" + NW, shown=False), \
+            "Preferences... shown for a disabled add-on"
+    finally:
+        if b.find(ident=prefs.SIDEBAR):
+            prefs.close_native(b)
+        _addons_restore(b, state)
+
+
+def test_addons_tags_hide_and_show_add_ons(b):
+    """Add-ons' Tags (`USERPREF_PT_addons_tags`, `tags_panel_draw`): None hides every tag
+    (`extensions.userpref_tags_set`, `value` False), then the Node tag's switch shows its add-ons
+    only (`tags_exclude_match`): Node Wrangler listed, Rigify (Rigging) not; All shows all."""
+    state = b.py(ADDON_STATE)
+    b.py("bpy.context.window_manager.addon_search = ''\n"
+         "bpy.context.preferences.view.show_addons_enabled_only = False\nresult = 1")
+    tags = "result = {t.name: t.show_tag for t in bpy.context.window_manager.addon_tags}"
+    prefs.open_native(b)
+    try:
+        prefs.show_section(b, "Add-ons")
+        scroller = b.first(cls="SKScrollView", inside=b.one(ident=prefs.DETAIL))
+        b.tap(b.scroll_to(scroller, text="Tags", cls="SKSectionHeader"), settle=0.8)
+        b.tap(b.scroll_to(scroller, text="None", cls="SKButton"), settle=0.8)
+        b.wait_until(lambda: b.py(tags) and not any(b.py(tags).values()), timeout=4.0,
+                     what="every tag hidden by None")
+        _flip_switch(b, "Node", "bpy.context.window_manager.addon_tags['Node'].show_tag")
+        b.wait_until(lambda: "Node Wrangler" in _addon_headers(b) and
+                     "Rigify" not in _addon_headers(b), timeout=5.0,
+                     what="the Node tag's add-ons only")
+        b.tap(b.scroll_to(scroller, text="All", cls="SKButton"), settle=0.8)
+        b.wait_until(lambda: all(b.py(tags).values()), timeout=4.0, what="every tag shown by All")
+        b.wait_until(lambda: "Rigify" in _addon_headers(b), timeout=5.0, what="Rigify back")
+    finally:
+        if b.find(ident=prefs.SIDEBAR):
+            prefs.close_native(b)
+        _addons_restore(b, state)
+
+
+def test_addon_preferences_open_in_blenders_page_for_that_add_on(b):
+    """An add-on's own Preferences box is drawn by the add-on (`USERPREF_PT_addons
+    .draw_addon_preferences`), so Preferences... opens Blender's Add-ons at that add-on: its
+    search is the add-on's name (as Blender's install does) and its row expanded; Done brings
+    the native sheet back."""
+    state = b.py(ADDON_STATE)
+    b.py("import addon_utils\naddon_utils.enable(%r, default_set=True)\n"
+         "bpy.context.window_manager.addon_search = 'wrangler'\nresult = 1" % NW)
+    prefs.open_native(b)
+    try:
+        prefs.show_section(b, "Add-ons")
+        scroller = b.first(cls="SKScrollView", inside=b.one(ident=prefs.DETAIL))
+        b.tap(b.scroll_to(scroller, text="Node Wrangler", cls="SKSectionHeader"), settle=0.8)
+        b.tap(b.scroll_to(scroller, ident="addon.preferences:" + NW), settle=0.5)
+        b.wait_for(text="Done", cls="UIButton", timeout=8.0)
+        assert b.py("result = bpy.context.preferences.active_section") == "ADDONS"
+        assert b.py("result = " + ADDON_SEARCH) == "Node Wrangler"
+        assert b.py("import addon_utils\n"
+                    "m = [m for m in addon_utils.modules(refresh=False) if m.__name__ == %r][0]\n"
+                    "result = addon_utils.module_bl_info(m)['show_expanded']" % NW) is True
+        prefs.close_blender(b)
+    finally:
+        if b.find(text="Done", cls="UIButton"):
+            b.tap(b.one(text="Done", cls="UIButton"))
+            b.wait_gone(text="Done", cls="UIButton")
+        if b.find(ident=prefs.SIDEBAR):
+            prefs.close_native(b)
+        b.py("import addon_utils\n"
+             "m = [m for m in addon_utils.modules(refresh=False) if m.__name__ == %r][0]\n"
+             "addon_utils.module_bl_info(m)['show_expanded'] = False\nresult = 1" % NW)
+        _addons_restore(b, state)
+
+
+EXT_MANIFEST = ('schema_version = "1.0.0"\nid = "sharit_bench_ext"\nversion = "1.0.0"\n'
+                'name = "Bench Extension"\ntagline = "A bench extension"\n'
+                'maintainer = "SHARiT bench"\ntype = "add-on"\nblender_version_min = "4.2.0"\n'
+                'license = ["SPDX:GPL-3.0-or-later"]\n')
+EXT_DIR = ("import os\n"
+           "r = [r for r in bpy.context.preferences.extensions.repos if r.module == 'user_default'][0]\n"
+           "d = os.path.join(r.directory, 'sharit_bench_ext')\n")
+EXT_ADD = (EXT_DIR + "os.makedirs(d, exist_ok=True)\n"
+           "open(os.path.join(d, 'blender_manifest.toml'), 'w').write(%r)\n"
+           "open(os.path.join(d, '__init__.py'), 'w').write('def register():\\n    pass\\n"
+           "def unregister():\\n    pass\\n')\n"
+           "bpy.ops.extensions.repo_refresh_all()\nresult = 1" % EXT_MANIFEST)
+EXT_REMOVE = (EXT_DIR + "import shutil\nshutil.rmtree(d, ignore_errors=True)\n"
+              "bpy.ops.extensions.repo_refresh_all()\nresult = 1")
+EXT_STATE = ("p = bpy.context.preferences\nwm = bpy.context.window_manager\n"
+             "result = [wm.extension_search, p.extensions.use_online_access_handled, "
+             "p.active_section]")
+
+
+def _ext_restore(b, state):
+    search, handled, _section = state
+    b.py("bpy.context.window_manager.extension_search = %r\n"
+         "bpy.context.preferences.extensions.use_online_access_handled = %r\n"
+         "result = 1" % (search, handled))
+
+
+def test_get_extensions_is_native_and_lists_an_installed_extension(b):
+    """Get Extensions (the extensions add-on's `extensions_panel_draw`): native. An extension
+    in the User Default repository (its folder and `blender_manifest.toml`, read by Refresh
+    Local) is under Installed by its name; open, `extension_draw_item`'s lines (Maintainer) and
+    the item menu's View Details (`preferences.addon_show`: Add-ons at that add-on); a typed
+    search (`extension_search`) that matches nothing leaves it out."""
+    import test_search as ts
+    state = b.py(EXT_STATE)
+    b.py(EXT_ADD)
+    b.py("bpy.context.window_manager.extension_search = ''\nresult = 1")
+    prefs.open_native(b)
+    try:
+        prefs.show_section(b, "Get Extensions")
+        assert not b.find(text="Done", cls="UIButton"), "Blender's Preferences window opened"
+        assert b.py("result = bpy.context.preferences.active_section") == "EXTENSIONS"
+        b.wait_until(lambda: "Installed" in _addon_headers(b) and
+                     "Bench Extension" in _addon_headers(b), timeout=6.0,
+                     what="the extension under Installed")
+        # A search that matches nothing (the search field is the page's first row).
+        b.tap(b.first(cls="SKTextField", inside=b.one(ident=prefs.DETAIL)), settle=0.6)
+        ts.keys(b, "zzqx{RETURN}")
+        b.wait_until(lambda: b.py("result = bpy.context.window_manager.extension_search") == "zzqx",
+                     timeout=4.0, what="the search typed")
+        b.wait_until(lambda: "Bench Extension" not in _addon_headers(b), timeout=5.0,
+                     what="the extension left out by the search")
+        b.py("bpy.context.window_manager.extension_search = ''\nresult = 1")
+        b.wait_until(lambda: "Bench Extension" in _addon_headers(b), timeout=5.0,
+                     what="the extension back")
+        scroller = b.first(cls="SKScrollView", inside=b.one(ident=prefs.DETAIL))
+        b.tap(b.scroll_to(scroller, text="Bench Extension", cls="SKSectionHeader"), settle=0.8)
+        b.wait_for(text="SHARiT bench", shown=False, timeout=4.0)
+        b.tap(b.scroll_to(scroller, text="View Details", cls="SKButton"), settle=0.8)
+        b.wait_until(lambda: b.py("result = bpy.context.preferences.active_section") == "ADDONS",
+                     timeout=4.0, what="View Details shows the add-on in Add-ons")
+        assert b.py("result = bpy.context.window_manager.addon_search") == "Bench Extension"
+    finally:
+        if b.find(ident=prefs.SIDEBAR):
+            prefs.close_native(b)
+        b.py(EXT_REMOVE)
+        _ext_restore(b, state)
+        b.py("bpy.context.window_manager.addon_search = ''\n"
+             "bpy.context.preferences.active_section = 'INTERFACE'\nresult = 1")
+
+
+def test_get_extensions_online_request_continue_offline(b):
+    """`extensions_panel_draw_online_extensions_request_impl`: offline, not yet handled, with
+    an enabled remote repository, Blender asks "Online Extensions"; its Continue Offline is
+    `wm.context_set_boolean` on `extensions.use_online_access_handled`, and the request goes."""
+    state = b.py(EXT_STATE)
+    b.py("p = bpy.context.preferences\np.extensions.use_online_access_handled = False\n"
+         "result = [bpy.app.online_access, any(r.enabled and r.use_remote_url "
+         "for r in p.extensions.repos)]")
+    assert b.py("result = bpy.app.online_access") is False, "the bench is online: no request"
+    prefs.open_native(b)
+    try:
+        prefs.show_section(b, "Get Extensions")
+        b.wait_until(lambda: "Online Extensions" in _addon_headers(b), timeout=6.0,
+                     what="the Online Extensions request")
+        scroller = b.first(cls="SKScrollView", inside=b.one(ident=prefs.DETAIL))
+        b.tap(b.scroll_to(scroller, ident="extensions.online.continue_offline"), settle=0.8)
+        b.wait_until(lambda: b.py("result = bpy.context.preferences.extensions."
+                                  "use_online_access_handled") is True,
+                     timeout=4.0, what="Continue Offline sets use_online_access_handled")
+        b.wait_until(lambda: "Online Extensions" not in _addon_headers(b), timeout=5.0,
+                     what="the request gone")
+    finally:
+        if b.find(ident=prefs.SIDEBAR):
+            prefs.close_native(b)
+        _ext_restore(b, state)
+
+
+def test_get_extensions_repository_switch_enables_it(b):
+    """The Repositories popover (`USERPREF_PT_extensions_repos`, `USERPREF_UL_extension_repos`):
+    each repository by its name with its enabled checkbox: User Default's switch, by a tap,
+    sets its `enabled`; again, back."""
+    enabled = ("result = [r for r in bpy.context.preferences.extensions.repos "
+               "if r.module == 'user_default'][0].enabled")
+    before = b.py(enabled)
+    prefs.open_native(b)
+    try:
+        prefs.show_section(b, "Get Extensions")
+        scroller = b.first(cls="SKScrollView", inside=b.one(ident=prefs.DETAIL))
+        b.tap(b.scroll_to(scroller, text="Repositories", cls="SKSectionHeader"), settle=0.8)
+        header = b.scroll_to(scroller, text="User Default", cls="SKSectionHeader")
+        cy = header.frame[1] + header.frame[3] / 2.0
+
+        def header_switch():
+            h = b.one(text="User Default", cls="SKSectionHeader", shown=False)
+            y = h.frame[1] + h.frame[3] / 2.0
+            near = [v for v in b.find(cls="SKSwitch", inside=b.one(ident=prefs.DETAIL))
+                    if abs(v.frame[1] + v.frame[3] / 2.0 - y) < 22.0]
+            assert near, "no switch on User Default's header (at y %.0f)" % y
+            return near[0]
+        b.tap(header_switch(), settle=0.8)
+        b.wait_until(lambda: b.py(enabled) != before, timeout=4.0, what="the repository switched")
+        b.tap(header_switch(), settle=0.8)
+        b.wait_until(lambda: b.py(enabled) == before, timeout=4.0, what="switched back")
+        del cy
+    finally:
+        if b.find(ident=prefs.SIDEBAR):
+            prefs.close_native(b)
+        b.py("[r for r in bpy.context.preferences.extensions.repos "
+             "if r.module == 'user_default'][0].enabled = %r\nresult = 1" % before)

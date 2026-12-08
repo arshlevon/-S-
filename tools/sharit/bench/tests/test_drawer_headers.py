@@ -24,19 +24,19 @@ BAR, NAME, TABS, FILL = "drawer.bar", "drawer.bar.name", "drawer.bar.tabs", "dra
 # Workspace -> the Drawer rows whose editor has a described header.
 NATIVE = {
     "Layout": ("Timeline",),
+    "Animation": ("Dope Sheet",),
     "Rendering": ("Timeline",),
     "UV Editing": ("UV Editor",),
     "Texture Paint": ("Image Editor",),
     "Shading": ("Shader Editor", "Image Editor"),
     "Compositing": ("Image Editor", "Timeline"),
     "Geometry Nodes": ("Geometry Node Editor", "Timeline"),
+    "Scripting": ("Python Console",),
 }
 # ...and rows whose editor has none: Blender's own header stays under the bar.
 BLENDERS = {
-    "Animation": ("Dope Sheet",),
     "Shading": ("File Browser",),
     "Geometry Nodes": ("Spreadsheet",),
-    "Scripting": ("Python Console",),
 }
 
 

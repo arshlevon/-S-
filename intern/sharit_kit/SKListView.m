@@ -410,6 +410,46 @@ static const CGFloat k_list_drag_slop = 6.0;
 /** \name The list
  * \{ */
 
+/** (editors, 12-07: F5 "small"; HIG "Layout": 44 x 44 pt touch targets) The footer's Filter
+ * Options button: the footer is 24 pt tall, and the button takes touches in the 44 pt square
+ * centred on it; the footer and the list let them through (#pointInside:withEvent:). */
+@interface SKListFooterButton : UIButton
+@end
+
+@implementation SKListFooterButton
+
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event
+{
+  if (self.hidden || self.alpha < 0.01 || !self.userInteractionEnabled) {
+    return NO;
+  }
+  const CGSize size = self.bounds.size;
+  const CGFloat min = SKTheme.minimumHitSize;
+  return CGRectContainsPoint(CGRectInset(self.bounds,
+                                         -MAX(0.0, (min - size.width) * 0.5),
+                                         -MAX(0.0, (min - size.height) * 0.5)),
+                             point);
+}
+
+@end
+
+@interface SKListFooterView : UIView
+@property(nonatomic, weak) UIView *wide;
+@end
+
+@implementation SKListFooterView
+
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event
+{
+  UIView *wide = _wide;
+  if (wide && [wide pointInside:[self convertPoint:point toView:wide] withEvent:event]) {
+    return YES;
+  }
+  return [super pointInside:point withEvent:event];
+}
+
+@end
+
 @interface SKListView () <UITableViewDataSource,
                           UITableViewDelegate,
                           UITextFieldDelegate,
@@ -559,9 +599,11 @@ static UIButton *small_toggle_button(NSString *icon, NSString *name, id target, 
 
 - (void)sk_buildFooter
 {
-  _footer = [[UIView alloc] init];
+  SKListFooterView *footer = [[SKListFooterView alloc] init];
+  _footer = footer;
   [self addSubview:_footer];
-  _filter_disclosure = [UIButton buttonWithType:UIButtonTypeCustom];
+  _filter_disclosure = [SKListFooterButton buttonWithType:UIButtonTypeCustom];
+  footer.wide = _filter_disclosure;
   _filter_disclosure.accessibilityLabel = NSLocalizedString(@"Filter Options", nil);
   _filter_disclosure.toolTip = NSLocalizedString(@"Filter Options", nil);
   _filter_disclosure.tintColor = SKTheme.labelSecondary;
@@ -792,6 +834,18 @@ static UIButton *small_toggle_button(NSString *icon, NSString *name, id target, 
                            4.0);
   _grip.layer.cornerRadius = 2.0;
   _grip.accessibilityValue = [NSString stringWithFormat:@"%ld", (long)_visibleRows];
+}
+
+/** (F5 "small") The Filter Options button's touch area reaches below the list's bottom: those
+ * touches are the list's too. */
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event
+{
+  if ([super pointInside:point withEvent:event]) {
+    return YES;
+  }
+  UIButton *b = _filter_disclosure;
+  return !self.hidden && b != nil && !b.hidden && !_footer.hidden &&
+         [b pointInside:[self convertPoint:point toView:b] withEvent:event];
 }
 
 - (void)sk_traitsChanged

@@ -81,7 +81,7 @@ def test_search_finds_a_brush(b):
 def test_a_catalog_narrows_the_shelf(b):
     shelf = _shelf(b)
     every = set(t.text for t in b.find(cls="SKPreviewTile", inside=shelf))
-    chip = b.find(text="Paint", cls="UIButton", inside=shelf)
+    chip = b.find(text="Paint", cls="SHShelfChip", inside=shelf)
     if not chip or not chip[0].reachable:
         b.tap(b.one(text="Catalogs", inside=shelf))
         chip = [b.wait_for(text="Paint")]
@@ -112,7 +112,7 @@ def test_a_new_file_opens_the_shelf_on_all(b):
     """The shelf's catalog is the file's (Blender keeps it in the screen): after Paint was chosen,
     Blender's factory file opens the shelf on All again."""
     shelf = _shelf(b)
-    chip = b.find(text="Paint", cls="UIButton", inside=shelf)
+    chip = b.find(text="Paint", cls="SHShelfChip", inside=shelf)
     if not chip or not chip[0].reachable:
         b.tap(b.one(text="Catalogs", inside=shelf))
         chip = [b.wait_for(text="Paint")]
@@ -130,7 +130,7 @@ def test_a_new_file_opens_the_shelf_on_all(b):
 
 
 def _choose_paint(b, shelf):
-    chip = b.find(text="Paint", cls="UIButton", inside=shelf)
+    chip = b.find(text="Paint", cls="SHShelfChip", inside=shelf)
     if not chip or not chip[0].reachable:
         b.tap(b.one(text="Catalogs", inside=shelf))
         chip = [b.wait_for(text="Paint")]
@@ -139,7 +139,7 @@ def _choose_paint(b, shelf):
 
 
 def _all_chip(b):
-    found = b.find(text="All", cls="UIButton", inside=b.one(cls="SHAssetShelfView"), shown=False)
+    found = b.find(text="All", cls="SHShelfChip", inside=b.one(cls="SHAssetShelfView"), shown=False)
     assert found, "the shelf has no All chip"
     return found[0]
 
@@ -151,7 +151,7 @@ def test_the_chip_row_stays_where_a_person_scrolled_it(b):
     shelf = _shelf(b)
     _choose_paint(b, shelf)
     if not _all_chip(b).reachable:
-        chips = [v for v in b.find(cls="UIButton", inside=b.one(cls="SHAssetShelfView"))
+        chips = [v for v in b.find(cls="SHShelfChip", inside=b.one(cls="SHAssetShelfView"))
                  if v.reachable and v.text and v.text != "Catalogs"]
         start = chips[0].center
         b.drag(start, (start[0] + 220, start[1]))

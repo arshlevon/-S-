@@ -34,6 +34,7 @@ set(SRC
   io_spz_ops.cc
   io_stl_ops.cc
   io_usd.cc
+  io_usd_instances.cc
   io_utils.cc
 
   io_alembic.hh

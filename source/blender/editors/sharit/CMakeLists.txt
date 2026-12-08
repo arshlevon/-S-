@@ -30,6 +30,8 @@ set(INC_SYS
 
 set(SRC
   sharit_app_mark.cc
+  sharit_addon_sidebar.cc
+  sharit_addon_sidebar.hh
   sharit_asset_shelf.mm
   sharit_panel_bind.cc
   sharit_number_pad.mm

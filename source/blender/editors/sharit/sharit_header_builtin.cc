@@ -23,8 +23,12 @@ namespace blender::ed::sharit {
  * `playback_controls`, `space_time.py` 40-118, Blender 5.3): its menus, Playback, auto-keying and
  * the keying popover, the transport, playhead snapping, the current frame and the range, the
  * overlays. The transport's `screen.time_jump` buttons are Jump Back / Jump Forward: they move
- * by the scene's Jump Delta (one second by default), not by a frame. Every group needs Timeline mode: in the Dope Sheet's other modes nothing shows and
- * Blender's own header stays (they are described later). Left out: JACK's audio-sync play
+ * by the scene's Jump Delta (one second by default), not by a frame. The Dope Sheet's other modes
+ * (12-08, `DOPESHEET_HT_editor_buttons`): the mode, the menus (`DOPESHEET_MT_editor_menus`), the
+ * Action and its slot (`template_action`, Action and Shape Key modes; the picker's New is
+ * Blender's template button's, `sk_newActionAt`), Grease Pencil's layer buttons, the channel
+ * filters (`dopesheet_filter`), Filters, snapping, proportional editing; the overlays in every
+ * mode. The Filters and Overlays popovers are Blender's. Left out: JACK's audio-sync play
  * button (one play button there, no play-reversed), and the keying popover's icon by the key
  * type (the keyframe icon always). */
 static const char *const k_header_dopesheet = R"JSON(
@@ -82,9 +86,306 @@ static const char *const k_header_dopesheet = R"JSON(
       ]
     },
     {
-      "id": "overlays", "side": "trailing", "when": "mode == 'TIMELINE'",
+      "id": "ds_menus", "side": "leading", "when": "mode != 'TIMELINE'",
+      "rows": [
+        {"kind": "enum", "prop": "ui_mode", "show_text": true},
+        {"kind": "menus", "text": "Menus", "icon": "COLLAPSEMENU", "segments": [
+          {"menu": "DOPESHEET_MT_view", "text": "View"},
+          {"menu": "DOPESHEET_MT_select", "text": "Select"},
+          {"menu": "DOPESHEET_MT_marker", "text": "Marker", "when": "show_markers"},
+          {"menu": "DOPESHEET_MT_channel", "text": "Channel", "when": "mode == 'DOPESHEET' or (mode == 'ACTION' and object and object.animation_data and object.animation_data.action)"},
+          {"menu": "DOPESHEET_MT_gpencil_channel", "text": "Channel", "when": "mode == 'GPENCIL'"},
+          {"menu": "DOPESHEET_MT_key", "text": "Key"},
+          {"menu": "DOPESHEET_MT_action", "text": "Action", "when": "(mode == 'ACTION' and object and object.animation_data and object.animation_data.action) or (mode == 'SHAPEKEY' and object and object.data and object.data.shape_keys and object.data.shape_keys.animation_data and object.data.shape_keys.animation_data.action)"}
+        ]}
+      ]
+    },
+    {
+      "id": "action", "side": "leading", "when": "mode in {'ACTION', 'SHAPEKEY'} and object",
+      "rows": [
+        {"kind": "id", "text": "Action", "new": "action.new",
+         "enabled": "not (object.animation_data and object.animation_data.use_tweak_mode)", "segments": [
+          {"prop": "object.animation_data.action", "new": "action.new", "when": "mode == 'ACTION'"},
+          {"prop": "object.data.shape_keys.animation_data.action", "new": "action.new", "when": "mode == 'SHAPEKEY' and object.data and object.data.shape_keys"}
+        ]},
+        {"kind": "search", "text": "Slot", "icon": "ACTION_SLOT",
+         "enabled": "not (object.animation_data and object.animation_data.use_tweak_mode)", "segments": [
+          {"prop": "object.animation_data.action_slot", "search": "object.animation_data.action_suitable_slots", "when": "mode == 'ACTION' and object.animation_data and object.animation_data.action"},
+          {"prop": "object.data.shape_keys.animation_data.action_slot", "search": "object.data.shape_keys.animation_data.action_suitable_slots", "when": "mode == 'SHAPEKEY' and object.data and object.data.shape_keys and object.data.shape_keys.animation_data and object.data.shape_keys.animation_data.action"}
+        ]}
+      ]
+    },
+    {
+      "id": "gpencil_layers", "side": "leading", "when": "mode == 'GPENCIL'",
+      "rows": [
+        {"kind": "operator", "operator": "grease_pencil.layer_add", "icon": "ADD", "text": "Add Layer", "enabled": "object and object.type == 'GREASEPENCIL'"},
+        {"kind": "operator", "operator": "grease_pencil.layer_remove", "icon": "REMOVE", "text": "Remove Layer", "enabled": "object and object.type == 'GREASEPENCIL'"},
+        {"kind": "operator", "operator": "wm.call_menu", "props": {"name": "GREASE_PENCIL_MT_grease_pencil_add_layer_extra"}, "icon": "DOWNARROW_HLT", "text": "Layer Specials", "enabled": "object and object.type == 'GREASEPENCIL'"},
+        {"kind": "operator", "operator": "anim.channels_move", "props": {"direction": "UP"}, "icon": "TRIA_UP", "text": "Move Up", "enabled": "object and object.type == 'GREASEPENCIL'"},
+        {"kind": "operator", "operator": "anim.channels_move", "props": {"direction": "DOWN"}, "icon": "TRIA_DOWN", "text": "Move Down", "enabled": "object and object.type == 'GREASEPENCIL'"},
+        {"kind": "operator", "operator": "grease_pencil.layer_isolate", "props": {"affect_visibility": true}, "icon": "RESTRICT_VIEW_ON", "text": "Isolate Visibility", "enabled": "object and object.type == 'GREASEPENCIL'"},
+        {"kind": "operator", "operator": "grease_pencil.layer_isolate", "props": {"affect_visibility": false}, "icon": "LOCKED", "text": "Isolate Lock", "enabled": "object and object.type == 'GREASEPENCIL'"}
+      ]
+    },
+    {
+      "id": "ds_filters", "side": "trailing", "when": "mode != 'TIMELINE'",
+      "rows": [
+        {"kind": "toggle", "prop": "dopesheet.show_only_slot_of_active_object", "when": "mode == 'ACTION'"},
+        {"kind": "toggle", "prop": "dopesheet.show_only_selected", "when": "mode in {'DOPESHEET', 'ACTION', 'GPENCIL'}"},
+        {"kind": "toggle", "prop": "dopesheet.show_hidden", "when": "mode in {'DOPESHEET', 'ACTION', 'GPENCIL'}"},
+        {"kind": "toggle", "prop": "dopesheet.show_only_errors", "when": "mode in {'DOPESHEET', 'ACTION'}"},
+        {"kind": "popover", "popover": "DOPESHEET_PT_filters", "icon": "FILTER"}
+      ]
+    },
+    {
+      "id": "ds_snapping", "side": "trailing", "when": "mode != 'TIMELINE' and mode != 'GPENCIL'",
+      "rows": [
+        {"kind": "toggle_popover", "prop": "scene.tool_settings.use_snap_anim", "popover": "DOPESHEET_PT_snapping", "popover_set": "popover_anim_snapping", "popover_height": 260}
+      ]
+    },
+    {
+      "id": "ds_proportional", "side": "trailing", "when": "mode != 'TIMELINE'",
+      "rows": [
+        {"kind": "toggle_popover", "prop": "scene.tool_settings.use_proportional_action", "icon": "PROP_ON",
+         "popover": "DOPESHEET_PT_proportional_edit", "popover_set": "popover_action_proportional", "popover_height": 360, "popover_prop": "scene.tool_settings.proportional_edit_falloff"}
+      ]
+    },
+    {
+      "id": "overlays", "side": "trailing",
       "rows": [
         {"kind": "toggle_popover", "prop": "overlays.show_overlays", "icon": "OVERLAY", "popover": "DOPESHEET_PT_overlay"}
+      ]
+    }
+  ]
+}
+)JSON";
+
+/** The Graph Editor's and the Drivers editor's header (`GRAPH_HT_header`, `space_graph.py`): the
+ * menus, Normalize, the channel filters (`dopesheet_filter`, `space_dopesheet.py`), the ghost
+ * curves, Filters, the pivot, snapping (the Drivers' own) and proportional editing. */
+static const char *const k_header_graph = R"JSON(
+{
+  "root": "space",
+  "sections": [
+    {
+      "id": "menus", "side": "leading",
+      "rows": [
+        {"kind": "menus", "text": "Menus", "icon": "COLLAPSEMENU", "segments": [
+          {"menu": "GRAPH_MT_view", "text": "View"},
+          {"menu": "GRAPH_MT_select", "text": "Select"},
+          {"menu": "GRAPH_MT_marker", "text": "Marker", "when": "mode != 'DRIVERS' and show_markers"},
+          {"menu": "GRAPH_MT_channel", "text": "Channel"},
+          {"menu": "GRAPH_MT_key", "text": "Key"}
+        ]}
+      ]
+    },
+    {
+      "id": "normalize", "side": "leading",
+      "rows": [
+        {"kind": "toggle", "prop": "use_normalization", "icon": "NORMALIZE_FCURVES", "text": "Normalize"},
+        {"kind": "toggle", "prop": "use_auto_normalization", "icon": "FILE_REFRESH", "active": "use_normalization"}
+      ]
+    },
+    {
+      "id": "filters", "side": "trailing",
+      "rows": [
+        {"kind": "toggle", "prop": "dopesheet.show_only_selected"},
+        {"kind": "toggle", "prop": "dopesheet.show_hidden"},
+        {"kind": "toggle", "prop": "dopesheet.show_only_errors"},
+        {"kind": "operator", "operator": "graph.ghost_curves_clear", "icon": "X", "text": "Clear Ghost Curves", "when": "has_ghost_curves"},
+        {"kind": "operator", "operator": "graph.ghost_curves_create", "icon": "FCURVE_SNAPSHOT", "text": "Create Ghost Curves", "when": "not has_ghost_curves"},
+        {"kind": "popover", "popover": "GRAPH_PT_filters", "icon": "FILTER"}
+      ]
+    },
+    {
+      "id": "transform", "side": "trailing",
+      "rows": [
+        {"kind": "enum", "prop": "pivot_point"},
+        {"kind": "toggle_popover", "prop": "scene.tool_settings.use_snap_driver", "popover": "GRAPH_PT_driver_snapping", "popover_set": "popover_driver_snapping", "popover_height": 120, "when": "mode == 'DRIVERS'"},
+        {"kind": "toggle_popover", "prop": "scene.tool_settings.use_snap_anim", "popover": "GRAPH_PT_snapping", "popover_set": "popover_anim_snapping", "popover_height": 260, "when": "mode != 'DRIVERS'"},
+        {"kind": "toggle_popover", "prop": "scene.tool_settings.use_proportional_fcurve", "icon": "PROP_ON",
+         "popover": "GRAPH_PT_proportional_edit", "popover_set": "popover_fcurve_proportional", "popover_height": 360, "popover_prop": "scene.tool_settings.proportional_edit_falloff"}
+      ]
+    }
+  ]
+}
+)JSON";
+
+/** The Nonlinear Animation editor's header (`NLA_HT_header`, `space_nla.py`): the menus, the
+ * channel filters, Filters and snapping. */
+static const char *const k_header_nla = R"JSON(
+{
+  "root": "space",
+  "sections": [
+    {
+      "id": "menus", "side": "leading",
+      "rows": [
+        {"kind": "menus", "text": "Menus", "icon": "COLLAPSEMENU", "segments": [
+          {"menu": "NLA_MT_view", "text": "View"},
+          {"menu": "NLA_MT_select", "text": "Select"},
+          {"menu": "NLA_MT_marker", "text": "Marker", "when": "show_markers"},
+          {"menu": "NLA_MT_add", "text": "Add"},
+          {"menu": "NLA_MT_tracks", "text": "Track"},
+          {"menu": "NLA_MT_strips", "text": "Strip"}
+        ]}
+      ]
+    },
+    {
+      "id": "filters", "side": "trailing",
+      "rows": [
+        {"kind": "toggle", "prop": "dopesheet.show_only_selected"},
+        {"kind": "toggle", "prop": "dopesheet.show_hidden"},
+        {"kind": "toggle", "prop": "dopesheet.show_missing_nla"},
+        {"kind": "popover", "popover": "NLA_PT_filters", "icon": "FILTER"}
+      ]
+    },
+    {
+      "id": "snapping", "side": "trailing",
+      "rows": [
+        {"kind": "toggle_popover", "prop": "scene.tool_settings.use_snap_anim", "popover": "NLA_PT_snapping", "popover_set": "popover_anim_snapping", "popover_height": 260}
+      ]
+    }
+  ]
+}
+)JSON";
+
+/** The Text Editor's header (`TEXT_HT_header`, `space_text.py`): its menus
+ * (`TEXT_MT_editor_menus`: Edit, Select and Format only with a Text), the Text picker
+ * (`template_ID`: New, Open), Resolve Conflict while the file changed on disk, Run Script (dimmed
+ * where Blender can't highlight the text) or, for an OSL shader, Update Shader; line numbers, word
+ * wrap, syntax highlighting. */
+static const char *const k_header_text = R"JSON(
+{
+  "root": "space",
+  "sections": [
+    {
+      "id": "menus", "side": "leading",
+      "rows": [
+        {"kind": "menus", "text": "Menus", "icon": "COLLAPSEMENU", "segments": [
+          {"menu": "TEXT_MT_view", "text": "View"},
+          {"menu": "TEXT_MT_text", "text": "Text"},
+          {"menu": "TEXT_MT_edit", "text": "Edit", "when": "text"},
+          {"menu": "TEXT_MT_select", "text": "Select", "when": "text"},
+          {"menu": "TEXT_MT_format", "text": "Format", "when": "text"},
+          {"menu": "TEXT_MT_templates", "text": "Templates"}
+        ]}
+      ]
+    },
+    {
+      "id": "text", "side": "trailing",
+      "rows": [
+        {"kind": "operator", "operator": "text.resolve_conflict", "icon": "QUESTION", "text": "Resolve Conflict", "when": "text and text.is_modified"},
+        {"kind": "id", "prop": "text", "new": "text.new", "open": "text.open"},
+        {"kind": "operator", "operator": "text.update_shader", "icon": "FILE_REFRESH", "text": "Update Shader", "when": "text and text_is_osl"},
+        {"kind": "operator", "operator": "text.run_script", "icon": "PLAY", "text": "Run Script", "when": "text and not text_is_osl", "active": "text_syntax_supported"}
+      ]
+    },
+    {
+      "id": "display", "side": "trailing",
+      "rows": [
+        {"kind": "toggle", "prop": "show_line_numbers"},
+        {"kind": "toggle", "prop": "show_word_wrap"},
+        {"kind": "toggle", "prop": "show_syntax_highlight", "active": "text_syntax_supported"}
+      ]
+    }
+  ]
+}
+)JSON";
+
+/** The Python Console's header (`CONSOLE_HT_header`, `space_console.py`): its menus. */
+static const char *const k_header_console = R"JSON(
+{
+  "root": "space",
+  "sections": [
+    {
+      "id": "menus", "side": "leading",
+      "rows": [
+        {"kind": "menus", "text": "Menus", "icon": "COLLAPSEMENU", "segments": [
+          {"menu": "CONSOLE_MT_view", "text": "View"},
+          {"menu": "CONSOLE_MT_console", "text": "Console"}
+        ]}
+      ]
+    }
+  ]
+}
+)JSON";
+
+/** The Info editor's header (`INFO_HT_header`, `space_info.py`): its menus. */
+static const char *const k_header_info = R"JSON(
+{
+  "root": "space",
+  "sections": [
+    {
+      "id": "menus", "side": "leading",
+      "rows": [
+        {"kind": "menus", "text": "Menus", "icon": "COLLAPSEMENU", "segments": [
+          {"menu": "INFO_MT_view", "text": "View"},
+          {"menu": "INFO_MT_info", "text": "Info"}
+        ]}
+      ]
+    }
+  ]
+}
+)JSON";
+
+/** `DOPESHEET_PT_snapping`, `GRAPH_PT_snapping`, `NLA_PT_snapping` (the same three lines). */
+static const char *const k_popover_anim_snapping = R"JSON(
+{
+  "root": "space",
+  "sections": [
+    {
+      "id": "anim_snapping", "title": "Snapping", "closed": false, "hide_header": true, "data": "scene.tool_settings",
+      "rows": [
+        {"label": "Snap To"},
+        {"prop": "snap_anim_element", "text": "-", "expand": true},
+        {"prop": "use_snap_time_absolute", "when": "snap_anim_element != 'MARKER'"}
+      ]
+    }
+  ]
+}
+)JSON";
+
+/** `GRAPH_PT_driver_snapping`. */
+static const char *const k_popover_driver_snapping = R"JSON(
+{
+  "root": "space",
+  "sections": [
+    {
+      "id": "GRAPH_PT_driver_snapping", "title": "Snapping", "closed": false, "hide_header": true, "data": "scene.tool_settings",
+      "rows": [
+        {"prop": "use_snap_driver_absolute"}
+      ]
+    }
+  ]
+}
+)JSON";
+
+/** `DOPESHEET_PT_proportional_edit`. */
+static const char *const k_popover_action_proportional = R"JSON(
+{
+  "root": "space",
+  "sections": [
+    {
+      "id": "DOPESHEET_PT_proportional_edit", "title": "Proportional Editing", "closed": false, "hide_header": true, "data": "scene.tool_settings",
+      "rows": [
+        {"prop": "proportional_edit_falloff", "text": "-", "expand": true, "active": "use_proportional_action"},
+        {"prop": "proportional_size", "active": "use_proportional_action"}
+      ]
+    }
+  ]
+}
+)JSON";
+
+/** `GRAPH_PT_proportional_edit`. */
+static const char *const k_popover_fcurve_proportional = R"JSON(
+{
+  "root": "space",
+  "sections": [
+    {
+      "id": "GRAPH_PT_proportional_edit", "title": "Proportional Editing", "closed": false, "hide_header": true, "data": "scene.tool_settings",
+      "rows": [
+        {"prop": "proportional_edit_falloff", "text": "-", "expand": true, "active": "use_proportional_fcurve"},
+        {"prop": "proportional_size", "active": "use_proportional_fcurve"}
       ]
     }
   ]
@@ -527,6 +828,33 @@ StringRef header_set_builtin(StringRef name)
   }
   if (name == "header_dopesheet_editor") {
     return k_header_dopesheet;
+  }
+  if (name == "header_graph_editor") {
+    return k_header_graph;
+  }
+  if (name == "header_nla_editor") {
+    return k_header_nla;
+  }
+  if (name == "header_text_editor") {
+    return k_header_text;
+  }
+  if (name == "header_console") {
+    return k_header_console;
+  }
+  if (name == "header_info") {
+    return k_header_info;
+  }
+  if (name == "popover_anim_snapping") {
+    return k_popover_anim_snapping;
+  }
+  if (name == "popover_driver_snapping") {
+    return k_popover_driver_snapping;
+  }
+  if (name == "popover_action_proportional") {
+    return k_popover_action_proportional;
+  }
+  if (name == "popover_fcurve_proportional") {
+    return k_popover_fcurve_proportional;
   }
   if (name == "popover_image_snapping") {
     return k_popover_image_snapping;

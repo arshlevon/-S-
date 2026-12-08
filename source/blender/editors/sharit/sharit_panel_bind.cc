@@ -18,6 +18,8 @@
 #include "DNA_object_types.h"
 #include "DNA_scene_types.h"
 #include "DNA_screen_types.h"
+#include "DNA_space_types.h"
+#include "DNA_text_types.h"
 #include "DNA_texture_types.h"
 #include "DNA_userdef_types.h"
 
@@ -52,6 +54,7 @@
 #include "ED_keyframing.hh"
 #include "ED_numinput.hh"
 #include "ED_sharit_frame.hh"
+#include "ED_text.hh"
 #include "ED_undo.hh"
 
 #include "BPY_extern_run.hh"
@@ -101,6 +104,9 @@ Roots roots_from_context(bContext *C)
   roots.texture_user = CTX_data_pointer_get(C, "texture_user");
   roots.collection_is_scene = scene && roots.collection.data == scene->master_collection;
   roots.preferences = RNA_pointer_create_discrete(nullptr, RNA_Preferences, &U);
+  if (wmWindowManager *wm = CTX_wm_manager(C)) {
+    roots.window_manager = RNA_id_pointer_create(reinterpret_cast<ID *>(wm));
+  }
   /* (Blender's screen context member: the active object's posed armature in Weight Paint.) */
   roots.pose_object = CTX_data_pointer_get_type(C, "pose_object", RNA_Object);
   if (wmWindow *win = CTX_wm_window(C)) {
@@ -194,6 +200,9 @@ static const PointerRNA *root_pointer(const Roots &roots, StringRef name)
   if (name == "window") {
     return &roots.window;
   }
+  if (name == "window_manager") {
+    return &roots.window_manager;
+  }
   if (name == "main_space") {
     return &roots.main_space;
   }
@@ -270,7 +279,8 @@ static bool split_root(StringRef path, StringRef &r_root, StringRef &r_rest)
   r_rest = (dot == StringRef::not_found) ? StringRef() : path.substr(dot + 1);
   return r_root == "object" || r_root == "scene" || r_root == "view_layer" || r_root == "space" ||
          r_root == "pose_bone" || r_root == "workspace" || r_root == "preferences" || r_root == "pose_object" ||
-         r_root == "window" || r_root == "main_space" || r_root == "bone" || r_root == "edit_bone" ||
+         r_root == "window" || r_root == "window_manager" || r_root == "main_space" ||
+         r_root == "bone" || r_root == "edit_bone" ||
          r_root == "armature" || r_root == "collection" || r_root == "texture" ||
          r_root == "texture_slot" || r_root == "texture_user" || r_root == "node" || r_root == "tree" || r_root.startswith("tool_op:") || r_root.startswith("tool_gizmo:") ||
          r_root == "cloth_modifier" || r_root == "soft_body_modifier" ||
@@ -675,6 +685,23 @@ CondValue RnaResolver::resolve(StringRef name) const
   }
   if (name == "sequencer_scene_differs") {
     return CondValue::boolean(roots_.sequencer_scene_differs);
+  }
+  /* The Text Editor's header (`TEXT_HT_header`, `space_text.py`): its Text can be highlighted
+   * (`SpaceTextEditor.is_syntax_highlight_supported()`), and is an OSL shader (its name ends in
+   * ".osl" or ".oso"). */
+  if (name == "text_syntax_supported" || name == "text_is_osl") {
+    const SpaceLink *sl = static_cast<const SpaceLink *>(roots_.space.data);
+    Text *text = (sl && sl->spacetype == SPACE_TEXT) ?
+                     reinterpret_cast<const SpaceText *>(sl)->text :
+                     nullptr;
+    if (text == nullptr) {
+      return CondValue::boolean(false);
+    }
+    if (name == "text_syntax_supported") {
+      return CondValue::boolean(ED_text_is_syntax_highlight_supported(text));
+    }
+    const StringRef text_name = text->id.name + 2;
+    return CondValue::boolean(text_name.endswith(".osl") || text_name.endswith(".oso"));
   }
   if (name == "framerate_custom") {
     bool custom = false;

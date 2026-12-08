@@ -77,9 +77,28 @@ def _gone(b, label):
     b.wait_until(lambda: _popup(b, label) is None, timeout=3.0, what="the %s popover closed" % label)
 
 
+def _outside(b, blk, margin=40.0):
+    """A point of the 3D view clear of the popover `blk` (its buttons' frames and a margin).
+
+    Blender opens a popover called with no button (`wm.call_panel`) at the window's last pointer
+    position (`ui_block_func_POPOVER`): wherever the last tap, or the Mac's pointer over the bench
+    window, was. A fixed tap point is under the popover whenever that position is there; the
+    test's own closing tap became it for the next run (12-08: --repeat failed every run after the
+    first)."""
+    frames = [bt["f"] for bt in blk.get("buttons") or () if bt.get("f")]
+    for fx, fy in ((0.4, 0.85), (0.1, 0.5), (0.9, 0.5), (0.5, 0.15), (0.1, 0.15), (0.9, 0.85)):
+        x, y = b.view3d_point(fx, fy)
+        if not any(f[0] - margin <= x <= f[0] + f[2] + margin and
+                   f[1] - margin <= y <= f[1] + f[3] + margin for f in frames):
+            return (x, y)
+    raise AssertionError("no point of the 3D view is clear of the popover %r" % frames)
+
+
 def _close(b, label):
-    if _popup(b, label) is not None:
-        b.tap(b.view3d_point(0.4, 0.85))
+    """A tap beside the popover, as a person closes it."""
+    blk = _popup(b, label)
+    if blk is not None:
+        b.tap(_outside(b, blk))
         _gone(b, label)
 
 

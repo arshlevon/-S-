@@ -28,7 +28,7 @@ result = out
 def _open(b):
     # (Blender's own Preferences window: a section not native yet, by the native sheet's
     # sidebar, -=S=- 12-06.)
-    prefs.open_blender(b, "Add-ons")
+    prefs.open_blender(b, "Developer Tools")
     b.wait_until(lambda: len(b.py(TOPS)) == 2, timeout=5.0, what="the Preferences' two lists")
     time.sleep(1.0)  # (Its first draws.)
 

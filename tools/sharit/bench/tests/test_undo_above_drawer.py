@@ -101,3 +101,75 @@ def test_undo_stays_then_rides_the_drawer_up_and_back(b):
     glass = _undo_glass(b)
     assert abs(glass[1] - home[1]) <= 0.5, "Undo did not settle at its place: %r, was %r" % (
         glass, home)
+
+
+def _apart(a, c):
+    """Two frames that do not cross (touching edges allowed)."""
+    return (a[0] + a[2] <= c[0] + 0.5 or c[0] + c[2] <= a[0] + 0.5 or
+            a[1] + a[3] <= c[1] + 0.5 or c[1] + c[3] <= a[1] + 0.5)
+
+
+def _capsule_clear(b, label):
+    """The redo capsule ("Adjust Last Operation") the gap above the drawer's top, and right of
+    Undo and Redo (and the puck), touching neither (F5's one overlap, 12-07)."""
+    import test_puck_stick as ps
+    capsule = b.wait_for(text="Adjust Last Operation", cls="SKButton").frame
+    glass = _undo_glass(b)
+    top = _drawer_top(b)
+    assert abs(capsule[1] + capsule[3] - (top - GAP)) <= 1.0, (
+        "%s: the capsule's bottom at %.1f, the drawer's top at %.1f" % (
+            label, capsule[1] + capsule[3], top))
+    assert _apart(capsule, glass), "%s: the capsule %r crosses Undo and Redo %r" % (
+        label, capsule, glass)
+    assert capsule[0] >= glass[0] + glass[2] + GAP - 0.5, (
+        "%s: the capsule %r is not the gap right of Undo and Redo %r" % (label, capsule, glass))
+    c = ps._controls(b)
+    if not c["hidden"]:
+        puck = c["group"]
+        assert _apart(capsule, puck), "%s: the capsule %r crosses the puck %r" % (
+            label, capsule, puck)
+
+
+def test_the_redo_capsule_stands_right_of_undo_above_the_drawer(b):
+    """Animation's drawer (the Dope Sheet) open, so Undo and Redo ride above it: after a Move by
+    the Pencil, the redo capsule stands in the same band, the gap right of them (and of the
+    puck's dot beside them), not over Redo; one step taller, the same."""
+    import test_edit_tools as et
+    import test_puck_stick as ps
+    try:
+        _capsule_case(b, et, ps)
+    finally:
+        ps._done(b)
+
+
+def _capsule_case(b, et, ps):
+    # The puck shown as on an iPad without a keyboard (the Mac bench's hides it), as its dot
+    # beside Undo and Redo: the capsule keeps clear of it too.
+    ps._request(b, "show")
+    b.wait_until(lambda: ps._controls(b, "collapse")["collapsed"], timeout=8.0, what="the dot")
+    steps.switch_workspace(b, "Animation")
+    if b.one(text="Drawer", cls="SKToggleButton").get("v") != "1":
+        steps.toggle(b, "Drawer")
+    b.wait_for(text="Drawer divider", timeout=5.0)
+    time.sleep(0.8)
+    # Edit Mode (the drawer cuts the column short, so not `_edit`, which waits for Extrude).
+    b.py("bpy.ops.object.mode_set(mode='EDIT')\nbpy.ops.mesh.select_mode(type='VERT')\n"
+         "bpy.ops.mesh.select_all(action='DESELECT')\nbpy.ops.ed.undo_push(message='edit')")
+    b.wait_for(ident="builtin.move")
+    et._choose(b, "builtin.move")
+    # Vertex 4 in the main 3D view (Animation has a second one, the camera's, which Touch hides).
+    x, y = b.py(et.VERTS.replace(
+        "next(a for a in bpy.context.screen.areas if a.type == 'VIEW_3D')",
+        "max((a for a in bpy.context.screen.areas if a.type == 'VIEW_3D'),"
+        " key=lambda a: a.width * a.height)"))[4]
+    start = b.region_point(x, y)
+    b.pencil_tap(start)
+    b.wait_until(lambda: b.py(et.SELECTED) == [4], what="vertex 4 selected")
+    time.sleep(0.4)
+    b.pencil_path([start, (start[0] + 40, start[1] - 30), (start[0] + 80, start[1] - 60)], ms=700)
+    b.wait_until(lambda: b.py("result = bpy.context.window_manager.operators[-1].bl_idname") ==
+                 "TRANSFORM_OT_translate", what="the Move as the last operation")
+    time.sleep(0.6)
+    _capsule_clear(b, "the drawer open")
+    _drag_divider(b, -STEP)
+    _capsule_clear(b, "one step taller")

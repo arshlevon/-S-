@@ -97,6 +97,9 @@
 #include "BKE_studiolight.h"
 #include "BKE_undo_system.hh"
 #include "BKE_wm_runtime.hh"
+#include "BKE_workspace.hh"
+#include "BLI_listbase.hh"
+#include "BLI_string_utf8.hh"
 
 #include "ED_buttons.hh"
 #include "ED_screen.hh"
@@ -126,6 +129,8 @@
 #include "RNA_prototypes.hh"
 
 #include "UI_interface.hh"
+#include "UI_interface_c.hh"
+#include "UI_interface_layout.hh"
 #include "UI_interface_icons.hh"
 
 #include "regions/interface_regions_intern.hh"
@@ -167,6 +172,10 @@
 
 #include "sharit_curve_bind.hh"
 #include "sharit_door.hh"
+
+#include "BLI_serialize.hh"
+
+#include <sstream>
 #include "sharit_field_trace.hh"
 #include "sharit_panel_bind.hh"
 #include "sharit_panel_desc.hh"
@@ -712,6 +721,198 @@ static NSArray<NSArray *> *icon_view_items(const PropInfo &info)
 /** Counts undo, redo and file loads (Blender's callbacks, as Python's `undo_post` uses). */
 static std::atomic<uint64_t> g_data_generation{1};
 
+/** \} */
+
+/* -------------------------------------------------------------------- */
+/** \name Add-ons' Properties Panels (-=S=-, 12-08)
+ *
+ * The user (12-08): "Blender-drawn today, native after". An add-on's panels in a Properties tab
+ * (Fast64's on the Object, Material, World... tabs) have no native version yet, and a native
+ * tab shows only its described sections. So a native tab that has add-ons' panels ends with a
+ * row naming them ("Fast64: 14 panels") and a button that shows the tab as Blender lays it out,
+ * those panels included; at the top of Blender's layout a row brings Touch's back. Which tabs
+ * show Blender's layout is kept for the session, per tab. One switch turns the door off
+ * (`Documents/touch_addon_tabs_off_`): the native reader will replace it.
+ * \{ */
+
+static bool addon_tabs_door_on()
+{
+  return !SHARIT_DEV_SWITCH("touch_addon_tabs_off_");
+}
+
+/** The Properties tabs (`SpaceProperties.mainb`) the user asked to see in Blender's layout. */
+static std::set<int> &blender_layout_tabs()
+{
+  static std::set<int> tabs;
+  return tabs;
+}
+
+/** A tab's panel context, as Blender's `buttons_main_region_context_string` names it. */
+static const char *tab_context_name(const int mainb)
+{
+  switch (mainb) {
+    case BCONTEXT_SCENE:
+      return "scene";
+    case BCONTEXT_RENDER:
+      return "render";
+    case BCONTEXT_OUTPUT:
+      return "output";
+    case BCONTEXT_VIEW_LAYER:
+      return "view_layer";
+    case BCONTEXT_WORLD:
+      return "world";
+    case BCONTEXT_COLLECTION:
+      return "collection";
+    case BCONTEXT_OBJECT:
+      return "object";
+    case BCONTEXT_DATA:
+      return "data";
+    case BCONTEXT_MATERIAL:
+      return "material";
+    case BCONTEXT_TEXTURE:
+      return "texture";
+    case BCONTEXT_PARTICLE:
+      return "particle";
+    case BCONTEXT_PHYSICS:
+      return "physics";
+    case BCONTEXT_BONE:
+      return "bone";
+    case BCONTEXT_MODIFIER:
+      return "modifier";
+    case BCONTEXT_SHADERFX:
+      return "shaderfx";
+    case BCONTEXT_CONSTRAINT:
+      return "constraint";
+    case BCONTEXT_BONE_CONSTRAINT:
+      return "bone_constraint";
+    case BCONTEXT_TOOL:
+      return "tool";
+    case BCONTEXT_STRIP:
+      return "strip";
+    case BCONTEXT_STRIP_MODIFIER:
+      return "strip_modifier";
+    case BCONTEXT_COMPOSITOR:
+      return "compositor";
+  }
+  return "";
+}
+
+/** One add-on's top-level panels in a tab: its module (`PanelType.owner_id`) and how many. */
+struct AddonPanels {
+  std::string module;
+  int count = 0;
+};
+
+/** The add-ons' panels Blender would draw in this Properties region's tab now, by add-on in
+ * registration order: Blender's own check (`panel_add_check`, `area.cc`: top level, the tab's
+ * context, the workspace's add-on filter, the panel's poll) for panels an add-on registered (an
+ * owner; Blender's own Python panels have none). Run in the region's context (the polls read
+ * it). */
+static std::vector<AddonPanels> addon_panels_now(const bContext *C, const ARegion *region, const int mainb)
+{
+  std::vector<AddonPanels> out;
+  const char *context = tab_context_name(mainb);
+  if (region == nullptr || region->runtime->type == nullptr || context[0] == '\0') {
+    return out;
+  }
+  const WorkSpace *workspace = CTX_wm_workspace(C);
+  for (PanelType &pt : region->runtime->type->paneltypes) {
+    if (pt.parent != nullptr || pt.owner_id[0] == '\0' || !STREQ(pt.context, context)) {
+      continue;
+    }
+    if (workspace && !BKE_workspace_owner_id_check(workspace, pt.owner_id)) {
+      continue;
+    }
+    if (pt.draw && pt.poll && !pt.poll(C, &pt)) {
+      continue;
+    }
+    auto it = std::find_if(out.begin(), out.end(), [&](const AddonPanels &a) {
+      return a.module == pt.owner_id;
+    });
+    if (it == out.end()) {
+      out.push_back({pt.owner_id, 1});
+    }
+    else {
+      it->count++;
+    }
+  }
+  return out;
+}
+
+/** The tab shows Blender's layout now: asked for, and it has add-ons' panels to show. */
+static bool tab_in_blender_layout(const bContext *C, const ARegion *region, const int mainb)
+{
+  return addon_tabs_door_on() && blender_layout_tabs().count(mainb) &&
+         !addon_panels_now(C, region, mainb).empty();
+}
+
+/** At the top of a tab shown in Blender's layout: back to Touch's (Blender-drawn, as the tab is;
+ * a button with a function of its own, so no operator to register). */
+static bool back_to_touch_poll(const bContext *C, PanelType * /*pt*/)
+{
+  const SpaceProperties *sbuts = CTX_wm_space_properties(C);
+  return sbuts && frame_active() && tab_in_blender_layout(C, CTX_wm_region(C), sbuts->mainb);
+}
+
+static void back_to_touch_draw(const bContext *C, Panel *panel)
+{
+  const SpaceProperties *sbuts = CTX_wm_space_properties(C);
+  if (sbuts == nullptr) {
+    return;
+  }
+  const int mainb = sbuts->mainb;
+  ui::Layout &row = panel->layout->row(false);
+  row.scale_y_set(1.5f);
+  ui::Block *block = row.block();
+  ui::block_layout_set_current(block, &row);
+  ui::Button *but = uiDefIconTextBut(block,
+                                     ui::ButtonType::But,
+                                     ICON_BACK,
+                                     "Back to Touch's Layout",
+                                     0,
+                                     0,
+                                     short(UI_UNIT_X * 10),
+                                     short(UI_UNIT_Y),
+                                     nullptr,
+                                     "Show this tab's settings as Touch lays them out again");
+  ui::button_func_set(but, [mainb](bContext &C) {
+    blender_layout_tabs().erase(mainb);
+    if (ARegion *region = CTX_wm_region(&C)) {
+      ED_region_tag_redraw(region);
+    }
+    trace("panels: tab %d back to Touch's layout", mainb);
+  });
+}
+
+/** The row above, registered once at the head of the Properties' main region's panels (so it is
+ * drawn first, in every tab: no context). */
+static void back_to_touch_register()
+{
+  static bool done = false;
+  if (done) {
+    return;
+  }
+  SpaceType *st = BKE_spacetype_from_id(SPACE_PROPERTIES);
+  ARegionType *art = st ? BKE_regiontype_from_id(st, RGN_TYPE_WINDOW) : nullptr;
+  if (art == nullptr) {
+    return;
+  }
+  done = true;
+  PanelType *pt = MEM_new_zeroed<PanelType>("SHARiT back to Touch's layout");
+  STRNCPY_UTF8(pt->idname, "SHARIT_PT_back_to_touch");
+  STRNCPY_UTF8(pt->label, "Back to Touch's Layout");
+  pt->poll = back_to_touch_poll;
+  pt->draw = back_to_touch_draw;
+  pt->flag = PANEL_TYPE_NO_HEADER | PANEL_TYPE_NO_SEARCH;
+  BLI_addhead(&art->paneltypes, pt);
+}
+
+/** \} */
+
+/* -------------------------------------------------------------------- */
+/** \name Queue and Context (continued)
+ * \{ */
+
 /** A native control's action, through the door (`sharit_door.hh`): run in the next main-loop tick
  * with the main window in the context unless the action sets its own place. */
 static void enqueue(const void *coalesce_key, std::function<void(bContext *)> run)
@@ -992,7 +1193,8 @@ static std::vector<std::string> name_candidates(bContext *C, const RowDesc *desc
 /** A curve widget row (`template_curveprofile`): the kit's canvas over its own model, the source
  * that reads and writes Blender's curve, and the active point's fields under it. */
 struct CurveRow {
-  std::unique_ptr<CurveSource> source;
+  /* (No source is kept: one is made from #binding, found again by its key, for each read or
+   * write, F2.) */
   Binding binding; /* The pointer property (`custom_profile`): its update and undo step. */
   std::string stamp;
   /* Blender's points as last read (the model's tags index them). */
@@ -1053,7 +1255,12 @@ static int op_context_region(const std::string &op_context)
 
 struct ListRowState {
   const RowDesc *desc = nullptr;
-  PointerRNA data = {};
+  /** The list's data by name (F2), found again at each refresh (#list_rebind). */
+  std::optional<keys::Data> data_key;
+  /** Only when Blender makes no path to the data (runtime data of no data-block): the build's
+   * pointer, guarded as an unkeyed binding is (the host's signature builds the rows again before
+   * a refresh reads them, #binding_rebind). Empty whenever #data_key is set. */
+  PointerRNA data_unkeyed = {};
   Binding collection;
   Binding active;
   Binding index_prop;
@@ -1089,11 +1296,18 @@ struct PaletteRow {
   NSMutableArray<SKColorSwatch *> *swatches = nil;
 };
 
+/** A pointer picker's candidate by name (F2): "None", or what a key names. */
+struct PickerCandidate {
+  bool none = false;
+  std::optional<keys::Data> key;
+};
+
 /** A label row with `{path}` parts in its text, and the data it reads them from. */
 struct TemplateLabel {
   SKLabel *label = nil;
   std::string text;
-  PointerRNA data = {};
+  /** The data it reads, by name (F2), found again at each refresh. */
+  keys::Data data;
 };
 
 /** A value label's view and what it shows (#RowDesc::value_expr). */
@@ -1101,7 +1315,9 @@ struct ValueLabel {
   UILabel *value = nil;
   SKPropertyRow *row = nil;
   std::string caption, expr, from;
-  PointerRNA data = {};
+  /** The row's data as Python names it (`D` of the expression), made at the build: no pointer
+   * is kept to the next refresh (F2). "None" when Blender makes no path to it. */
+  std::string data_path = "None";
 };
 
 /**
@@ -1113,14 +1329,8 @@ struct ValueLabel {
  */
 static std::optional<std::string> value_label_eval(bContext *C, const ValueLabel &v)
 {
-  std::string data = "None";
-  if (v.data.data) {
-    if (std::optional<std::string> path = RNA_path_full_struct_py(&v.data)) {
-      data = *path;
-    }
-  }
   const std::string expr = "(lambda C, D, smpte_from_frame: (" + v.expr +
-                           "))(bpy.context, " + data + ", bpy.utils.smpte_from_frame)";
+                           "))(bpy.context, " + v.data_path + ", bpy.utils.smpte_from_frame)";
   const char *imports[] = {"bpy", nullptr};
   char *result = nullptr;
   char *error = nullptr;
@@ -1299,18 +1509,34 @@ struct ListEntry {
   bool inactive = false;
 };
 
-static void list_rebind(const Roots &roots, ListRowState &s)
+/** The list's data now (F2): from its key, or the unkeyed pointer. Empty when it is gone. */
+static PointerRNA list_data(const bContext *C, const ListRowState &s)
+{
+  if (s.data_key) {
+    const std::optional<keys::DataFound> now = s.data_key->resolve(C);
+    return now ? now->ptr : PointerRNA();
+  }
+  return s.data_unkeyed;
+}
+
+static void list_rebind(const bContext *C, const Roots &roots, ListRowState &s)
 {
   const ListDesc &ld = s.desc->list;
-  s.collection = resolve_property(roots, s.data, s.desc->prop, -1);
-  s.active = ld.active.empty() ? Binding() : resolve_property(roots, s.data, ld.active, -1);
+  const PointerRNA data = list_data(C, s);
+  if (data.data == nullptr) {
+    s.collection = s.active = s.index_prop = Binding();
+    s.active_ptrs.clear();
+    return; /* (Gone: the next refresh builds again.) */
+  }
+  s.collection = resolve_property(roots, data, s.desc->prop, -1);
+  s.active = ld.active.empty() ? Binding() : resolve_property(roots, data, ld.active, -1);
   s.active_ptrs.clear();
   for (const std::string &path : ld.active_ptr) {
-    s.active_ptrs.push_back(resolve_property(roots, s.data, path, -1));
+    s.active_ptrs.push_back(resolve_property(roots, data, path, -1));
   }
   s.index_prop = ld.index_toggle.prop.empty() ?
                      Binding() :
-                     resolve_property(roots, s.data, ld.index_toggle.prop, -1);
+                     resolve_property(roots, data, ld.index_toggle.prop, -1);
   /* (Their actions find them again by name: F2.) */
   binding_keyed(s.collection);
   binding_keyed(s.active);
@@ -2025,8 +2251,17 @@ static void host_msg_notify(bContext * /*C*/,
   std::vector<PaletteRow> _palette_rows;
   /** Output's Frame Rate menus (their title follows the scene's rate). */
   NSMutableArray<SKPullDownButton *> *_framerate_menus;
-  /** A rows host's node (see #sk_setRowsNode:); none for the editors' own hosts. */
-  PointerRNA _rows_node;
+  /** A rows host's node by name (see #sk_setRowsNode:, F2); none for the editors' own hosts. */
+  std::optional<keys::Data> _rows_node;
+  /** -=S=-: a node Blender can make no path to (a waiting operator's properties: the Import and
+   * Save sheets' options), kept as given and used only while no undo, redo or file load came
+   * since (#g_data_generation), as an unkeyed binding is (#HeldBinding). Its owner gives it again
+   * at each refresh (#panel_rows_refresh). */
+  PointerRNA _rows_node_raw;
+  uint64_t _rows_node_generation;
+  /** -=S=-: a Properties tab's add-ons' panels at the last refresh, and that tab. */
+  std::vector<AddonPanels> _addon_panels;
+  int _addon_panels_tab;
   bool _rows_only;
   /** The set shown is `"plain"` (see #PanelSetDesc.plain). */
   bool _plain;
@@ -2041,7 +2276,7 @@ static void host_msg_notify(bContext * /*C*/,
   CGFloat _pinch_start;
   /* The open picker's candidates (PointerRNA is not trivially copyable, so items carry an
    * index into this list). */
-  std::vector<PointerRNA> _picker_candidates;
+  std::vector<PickerCandidate> _picker_candidates;
   std::vector<std::pair<std::string, std::string>> _operator_rows;
   /** Section id to the Blender panel it draws rows of (parity check). */
   std::map<std::string, std::string> _panel_of;
@@ -2525,6 +2760,123 @@ static std::vector<std::pair<std::string, std::string>> preset_files(const std::
 
 /** A text that changes whenever what is shown changes (sections, rows, the data they point at,
  * property shapes), so the same text means the views can be updated in place. */
+/* -=S=- (12-07, decision 40: Preferences > Add-ons). Blender's add-on list and its tags are
+ * Python's (the extensions add-on, `bl_pkg`, draws them from `addon_utils` and its manifests),
+ * not RNA: `sharit_addons` reads them as Blender's own drawing does, at each refresh that shows
+ * them (the "addons" and "addon_tags" auto rows). They are part of the signature, so a search
+ * typed, a switch, an install or a tag hidden builds the rows again; the build shows what the
+ * refresh read. */
+static std::string g_addons_json = "[]";
+/** The tags of "addon_tags" and "extension_tags", by that name. */
+static std::map<std::string, std::string> g_tags_json;
+/** Preferences > Get Extensions (`sharit_addons.extensions_json`). */
+static std::string g_extensions_json = "{}";
+
+static std::string addons_python_json(const char *expr)
+{
+  std::string out = "[]";
+  /* (Read now, in the window's context. The tags' collection is made current as Blender's Tags
+   * popover's own draw does.) */
+  door::read(door::Where::window(), [&](bContext *C) {
+    const char *imports[] = {"sharit_addons", nullptr};
+    char *result = nullptr;
+    char *error = nullptr;
+    BPy_RunErrInfo err_info = {};
+    err_info.use_single_line_error = true;
+    err_info.r_string = &error;
+    if (BPY_run_string_as_string(C, imports, expr, &err_info, &result) && result) {
+      out = result;
+    }
+    else {
+      static std::set<std::string> traced;
+      if (traced.insert(expr).second) {
+        trace("panels: %s failed: %s", expr, error ? error : "?");
+      }
+    }
+    if (result) {
+      MEM_delete(result);
+    }
+    if (error) {
+      MEM_delete(error);
+    }
+  });
+  return out;
+}
+
+/** -=S=-: an add-on's name as its row in Preferences > Add-ons shows it (an extension's manifest
+ * name, else its `bl_info` name), for its module; the module's last part when none is found. */
+static std::string addon_display_name(const std::string &module)
+{
+  std::string quoted;
+  for (const char c : module) {
+    if (std::isalnum((unsigned char)c) || c == '_' || c == '.') {
+      quoted += c;
+    }
+  }
+  std::string name = addons_python_json(("sharit_addons.display_name('" + quoted + "')").c_str());
+  if (name.empty() || name == "[]") {
+    const size_t dot = module.rfind('.');
+    name = dot == std::string::npos ? module : module.substr(dot + 1);
+  }
+  return name;
+}
+
+static bool visible_has_auto(const std::vector<VisibleSection> &sections, const StringRef name)
+{
+  for (const VisibleSection &vs : sections) {
+    for (const int i : vs.rows) {
+      const RowDesc &row = vs.desc->rows[i];
+      if (row.kind == RowKind::Auto && row.prop == name) {
+        return true;
+      }
+    }
+    if (visible_has_auto(vs.children, name)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static void append_addons(const std::vector<VisibleSection> &visible, std::string &sig)
+{
+  for (const char *attr : {"addon_tags", "extension_tags"}) {
+    if (visible_has_auto(visible, attr)) {
+      const std::string expr = std::string("sharit_addons.tags_json('") + attr + "')";
+      g_tags_json[attr] = addons_python_json(expr.c_str());
+      sig += std::string("|") + attr + ":" + g_tags_json[attr];
+    }
+  }
+  if (visible_has_auto(visible, "addons")) {
+    g_addons_json = addons_python_json("sharit_addons.listing_json()");
+    sig += "|addons:" + g_addons_json;
+  }
+  if (visible_has_auto(visible, "extensions")) {
+    g_extensions_json = addons_python_json("sharit_addons.extensions_json()");
+    /* (A hash: the listing can be a whole repository's, megabytes, every refresh.) */
+    sig += "|extensions:" + std::to_string(std::hash<std::string>()(g_extensions_json));
+  }
+}
+
+/** A Python string literal of `text` (an operator's string property, as the sets store them). */
+static std::string py_quoted(const StringRef text)
+{
+  std::string quoted = "'";
+  for (const char c : text) {
+    if (c == '\\' || c == '\'') {
+      quoted += '\\';
+    }
+    quoted += c;
+  }
+  return quoted + "'";
+}
+
+static std::unique_ptr<io::serialize::Value> addons_parse(const std::string &json)
+{
+  std::istringstream stream(json);
+  io::serialize::JsonFormatter formatter;
+  return formatter.deserialize(stream);
+}
+
 static void append_signature(const std::vector<VisibleSection> &sections, std::string &sig)
 {
   for (const VisibleSection &vs : sections) {
@@ -2660,19 +3012,32 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
 - (Roots)sk_rootsWithContext:(bContext *)C
 {
   Roots roots = roots_from_context(C);
-  if (_rows_node.data) {
-    roots.node = _rows_node;
-    roots.tree = _rows_node.owner_id ? RNA_id_pointer_create(_rows_node.owner_id) : PointerRNA();
+  if (_rows_node) {
+    if (const std::optional<keys::DataFound> node = _rows_node->resolve(C)) {
+      roots.node = node->ptr;
+      roots.tree = node->ptr.owner_id ? RNA_id_pointer_create(node->ptr.owner_id) : PointerRNA();
+    }
+  }
+  else if (_rows_node_raw.data != nullptr && _rows_node_generation == g_data_generation.load()) {
+    roots.node = _rows_node_raw;
+    roots.tree = _rows_node_raw.owner_id ? RNA_id_pointer_create(_rows_node_raw.owner_id) :
+                                           PointerRNA();
   }
   return roots;
 }
 
 - (void)sk_setRowsNode:(const PointerRNA &)node
 {
-  if (node.data != _rows_node.data) {
+  std::optional<keys::Data> key = keys::Data::of(node);
+  /* (Unnamed: the same node is the same pointer.) */
+  const bool same = key ? (_rows_node && _rows_node->describe() == key->describe()) :
+                          (!_rows_node && _rows_node_raw.data == node.data);
+  if (!same) {
     _signature = nil; /* (Another node: its rows, not the last one's bindings.) */
   }
-  _rows_node = node;
+  _rows_node_raw = key ? PointerRNA() : node;
+  _rows_node_generation = g_data_generation.load();
+  _rows_node = std::move(key);
   if (!_rows_only) {
     _rows_only = true;
     /* In the canvas' own picture: no card or glass behind the rows, and the canvas scrolls. */
@@ -2776,6 +3141,19 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
   std::string sig = std::string(_panelSetName.UTF8String) + ":";
   append_signature(visible, sig);
   append_nodes_usage(visible, sig);
+  append_addons(visible, sig);
+  /* -=S=-: a Properties tab's add-ons' panels (the row that shows them in Blender's layout). */
+  _addon_panels.clear();
+  if (!_rows_only && self.area && self.area->spacetype == SPACE_PROPERTIES && addon_tabs_door_on()) {
+    const SpaceProperties *sbuts = reinterpret_cast<const SpaceProperties *>(self.area->spacedata.first());
+    if (sbuts) {
+      _addon_panels_tab = sbuts->mainb;
+      _addon_panels = addon_panels_now(C, self.region, sbuts->mainb);
+      for (const AddonPanels &a : _addon_panels) {
+        sig += "|addon-panels:" + a.module + "=" + std::to_string(a.count);
+      }
+    }
+  }
   if ([self sk_undoReloaded:C]) {
     _signature = nil; /* Bindings may point at freed data: build again. */
   }
@@ -2801,7 +3179,7 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
                        .count();
   }
   [self sk_updateValuesWithContext:C roots:roots];
-  [self sk_refreshCurves];
+  [self sk_refreshCurvesWithContext:C];
   [self sk_refreshRamps];
   trace("panels refresh: values updated");
   _refreshCount++;
@@ -2902,6 +3280,9 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
       }
       _section_modifier_index.push_back(index);
     }
+  }
+  if (!_addon_panels.empty()) {
+    [_stack addSection:[self sk_addonPanelsSection]];
   }
   /* Each property control says what it edits, as an accessibility identifier: `prop:` and the
    * property's Python path (`bpy.data.objects["Cube"].modifiers["Array"].count`, a component's
@@ -3182,7 +3563,13 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
         row.isAccessibilityElement = YES;
         row.accessibilityLabel = ns(rd.text);
         row.accessibilityTraits = UIAccessibilityTraitStaticText;
-        _value_labels.push_back({value, row, rd.text, rd.value_expr, rd.value_from, data});
+        std::string data_path = "None";
+        if (data.data) {
+          if (std::optional<std::string> path = RNA_path_full_struct_py(&data)) {
+            data_path = *path;
+          }
+        }
+        _value_labels.push_back({value, row, rd.text, rd.value_expr, rd.value_from, data_path});
         return row;
       }
       const bool templated = rd.text.find('{') != std::string::npos;
@@ -3190,8 +3577,11 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
                                          icon:rd.icon.empty() ? nil : ns(rd.icon)];
       label.style = SKLabelStyleSecondary;
       label.numberOfLines = 0;
+      /* (Followed only when Blender can name its data: else its text stays as built.) */
       if (templated) {
-        _template_labels.push_back({label, rd.text, data});
+        if (std::optional<keys::Data> key = keys::Data::of(data)) {
+          _template_labels.push_back({label, rd.text, *key});
+        }
       }
       return label;
     }
@@ -4955,6 +5345,626 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
 /* Automatic layout (decision 15): every editable property of a struct, by type. Used for what
  * Blender builds while it runs (custom properties here; modifier inputs, node settings and
  * operator redo panels later). */
+/** -=S=- (12-07): Preferences > Add-ons' and Get Extensions' Tags (`bl_pkg` `tags_panel_draw`
+ * with "addon_tags" or "extension_tags"): each tag's Show switch
+ * (`window_manager.<attr>[tag].show_tag`), by the tag's name, in
+ * Blender's sorted order; "No visible tags." (greyed) when there are none. */
+- (void)sk_addTagRowsTo:(SKSection *)section
+                    attr:(const std::string &)attr
+                 context:(bContext *)C
+                   roots:(const Roots &)roots
+                     key:(const std::string &)key
+{
+  std::vector<std::string> tags;
+  if (std::unique_ptr<io::serialize::Value> value = addons_parse(g_tags_json[attr])) {
+    if (const io::serialize::ArrayValue *array = value->as_array_value()) {
+      for (const std::shared_ptr<io::serialize::Value> &item : array->elements()) {
+        if (const io::serialize::StringValue *tag = item->as_string_value()) {
+          tags.push_back(tag->value());
+        }
+      }
+    }
+  }
+  if (tags.empty()) {
+    SKLabel *none = [SKLabel labelWithText:@"No visible tags." icon:nil];
+    none.alpha = 0.45;
+    [section addRow:none];
+    return;
+  }
+  for (const std::string &tag : tags) {
+    auto generated = std::make_unique<RowDesc>();
+    generated->kind = RowKind::Property;
+    std::string escaped;
+    for (const char c : tag) {
+      if (c == '"' || c == '\\') {
+        escaped += '\\';
+      }
+      escaped += c;
+    }
+    generated->prop = attr + "[\"" + escaped + "\"].show_tag";
+    generated->text = tag;
+    const RowDesc *desc_ptr = generated.get();
+    _auto_descs.push_back(std::move(generated));
+    if (UIView *row = [self sk_buildRow:*desc_ptr
+                                   data:roots.window_manager
+                                context:C
+                                  roots:roots
+                                    key:key + "/tag/" + tag])
+    {
+      [section addRow:row];
+    }
+  }
+}
+
+/** A line of an add-on's details as Blender's `addon_draw_item_expanded` lays them out: its
+ * caption (Website, Maintainer, Version...) and its value, read-only. */
+static SKPropertyRow *addon_line(NSString *caption, UIView *value)
+{
+  SKPropertyRow *row = [[SKPropertyRow alloc] initWithLabel:caption control:value decorator:nil];
+  return row;
+}
+
+static UILabel *addon_value_label(NSString *text, UITraitCollection *traits)
+{
+  UILabel *value = [[UILabel alloc] init];
+  value.text = text;
+  value.textColor = SKTheme.labelSecondary;
+  value.font = [SKTheme bodyFontForTraits:traits];
+  value.numberOfLines = 0;
+  value.isAccessibilityElement = YES;
+  return value;
+}
+
+/** -=S=- (12-07, decision 40): Preferences > Add-ons' list, as the extensions add-on draws it
+ * (`bl_pkg` `addons_panel_draw_items`, `addon_draw_item_expanded`): each add-on by its name, a
+ * section of its own (closed, as Blender's rows start; open or closed as left), its enable
+ * switch where Blender's checkbox is (`preferences.addon_enable` / `addon_disable`), a warning
+ * mark when it has warnings. Open: its description, Built-in (core) or Uninstall (a user's legacy
+ * add-on, `preferences.addon_remove`), then Website, Feedback, Type, Maintainer, Version,
+ * Warning and File as Blender lists them (greyed while disabled), and Preferences... when the
+ * add-on draws preferences of its own: that box is the add-on's own Python drawing, shown in
+ * Blender's page (#preferences_addon_open_in_blender). */
+- (void)sk_addAddonRowsTo:(SKSection *)section key:(const std::string &)key
+{
+  std::unique_ptr<io::serialize::Value> value = addons_parse(g_addons_json);
+  const io::serialize::ArrayValue *array = value ? value->as_array_value() : nullptr;
+  if (array == nullptr || array->elements().is_empty()) {
+    SKLabel *none = [SKLabel labelWithText:@"No add-ons" icon:nil];
+    none.alpha = 0.45;
+    [section addRow:none];
+    return;
+  }
+  __weak SHPanelHost *weak_self = self;
+  UITraitCollection *traits = self.traitCollection;
+  for (const std::shared_ptr<io::serialize::Value> &element : array->elements()) {
+    const io::serialize::DictionaryValue *item = element->as_dictionary_value();
+    if (item == nullptr) {
+      continue;
+    }
+    auto str = [&](const char *name) -> std::string {
+      const std::optional<StringRefNull> v = item->lookup_str(name);
+      return v ? std::string(*v) : std::string();
+    };
+    const std::string module = str("module");
+    const std::string name = str("name");
+    const std::string type = str("type");
+    const bool enabled = item->lookup_bool("enabled").value_or(false);
+    const bool has_preferences = item->lookup_bool("has_preferences").value_or(false);
+    std::vector<std::string> warnings;
+    if (const io::serialize::ArrayValue *list = item->lookup_array("warnings")) {
+      for (const std::shared_ptr<io::serialize::Value> &w : list->elements()) {
+        if (const io::serialize::StringValue *text = w->as_string_value()) {
+          warnings.push_back(text->value());
+        }
+      }
+    }
+
+    NSString *identifier = ns(key + "/addon/" + module);
+    SKSection *sub = [[SKSection alloc] initWithTitle:ns(name) identifier:identifier];
+    sub.subsection = YES;
+    NSNumber *open = open_states()[identifier];
+    sub.expanded = open ? open.boolValue : NO;
+    sub.onToggle = ^(SKSection *s, BOOL expanded) {
+      open_states()[s.identifier] = @(expanded);
+    };
+
+    SKSwitch *sw = [SKSwitch switchWithLabel:nil style:SKCheckStyleSwitch];
+    sw.value = enabled;
+    sw.accessibilityLabel = ns(name);
+    sw.accessibilityIdentifier = ns("addon.enable:" + module);
+    const std::string op = enabled ? "preferences.addon_disable" : "preferences.addon_enable";
+    const std::vector<std::pair<std::string, std::string>> module_props = {
+        {"module", py_quoted(module)}};
+    [sw addAction:[UIAction actionWithHandler:^(UIAction *) {
+          [weak_self sk_runOperator:op props:module_props target:OpTarget()];
+        }]
+        forControlEvents:UIControlEventValueChanged];
+    sub.headerLeadingView = sw;
+    if (!warnings.empty()) {
+      SKLabel *mark = [SKLabel labelWithText:nil icon:@"STATUS_WARNING"];
+      mark.accessibilityLabel = @"Warning";
+      sub.headerAccessoryViews = @[ mark ];
+    }
+
+    if (const std::string description = str("description"); !description.empty()) {
+      SKLabel *text = [SKLabel labelWithText:ns(description) icon:nil];
+      text.numberOfLines = 0;
+      text.style = SKLabelStyleBody;
+      [sub addRow:text];
+    }
+    if (type == "core") {
+      SKLabel *builtin = [SKLabel labelWithText:@"Built-in" icon:nil];
+      builtin.alpha = 0.45;
+      [sub addRow:builtin];
+    }
+    else if (type == "user") {
+      SKButton *uninstall = [SKButton buttonWithTitle:@"Uninstall"
+                                                 icon:nil
+                                                style:SKButtonStyleField];
+      uninstall.accessibilityIdentifier = ns("op:preferences.addon_remove");
+      [uninstall addAction:[UIAction actionWithHandler:^(UIAction *) {
+                   [weak_self sk_runOperator:"preferences.addon_remove"
+                                       props:module_props
+                                      target:OpTarget()];
+                 }]
+          forControlEvents:UIControlEventPrimaryActionTriggered];
+      [sub addRow:uninstall];
+    }
+
+    /* The details (Blender greys them while the add-on is disabled). */
+    NSMutableArray<UIView *> *lines = [NSMutableArray array];
+    static const char *const link_fields[][3] = {{"Website", "website", "website_text"},
+                                                 {"Feedback", "feedback", "feedback_text"}};
+    for (const auto &field_names : link_fields) {
+      const char *caption = field_names[0];
+      const char *url_key = field_names[1];
+      const char *text_key = field_names[2];
+      const std::string url = str(url_key);
+      if (url.empty()) {
+        continue;
+      }
+      const std::string text = str(text_key);
+      SKButton *link = [SKButton buttonWithTitle:ns(text.empty() ? url : text)
+                                            icon:@"URL"
+                                           style:SKButtonStyleField];
+      link.accessibilityIdentifier = ns(std::string("addon.") + url_key + ":" + module);
+      const std::vector<std::pair<std::string, std::string>> url_props = {{"url", py_quoted(url)}};
+      [link addAction:[UIAction actionWithHandler:^(UIAction *) {
+              [weak_self sk_runOperator:"wm.url_open" props:url_props target:OpTarget()];
+            }]
+          forControlEvents:UIControlEventPrimaryActionTriggered];
+      [lines addObject:addon_line(ns(caption), link)];
+    }
+    [lines addObject:addon_line(@"Type", addon_value_label(ns(str("type_name")), traits))];
+    static const char *const text_fields[][2] = {{"Maintainer", "maintainer"},
+                                                 {"Version", "version"}};
+    for (const auto &field_names : text_fields) {
+      const char *caption = field_names[0];
+      const char *field = field_names[1];
+      if (const std::string text = str(field); !text.empty()) {
+        [lines addObject:addon_line(ns(caption), addon_value_label(ns(text), traits))];
+      }
+    }
+    for (size_t i = 0; i < warnings.size(); i++) {
+      [lines addObject:addon_line(i == 0 ? @"Warning" : @"",
+                                  addon_value_label(ns(warnings[i]), traits))];
+    }
+    if (const std::string file = str("file"); !file.empty()) {
+      [lines addObject:addon_line(@"File", addon_value_label(ns(file), traits))];
+    }
+    for (UIView *line : lines) {
+      line.alpha = enabled ? 1.0 : 0.45;
+      [sub addRow:line];
+    }
+
+    if (has_preferences) {
+      SKButton *preferences = [SKButton buttonWithTitle:@"Preferences…"
+                                                   icon:@"PREFERENCES"
+                                                  style:SKButtonStyleField];
+      preferences.accessibilityIdentifier = ns("addon.preferences:" + module);
+      preferences.accessibilityHint = @"Opens in Blender's Preferences";
+      const std::string module_copy = module;
+      [preferences addAction:[UIAction actionWithHandler:^(UIAction *) {
+                     preferences_addon_open_in_blender(module_copy.c_str());
+                   }]
+          forControlEvents:UIControlEventPrimaryActionTriggered];
+      [sub addRow:preferences];
+    }
+    [section addRow:sub];
+  }
+}
+
+/** -=S=- (12-07, decision 40): Preferences > Get Extensions as the extensions add-on draws it
+ * (`bl_pkg` `extensions_panel_draw`, `extensions_panel_draw_impl`, `extension_draw_item`,
+ * `USERPREF_MT_extensions_item`; read by `sharit_addons.extensions_json`): the status box (only
+ * it while an operation runs), the Online Extensions request, the update notice, the Repository
+ * Alert with its dismiss, then Installed (Update All while updates wait) and Available. Each
+ * extension is a folded section by its name (greyed while installed and disabled, a warning mark
+ * when blocked or warned); open: its tagline, Install or Update (or Blocked, Orphan), the item
+ * menu's entries as buttons (View Details, Set or Clear Theme, Visit Website, Uninstall), then
+ * Blocked, Warning, Website, Permissions, Maintainer, Version, Size, License, Repository, Path. */
+- (void)sk_addExtensionRowsTo:(SKSection *)section key:(const std::string &)key
+{
+  std::unique_ptr<io::serialize::Value> value = addons_parse(g_extensions_json);
+  const io::serialize::DictionaryValue *page = value ? value->as_dictionary_value() : nullptr;
+  if (page == nullptr) {
+    return;
+  }
+  __weak SHPanelHost *weak_self = self;
+  UITraitCollection *traits = self.traitCollection;
+  using Props = std::vector<std::pair<std::string, std::string>>;
+  /* (By value: a picked package's card is filled after this build returns.) */
+  auto button = [weak_self](NSString *title, NSString *icon, const std::string &op, const Props &props,
+                            const std::string &ident) -> SKButton * {
+    SKButton *b = [SKButton buttonWithTitle:title icon:icon style:SKButtonStyleField];
+    b.accessibilityIdentifier = ns(ident);
+    const std::string op_copy = op;
+    const Props props_copy = props;
+    /* (A copy, not the lambda's reference: a block keeps a captured C++ reference as one, to a
+     * variable gone once this build returns.) */
+    __weak SHPanelHost *host = weak_self;
+    [b addAction:[UIAction actionWithHandler:^(UIAction *) {
+         [host sk_runOperator:op_copy props:props_copy target:OpTarget()];
+       }]
+        forControlEvents:UIControlEventPrimaryActionTriggered];
+    return b;
+  };
+  auto dim_label = [](NSString *text, NSString *icon) -> SKLabel * {
+    SKLabel *label = [SKLabel labelWithText:text icon:icon];
+    label.numberOfLines = 0;
+    return label;
+  };
+  auto strs = [](const io::serialize::DictionaryValue &d, const char *name) {
+    std::vector<std::string> out;
+    if (const io::serialize::ArrayValue *list = d.lookup_array(name)) {
+      for (const std::shared_ptr<io::serialize::Value> &v : list->elements()) {
+        if (const io::serialize::StringValue *text = v->as_string_value()) {
+          out.push_back(text->value());
+        }
+      }
+    }
+    return out;
+  };
+  const bool busy = page->lookup_bool("operation_in_progress").value_or(false);
+
+  /* The status box. */
+  if (const io::serialize::DictionaryValue *status = page->lookup_dict("status")) {
+    const std::optional<StringRefNull> title = status->lookup_str("title");
+    SKSection *box = [[SKSection alloc] initWithTitle:ns(title ? std::string(*title) : "")
+                                           identifier:ns(key + "/extensions/status")];
+    box.subsection = YES;
+    box.expanded = YES;
+    if (const io::serialize::ArrayValue *lines = status->lookup_array("lines")) {
+      for (const std::shared_ptr<io::serialize::Value> &v : lines->elements()) {
+        const io::serialize::DictionaryValue *line = v->as_dictionary_value();
+        if (line == nullptr) {
+          continue;
+        }
+        const std::optional<StringRefNull> text = line->lookup_str("text");
+        NSString *ns_text = ns(text ? std::string(*text) : "");
+        if (const std::shared_ptr<io::serialize::Value> *progress = line->lookup("progress")) {
+          double factor = 0.0;
+          if (const io::serialize::DoubleValue *d = (*progress)->as_double_value()) {
+            factor = d->value();
+          }
+          else if (const io::serialize::IntValue *i = (*progress)->as_int_value()) {
+            factor = double(i->value());
+          }
+          UIProgressView *bar = [[UIProgressView alloc]
+              initWithProgressViewStyle:UIProgressViewStyleDefault];
+          bar.progress = float(factor);
+          bar.accessibilityLabel = ns_text;
+          [box addRow:addon_line(ns_text, bar)];
+        }
+        else {
+          [box addRow:dim_label(ns_text, nil)];
+        }
+      }
+    }
+    [section addRow:box];
+    if (status->lookup_bool("running").value_or(false)) {
+      return; /* (Blender shows nothing else while it runs.) */
+    }
+  }
+
+  /* The Online Extensions request (`extensions_panel_draw_online_extensions_request_impl`). */
+  if (page->lookup_bool("online_request").value_or(false)) {
+    SKSection *box = [[SKSection alloc] initWithTitle:@"Online Extensions"
+                                           identifier:ns(key + "/extensions/online")];
+    box.subsection = YES;
+    NSNumber *open = open_states()[box.identifier];
+    box.expanded = open ? open.boolValue : YES;
+    box.onToggle = ^(SKSection *s, BOOL expanded) {
+      open_states()[s.identifier] = @(expanded);
+    };
+    [box addRow:dim_label(@"Internet access is required to install and update online extensions. ", nil)];
+    [box addRow:dim_label(@"You can adjust this later from \"System\" preferences.", nil)];
+    [box addRow:dim_label(@"While offline, use \"Install from Disk\" instead.", nil)];
+    const std::optional<StringRefNull> docs = page->lookup_str("online_docs_url");
+    if (docs) {
+      [box addRow:button(@"Installing Extensions", @"URL", "wm.url_open",
+                         {{"url", py_quoted(*docs)}}, "extensions.online.docs")];
+    }
+    [box addRow:button(@"Continue Offline", @"X", "wm.context_set_boolean",
+                       {{"data_path", "'preferences.extensions.use_online_access_handled'"},
+                        {"value", "True"}},
+                       "extensions.online.continue_offline")];
+    [box addRow:button(@"Allow Online Access", @"CHECKMARK", "extensions.userpref_allow_online", {},
+                       "extensions.online.allow")];
+    [section addRow:box];
+  }
+
+  if (const std::optional<StringRefNull> notice = page->lookup_str("update_text");
+      notice && !notice->is_empty())
+  {
+    [section addRow:dim_label(ns(std::string(*notice)), @"STATUS_INFO")];
+  }
+
+  /* The Repository Alert (`display_errors.draw`). */
+  if (const std::vector<std::string> errors = strs(*page, "errors"); !errors.empty()) {
+    SKSection *box = [[SKSection alloc] initWithTitle:@"Repository Alert:"
+                                           identifier:ns(key + "/extensions/errors")];
+    box.subsection = YES;
+    box.expanded = YES;
+    for (const std::string &error : errors) {
+      [box addRow:dim_label(ns(error), @"STATUS_WARNING_FILLED")];
+    }
+    [box addRow:button(@"Dismiss", @"X", "extensions.status_clear_errors", {},
+                       "extensions.errors.dismiss")];
+    [section addRow:box];
+  }
+
+  const bool show_type = page->lookup_bool("show_type").value_or(true);
+  /* (The page's data, kept while a picked package's card can be filled from it.) */
+  std::shared_ptr<io::serialize::Value> page_value = std::move(value);
+  /* One package's rows (`extension_draw_item`'s right side, its item menu, its expanded
+   * lines) into `sub`: for an installed package's card, and for the one package picked in the
+   * Available list. */
+  auto fill_item = [=](SKSection *sub, const io::serialize::DictionaryValue *item) {
+    auto str = [&](const char *name) -> std::string {
+      const std::optional<StringRefNull> v = item->lookup_str(name);
+      return v ? std::string(*v) : std::string();
+    };
+    const std::string pkg_id = str("pkg_id");
+    const std::string repo_index = std::to_string(item->lookup_int("repo_index").value_or(0));
+    const std::string type = str("type");
+    const std::string state = str("state");
+    const bool installed = item->lookup_bool("installed").value_or(false);
+    const bool enabled = item->lookup_bool("enabled").value_or(false);
+    const std::vector<std::string> warnings = strs(*item, "warnings");
+    const std::string blocked = str("blocked");
+    const Props pkg_props = {{"repo_index", repo_index}, {"pkg_id", py_quoted(pkg_id)}};
+    const std::string ident = repo_index + ":" + pkg_id;
+
+    if (const std::string tagline = str("tagline"); !tagline.empty()) {
+      SKLabel *text = dim_label(ns(tagline), nil);
+      text.style = SKLabelStyleBody;
+      text.alpha = enabled || !installed ? 1.0 : 0.45;
+      [sub addRow:text];
+    }
+    /* The right side of Blender's row. */
+    if (state == "update") {
+      [sub addRow:addon_line(@"Update", addon_value_label(ns(str("version_change")), traits))];
+      SKButton *update = button(@"Update", nil, "extensions.package_install",
+                                {{"repo_index", repo_index},
+                                 {"pkg_id", py_quoted(pkg_id)},
+                                 {"enable_on_install", enabled ? "True" : "False"}},
+                                "extension.update:" + ident);
+      update.enabled = !busy;
+      [sub addRow:update];
+    }
+    else if (state == "install") {
+      SKButton *install = button(@"Install", @"IMPORT", "extensions.package_install", pkg_props,
+                                 "extension.install:" + ident);
+      install.enabled = !busy;
+      [sub addRow:install];
+    }
+    else if (state == "blocked" || state == "orphan") {
+      SKLabel *label = dim_label(state == "blocked" ? @"Blocked" : @"Orphan", nil);
+      label.alpha = 0.45;
+      [sub addRow:label];
+    }
+    /* The item menu's entries (`USERPREF_MT_extensions_item`). */
+    if (installed && type == "add-on") {
+      [sub addRow:button(@"View Details", nil, "preferences.addon_show",
+                         {{"module", py_quoted(str("module"))}}, "extension.details:" + ident)];
+    }
+    else if (installed && type == "asset-library") {
+      [sub addRow:button(@"View Details", nil, "extensions.package_asset_library_show", pkg_props,
+                         "extension.details:" + ident)];
+    }
+    else if (installed && type == "theme") {
+      const bool active = item->lookup_bool("theme_active").value_or(false);
+      [sub addRow:button(active ? @"Clear Theme" : @"Set Theme", nil,
+                         active ? "extensions.package_theme_disable" :
+                                  "extensions.package_theme_enable",
+                         pkg_props, "extension.theme:" + ident)];
+    }
+    const std::string website = str("website");
+    SKButton *visit = button(@"Visit Website", @"URL", "wm.url_open",
+                             {{"url", py_quoted(website)}}, "extension.website:" + ident);
+    visit.enabled = !website.empty();
+    [sub addRow:visit];
+    if (installed) {
+      [sub addRow:button(@"Uninstall", nil,
+                         item->lookup_bool("system").value_or(false) ?
+                             "extensions.package_uninstall_system" :
+                             "extensions.package_uninstall",
+                         pkg_props, "extension.uninstall:" + ident)];
+    }
+    /* The expanded lines. */
+    NSMutableArray<UIView *> *lines = [NSMutableArray array];
+    if (!blocked.empty()) {
+      [lines addObject:addon_line(@"Blocked", addon_value_label(ns(blocked), traits))];
+    }
+    for (size_t i = 0; i < warnings.size(); i++) {
+      [lines addObject:addon_line(i == 0 ? @"Warning" : @"",
+                                  addon_value_label(ns(warnings[i]), traits))];
+    }
+    if (!website.empty()) {
+      [lines addObject:addon_line(@"Website",
+                                  addon_value_label(ns(str("website_text")), traits))];
+    }
+    static const char *const fields[][2] = {{"Permissions", "permissions"},
+                                            {"Maintainer", "maintainer"},
+                                            {"Version", "version"},
+                                            {"Size", "size"},
+                                            {"License", "license"},
+                                            {"Repository", "repository"},
+                                            {"Path", "path"}};
+    for (const auto &field : fields) {
+      const std::string text = str(field[1]);
+      const bool always = STREQ(field[1], "maintainer") || STREQ(field[1], "version") ||
+                          STREQ(field[1], "license") || STREQ(field[1], "repository");
+      if (!text.empty() || always) {
+        [lines addObject:addon_line(ns(field[0]), addon_value_label(ns(text), traits))];
+      }
+    }
+    for (UIView *line : lines) {
+      line.alpha = enabled || !installed ? 1.0 : 0.45;
+      [sub addRow:line];
+    }
+  };
+  auto add_items = [&](const char *list_name, NSString *title, const std::string &group) {
+    const io::serialize::ArrayValue *items = page->lookup_array(list_name);
+    if (items == nullptr || items->elements().is_empty()) {
+      return;
+    }
+    NSString *group_id = ns(key + "/extensions/" + group);
+    SKSection *group_section = [[SKSection alloc] initWithTitle:title identifier:group_id];
+    group_section.subsection = YES;
+    NSNumber *group_open = open_states()[group_id];
+    group_section.expanded = group_open ? group_open.boolValue : YES;
+    group_section.onToggle = ^(SKSection *s, BOOL expanded) {
+      open_states()[s.identifier] = @(expanded);
+    };
+    if (group == "installed") {
+      const std::optional<int64_t> updates = page->lookup_int("updates");
+      if (updates && *updates > 0) {
+        SKButton *all = button(@"Update All", nil, "extensions.package_upgrade_all", {},
+                               "extensions.update_all");
+        all.enabled = !busy;
+        [group_section addRow:all];
+      }
+      /* (The user's own packages: a card each, as Blender's rows.) */
+      for (const std::shared_ptr<io::serialize::Value> &element : items->elements()) {
+        const io::serialize::DictionaryValue *item = element->as_dictionary_value();
+        if (item == nullptr) {
+          continue;
+        }
+        const std::string ident = std::to_string(item->lookup_int("repo_index").value_or(0)) + ":" +
+                                  std::string(item->lookup_str("pkg_id").value_or(""));
+        NSString *identifier = ns(key + "/extension/" + ident);
+        SKSection *sub = [[SKSection alloc]
+            initWithTitle:ns(std::string(item->lookup_str("name").value_or("")))
+               identifier:identifier];
+        sub.subsection = YES;
+        NSNumber *open = open_states()[identifier];
+        sub.expanded = open ? open.boolValue : NO;
+        sub.onToggle = ^(SKSection *s, BOOL expanded) {
+          open_states()[s.identifier] = @(expanded);
+        };
+        sub.accessibilityIdentifier = ns("extension:" + ident);
+        NSMutableArray<UIView *> *accessories = [NSMutableArray array];
+        const io::serialize::ArrayValue *warnings = item->lookup_array("warnings");
+        if (!std::string(item->lookup_str("blocked").value_or("")).empty() ||
+            (warnings && !warnings->elements().is_empty()))
+        {
+          SKLabel *mark = [SKLabel labelWithText:nil icon:@"STATUS_WARNING"];
+          mark.accessibilityLabel = @"Warning";
+          [accessories addObject:mark];
+        }
+        if (show_type) {
+          SKLabel *kind = [SKLabel labelWithText:ns(std::string(item->lookup_str("type_label").value_or("")))
+                                            icon:nil];
+          kind.alpha = 0.45;
+          [accessories addObject:kind];
+        }
+        sub.headerAccessoryViews = accessories;
+        if (item->lookup_bool("installed").value_or(false) &&
+            !item->lookup_bool("enabled").value_or(false))
+        {
+          sub.headerView.alpha = 0.6;
+        }
+        fill_item(sub, item);
+        [group_section addRow:sub];
+      }
+      [section addRow:group_section];
+      return;
+    }
+    /* -=S=- (12-08): a repository's whole listing (extensions.blender.org: 1438 packages) as one
+     * list that makes only the rows on screen (`SKListView`, a reusing table), and one card for
+     * the package picked in it: a card per package made the app run out of memory. */
+    NSMutableArray<SKListItem *> *list_items = [NSMutableArray array];
+    for (const std::shared_ptr<io::serialize::Value> &element : items->elements()) {
+      const io::serialize::DictionaryValue *item = element->as_dictionary_value();
+      if (item == nullptr) {
+        continue;
+      }
+      const std::string ident = std::to_string(item->lookup_int("repo_index").value_or(0)) + ":" +
+                                std::string(item->lookup_str("pkg_id").value_or(""));
+      const bool warn = !std::string(item->lookup_str("blocked").value_or("")).empty() ||
+                        (item->lookup_array("warnings") &&
+                         !item->lookup_array("warnings")->elements().is_empty());
+      SKListItem *li = [SKListItem itemWithIdentifier:ns(ident)
+                                                 name:ns(std::string(item->lookup_str("name").value_or("")))
+                                                 icon:warn ? @"STATUS_WARNING" : nil];
+      if (show_type) {
+        li.detail = ns(std::string(item->lookup_str("type_label").value_or("")));
+      }
+      li.inactive = item->lookup_bool("installed").value_or(false) &&
+                    !item->lookup_bool("enabled").value_or(false);
+      li.renamable = NO;
+      li.representedObject = [NSValue valueWithPointer:item];
+      [list_items addObject:li];
+    }
+    SKListView *list = [[SKListView alloc] init];
+    list.accessibilityIdentifier = ns("extensions.list:" + group);
+    list.allowsReorder = NO;
+    list.allowsRename = NO;
+    list.minimumRows = 3;
+    list.maximumRows = 30;
+    list.visibleRows = 10;
+    list.items = list_items;
+    [group_section addRow:list];
+    SKSection *card = [[SKSection alloc] initWithTitle:@"" identifier:ns(key + "/extensions/picked")];
+    card.subsection = YES;
+    card.expanded = YES;
+    card.hidden = YES;
+    card.accessibilityIdentifier = @"extensions.picked";
+    static NSString *picked = nil; /* (The package picked, kept across the page's builds.) */
+    std::shared_ptr<io::serialize::Value> keep = page_value;
+    auto show = [fill_item, keep](SKSection *card, SKListItem *li) {
+      const auto *item = static_cast<const io::serialize::DictionaryValue *>(
+          [(NSValue *)li.representedObject pointerValue]);
+      [card removeAllRows];
+      card.title = li.name;
+      card.accessibilityIdentifier = ns("extension:" + std::string(li.identifier.UTF8String));
+      fill_item(card, item);
+      card.hidden = NO;
+    };
+    __weak SKSection *weak_card = card;
+    list.onActivate = ^(SKListItem *li) {
+      picked = li.identifier;
+      if (SKSection *c = weak_card) {
+        show(c, li);
+        [c.superview setNeedsLayout];
+      }
+    };
+    for (SKListItem *li in list_items) {
+      if (picked && [li.identifier isEqualToString:picked]) {
+        list.activeIdentifier = li.identifier;
+        show(card, li);
+        break;
+      }
+    }
+    [group_section addRow:card];
+    [section addRow:group_section];
+  };
+  add_items("installed", @"Installed", "installed");
+  add_items("available", @"Available", "available");
+}
+
 - (void)sk_addAutoRowsTo:(SKSection *)section
                     desc:(const RowDesc &)rd
                     data:(const PointerRNA &)data
@@ -4972,6 +5982,18 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
   }
   if (rd.prop == "texture_user") {
     [section addRow:[self sk_textureUserRow]];
+    return;
+  }
+  if (rd.prop == "addons") {
+    [self sk_addAddonRowsTo:section key:key];
+    return;
+  }
+  if (rd.prop == "addon_tags" || rd.prop == "extension_tags") {
+    [self sk_addTagRowsTo:section attr:rd.prop context:C roots:roots key:key];
+    return;
+  }
+  if (rd.prop == "extensions") {
+    [self sk_addExtensionRowsTo:section key:key];
     return;
   }
   if (rd.prop == "gamepad_status") {
@@ -5428,9 +6450,12 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
   const ListDesc &ld = rd.list;
   ListRowState s;
   s.desc = &rd;
-  s.data = data;
+  s.data_key = keys::Data::of(data);
+  if (!s.data_key) {
+    s.data_unkeyed = data;
+  }
   s.target = op_target(data, _building_each_context);
-  list_rebind(roots, s);
+  list_rebind(C, roots, s);
   int active = -1;
   const std::vector<ListEntry> entries = list_entries(C, roots, s, &active);
   SKListView *list = [[SKListView alloc] init];
@@ -6379,6 +7404,45 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
   });
 }
 
+/** -=S=-: the tab's add-ons' panels, by add-on ("Fast64: 14 panels"), and the button that shows
+ * the tab in Blender's layout with them. */
+- (SKSection *)sk_addonPanelsSection
+{
+  SKSection *section = [[SKSection alloc] initWithTitle:@"Add-ons" identifier:@"sharit.addon_panels"];
+  for (const AddonPanels &a : _addon_panels) {
+    std::string name = addon_display_name(a.module);
+    name += ": " + std::to_string(a.count) + (a.count == 1 ? " panel" : " panels");
+    UILabel *label = [[UILabel alloc] init];
+    label.text = ns(name);
+    label.numberOfLines = 0;
+    label.textColor = SKTheme.labelPrimary;
+    label.font = [SKTheme bodyFontForTraits:self.traitCollection];
+    [section addRow:label];
+  }
+  const int tab = _addon_panels_tab;
+  __weak SHPanelHost *weak_self = self;
+  SKButton *button = [SKButton buttonWithTitle:@"Show in Blender's Layout"
+                                          icon:@"WINDOW"
+                                         style:SKButtonStyleField];
+  button.accessibilityIdentifier = @"addons.show_blender_layout";
+  button.tooltip = @"Show this tab as Blender lays it out, with these add-ons' panels";
+  [button addAction:[UIAction actionWithHandler:^(UIAction *) {
+            blender_layout_tabs().insert(tab);
+            SHPanelHost *host = weak_self;
+            trace("panels: tab %d in Blender's layout", tab);
+            if (host) {
+              host_run(host, nullptr, [](bContext *C) {
+                if (ARegion *region = CTX_wm_region(C)) {
+                  ED_region_tag_redraw(region);
+                }
+              });
+            }
+          }]
+        forControlEvents:UIControlEventPrimaryActionTriggered];
+  [section addRow:button];
+  return section;
+}
+
 - (UIView *)sk_placeholder:(NSString *)text
 {
   UILabel *none = [[UILabel alloc] init];
@@ -6399,7 +7463,7 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
     std::map<std::string, std::optional<std::string>> cache;
     const door::Scope scope(C, [self sk_where]);
     for (const ValueLabel &v : _value_labels) {
-      const std::string key = v.expr + "|" + std::to_string(uintptr_t(v.data.data));
+      const std::string key = v.expr + "|" + v.data_path;
       auto found = cache.find(key);
       if (found == cache.end()) {
         found = cache.emplace(key, v.expr.empty() ? std::optional<std::string>(std::string()) :
@@ -6419,7 +7483,11 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
   }
   /* Labels naming Blender's data (a line set's and its line style's names): a rename shows. */
   for (const TemplateLabel &t : _template_labels) {
-    NSString *text = ns(label_text(t.text, roots, t.data));
+    const std::optional<keys::DataFound> now = t.data.resolve(C);
+    if (!now) {
+      continue; /* (Gone: the next refresh builds again.) */
+    }
+    NSString *text = ns(label_text(t.text, roots, now->ptr));
     if (![t.label.text isEqualToString:text]) {
       t.label.text = text;
     }
@@ -6635,7 +7703,7 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
   }
   /* Lists: their items and active one, updated in place when they changed. */
   for (ListRowState &s : _list_rows) {
-    list_rebind(roots, s);
+    list_rebind(C, roots, s);
     int active = -1;
     const std::vector<ListEntry> entries = list_entries(C, roots, s, &active);
     std::string stamp = list_stamp(entries, active);
@@ -7105,7 +8173,7 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
   for (auto &c : candidates) {
     SKSearchItem *item = [SKSearchItem itemWithIdentifier:ns(c.first) name:ns(c.first) icon:nil];
     item.representedObject = @(_picker_candidates.size());
-    _picker_candidates.push_back(c.second);
+    _picker_candidates.push_back({c.second.data == nullptr, keys::Data::of(c.second)});
     [items addObject:item];
   }
   SKSearchList *list = [[SKSearchList alloc] initWithItems:items];
@@ -7164,21 +8232,22 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
   if (!row.binding.valid()) {
     return nil;
   }
-  row.source = curve_source_for(row.binding.ptr, row.binding.prop);
-  if (!row.source || !row.source->valid()) {
+  binding_keyed(row.binding); /* (Found again by it at each refresh and write.) */
+  const std::unique_ptr<CurveSource> source = curve_source_for(row.binding.ptr, row.binding.prop);
+  if (!source || !source->valid()) {
     return nil;
   }
   const size_t index = _curve_rows.size();
   __weak SHPanelHost *weak_self = self;
-  SKCurveModel *model = [[SKCurveModel alloc] initWithKind:SKCurveKind(row.source->kind())];
-  row.source->read(model, &row.origins);
-  row.stamp = row.source->stamp();
-  SKCurveView *view = [[SKCurveView alloc] initWithKind:SKCurveKind(row.source->kind())];
+  SKCurveModel *model = [[SKCurveModel alloc] initWithKind:SKCurveKind(source->kind())];
+  source->read(model, &row.origins);
+  row.stamp = source->stamp();
+  SKCurveView *view = [[SKCurveView alloc] initWithKind:SKCurveKind(source->kind())];
   view.model = model;
   /* A profile (Bevel's Custom) or a mapping (a brush's falloff, `template_curve_mapping`): the
    * mapping has no profile presets and no Reverse Path, and Auto, Auto Clamped and Vector
    * handles. */
-  const bool profile = row.source->kind() == int(SKCurveKindProfile);
+  const bool profile = source->kind() == int(SKCurveKindProfile);
   view.accessibilityLabel = profile ? @"Custom Profile" : @"Curve";
   view.translatesAutoresizingMaskIntoConstraints = NO;
   if (_plain) {
@@ -7481,21 +8550,30 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
 
 /** Blender's curve changed elsewhere (undo, another editor, a script): read it again, unless a
  * gesture is running here. */
-- (void)sk_refreshCurves
+- (void)sk_refreshCurvesWithContext:(bContext *)C
 {
   for (size_t i = 0; i < _curve_rows.size(); i++) {
     CurveRow &row = _curve_rows[i];
-    if (row.editing || !row.source || !row.source->valid()) {
+    if (row.editing) {
       continue;
     }
-    const std::string stamp = row.source->stamp();
+    /* The curve found again now (F2): by the row's key, never the build's pointer. */
+    const std::optional<Binding> now = binding_now(C, hold(row.binding));
+    if (!now || !now->valid()) {
+      continue;
+    }
+    const std::unique_ptr<CurveSource> source = curve_source_for(now->ptr, now->prop);
+    if (!source || !source->valid()) {
+      continue;
+    }
+    const std::string stamp = source->stamp();
     if (row.stamp.empty()) {
       row.stamp = stamp; /* Our own write landed: the new baseline. */
       continue;
     }
     if (stamp != row.stamp) {
       row.stamp = stamp;
-      row.source->read(row.view.model, &row.origins);
+      source->read(row.view.model, &row.origins);
       [self sk_curveFieldsFor:i];
     }
   }
@@ -7507,15 +8585,24 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
   if (live == nullptr) {
     return;
   }
-  PointerRNA value = {};
+  PickerCandidate picked = {true, std::nullopt};
   if (candidate && candidate.unsignedLongValue < _picker_candidates.size()) {
-    value = _picker_candidates[candidate.unsignedLongValue];
+    picked = _picker_candidates[candidate.unsignedLongValue];
   }
   const Binding b = live->binding;
-  host_run(self, nullptr, [h = hold(b), value](bContext *C) {
+  host_run(self, nullptr, [h = hold(b), picked](bContext *C) {
     const std::optional<Binding> found = binding_now(C, h);
     if (!found) {
       return; /* (Its data is gone: nothing to edit.) */
+    }
+    /* The picked data-block found again now (F2); none when it went meanwhile. */
+    PointerRNA value = {};
+    if (!picked.none) {
+      const std::optional<keys::DataFound> now = picked.key ? picked.key->resolve(C) : std::nullopt;
+      if (!now) {
+        return;
+      }
+      value = now->ptr;
     }
     const Binding &b = *found;
     if (set_pointer(C, b, value)) {
@@ -7548,6 +8635,7 @@ static wmOperatorStatus run_property_operator(bContext *C,
   const wmOperatorStatus status = door::operator_call(C, ot, true, settings);
 
   g_override.active = false;
+  g_override.ptr = {};
   g_override.prop = nullptr;
   return status;
 }
@@ -8494,6 +9582,10 @@ static const char *native_set_for_region(bContext *C, wmWindow *win, ScrArea *ar
     if (desc->sections.empty() || !desc->needs.evaluate(RnaResolver(roots, PointerRNA()))) {
       set = nullptr;
     }
+    /* -=S=-: the user asked for Blender's layout of this tab, for its add-ons' panels. */
+    else if (tab_in_blender_layout(C, region, sbuts->mainb)) {
+      set = nullptr;
+    }
   });
   return set;
 }
@@ -9418,6 +10510,7 @@ void main_loop_tick(bContext *C)
     }
   }
   frame_register();
+  back_to_touch_register(); /* -=S=- */
   frame_tick();
   frame_check_tick(C);
   style_check_tick(C);
@@ -9429,6 +10522,7 @@ void main_loop_tick(bContext *C)
   number_pad_tick();
   number_pad_request_if_asked(C);
   popups_check_tick(C);
+  files_sheet_watch(C); /* -=S=- */
   workspaces_check_tick(C);
   dock_check_tick(C);
   poll_buttons_tick(C);

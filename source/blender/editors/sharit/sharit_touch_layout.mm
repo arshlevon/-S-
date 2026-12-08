@@ -112,6 +112,7 @@
 #include "sharit_panel_bind.hh"
 #include "sharit_panel_desc.hh"
 #include "sharit_touch_layout_private.hh"
+#include "sharit_addon_sidebar.hh" /* (editors, 12-08: add-ons) */
 
 #import "SKButton.h"
 #import "SKGlass.h"
@@ -2500,6 +2501,9 @@ static std::string g_last_scene_tab = "RENDER";
 /** The strip over Properties for the scene tabs: 44 pt and the groups' 8 pt below it. */
 static constexpr CGFloat k_scene_strip = 52.0;
 
+/** (editors, 12-08: add-ons) A rail id for an add-on's sidebar category: this, then its name. */
+static const std::string k_addon_tab = "addon:";
+
 static void set_properties_tab(const std::string &tab)
 {
   enqueue_edit(nullptr, [tab](bContext *C) {
@@ -2520,6 +2524,28 @@ static void set_properties_tab(const std::string &tab)
     return;
   }
   std::string tab = _tab_ids[size_t(i)];
+  if (tab.compare(0, k_addon_tab.size(), k_addon_tab) == 0) {
+    /* (editors, 12-08: add-ons) Blender's sidebar on the add-on's category, or closed when it
+     * shows that one (the frame's and Blender's switches, as Editors > Blender's Sidebar). The
+     * rail keeps Properties' tab selected (#sk_refreshDockWithContext). */
+    const std::string category = tab.substr(k_addon_tab.size());
+    enqueue_edit(nullptr, [category](bContext *C2) {
+      const MainView mv = main_view(C2);
+      if (mv.area == nullptr) {
+        return;
+      }
+      const std::string open = addon_sidebar_open(mv.area);
+      if (open == category) {
+        editors_pick(C2, "r:sidebar");
+        return;
+      }
+      addon_sidebar_category_set(mv.area, category);
+      if (open.empty()) {
+        editors_pick(C2, "r:sidebar");
+      }
+    });
+    return;
+  }
   if (tab == k_scene_group) {
     /* The scene tab shown last (if Blender offers it now), else the first. */
     tab = std::find(_scene_ids.begin(), _scene_ids.end(), g_last_scene_tab) != _scene_ids.end() ?
@@ -2656,6 +2682,21 @@ static void set_properties_tab(const std::string &tab)
   }
   if (free_items) {
     MEM_delete(const_cast<EnumPropertyItem *>(items_c));
+  }
+  /* (editors, 12-08: add-ons, the user's "Blender-drawn today, native after") The add-ons' own
+   * categories of the main editor's sidebar, after Properties' tabs: a tap opens Blender's
+   * sidebar on that category (#sk_tabPicked), another closes it. None with no add-on. */
+  const std::vector<std::string> addon_categories = addon_sidebar_categories(
+      C, main_view(C).area);
+  if (!addon_categories.empty()) {
+    [items addObject:[SKEnumItem separatorWithName:nil]];
+    ids.emplace_back();
+    for (const std::string &category : addon_categories) {
+      [items addObject:[SKEnumItem itemWithIdentifier:ns(k_addon_tab + category)
+                                                 name:ns(category)
+                                                 icon:nil]];
+      ids.push_back(k_addon_tab + category);
+    }
   }
   if (current_is_scene) {
     selected = NSInteger(std::find(ids.begin(), ids.end(), k_scene_group) - ids.begin());
@@ -5261,6 +5302,16 @@ static NSString *const k_hold_hint = @"Touch and hold for options.";
   if (_redo_leading) {
     CGFloat lead = (_g_mode_anchor ? CGRectGetMinX(_g_mode_anchor.frame) : 16.0) + side;
     const CGRect row = CGRectMake(lead, h + redo_floor - k_group, 320.0, k_group);
+    /* (editors, 12-07: F5's one overlap) Undo and Redo, lifted above a drawer as the capsule is,
+     * stand in its row too: the capsule starts the standard gap right of them (their place as
+     * #sk_placeUndo set it just now, not yet laid out). */
+    if (_undo_glass && !_undo_glass.hidden && _undo_top_y > 0.0) {
+      const CGRect uf = [_undo_glass convertRect:_undo_glass.bounds toView:_view];
+      const CGRect undo = CGRectMake(uf.origin.x, _undo_top_y, uf.size.width, uf.size.height);
+      if (CGRectIntersectsRect(CGRectInset(row, 0.0, -k_gap), undo)) {
+        lead = MAX(lead, CGRectGetMaxX(undo) + k_gap);
+      }
+    }
     const CGRect puck = (_puck && _puck.collapsed) ? _puck.visibleFrame : _puck.frame;
     if (_puck && !_puck.hidden && CGRectIntersectsRect(CGRectInset(row, 0.0, -k_gap), puck)) {
       lead = CGRectGetMaxX(puck) + k_gap;

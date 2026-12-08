@@ -52,14 +52,18 @@ This is an early public beta. Expect rough edges: some editors are only partly c
 and it can crash. **Save often**, and please [report what you find](https://github.com/arshlevon/-S-/issues/new):
 your iPad model, iPadOS version, what you did, and what happened.
 
-The current release is **beta 1.01**, on [TestFlight](https://testflight.apple.com/join/xrTsUMHr)
-and as `S-beta-1.01.ipa` (the same build). What's new in it is in the
-[release notes](https://github.com/arshlevon/-S-/releases/tag/beta-1.01).
+The current release is **beta 1.02**, on [TestFlight](https://testflight.apple.com/join/xrTsUMHr)
+and as `S-beta-1.02.ipa`. What's new in it is in the
+[release notes](https://github.com/arshlevon/-S-/releases/tag/beta-1.02).
+
+**Add-ons work in this beta.** Install them from Preferences > Get Extensions or from a `.zip`:
+see **[Add-ons and extensions](doc/ipad/ADDONS.md)**.
 
 Known issues:
 
-- Three Preferences sections (Asset Libraries, Add-ons and Get Extensions) and the headers of some
-  editors still look like Blender inside Touch.
+- Add-on panels still look like Blender inside Touch.
+- Add-ons with compiled code for desktop systems, or that start another program, cannot run on
+  iPadOS.
 - Cycles' OpenImageDenoise denoising isn't in the TestFlight build yet.
 - A hardware keyboard reaches text fields only; full keyboard and mouse support comes later.
 - Xbox, PlayStation and other controllers are supported but not yet tested on every model.
@@ -70,15 +74,17 @@ Known issues:
 app, then open **[https://testflight.apple.com/join/xrTsUMHr](https://testflight.apple.com/join/xrTsUMHr)** and tap **Accept** and **Install**. No computer and no
 Developer Mode are needed, and new builds arrive through TestFlight.
 
-**Sideloading (alternative).** Download `S-beta-1.01.ipa` from the
+**Sideloading (alternative).** Download `S-beta-1.02.ipa` from the
 [latest release](https://github.com/arshlevon/-S-/releases/latest) and sideload it with your own
 Apple ID, using **AltStore**, **SideStore** or **Sideloadly**.
 
 Step-by-step instructions for both: **[doc/ipad/INSTALL.md](doc/ipad/INSTALL.md)**.
 
-Requirements: an iPad with an **M1 or A14 chip or newer** (iPad Pro M1 and later, iPad Air 4th
-generation and later, iPad mini 6th generation and later, iPad 10th generation and later). It runs
-best on M-series iPads with 8 GB of memory or more; tested on iPad Pro 13-inch, M5. Sideloading
+Requirements: **TestFlight** needs an iPad with an **M1 chip or newer** (iPad Pro M1 and later,
+iPad Air 5th generation and later, iPad mini with A17 Pro) on iPadOS 17 or later. The **sideload
+file** also runs on iPads with an A14, A15 or A16 chip (iPad Air 4th generation, iPad mini 6th
+generation, iPad 10th generation). It runs best on M-series iPads with 8 GB of memory or more;
+tested on iPad Pro 13-inch, M5. Sideloading
 also needs iPadOS 17.4 or later for AltStore, and a Mac or Windows PC for the first install.
 
 ## Build from source

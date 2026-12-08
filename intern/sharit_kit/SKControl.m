@@ -7,6 +7,7 @@
  */
 
 #import "SKControl.h"
+#import "SKPanel.h"
 
 #if !__has_feature(objc_arc)
 #  error "sharit_kit must be compiled with -fobjc-arc"
@@ -68,6 +69,28 @@
 {
   [super setEnabled:enabled];
   [self sk_traitsDidChange];
+}
+
+- (CGFloat)sk_fittingWidth
+{
+  const CGFloat w = self.intrinsicContentSize.width;
+  return (w > 0.0 && w != UIViewNoIntrinsicMetric) ? ceil(w) : 0.0;
+}
+
+/** (editors, 12-07: F5 "cut") A property row lays its control out by frames and decides from the
+ * control's content whether the label goes above it: when the content changes (a pull-down's
+ * value, a data-block's name), the row holding it (the control, or a stack of controls) lays out
+ * again. */
+- (void)invalidateIntrinsicContentSize
+{
+  [super invalidateIntrinsicContentSize];
+  UIView *v = self.superview;
+  for (int depth = 0; v != nil && depth < 3; depth++, v = v.superview) {
+    if ([v isKindOfClass:[SKPropertyRow class]]) {
+      [v setNeedsLayout];
+      break;
+    }
+  }
 }
 
 /* -------------------------------------------------------------------- */

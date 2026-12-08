@@ -266,6 +266,10 @@ bool settings_sheet_showing();
 bool preferences_sheet_show();
 bool preferences_sheet_showing();
 void preferences_sheet_close();
+/** -=S=- (12-07, Preferences > Add-ons): one add-on's own Preferences (drawn by the add-on's
+ * Python) in Blender's page: its Add-ons list narrowed to that add-on, expanded; the sheet comes
+ * back when that page closes, as for a section not native yet. */
+void preferences_addon_open_in_blender(const char *module);
 void settings_sheet_close();
 /** Development (the header request's "settings:read|ok|cancel"): "settings sheet '<title>',
  * confirm '<name>', settings [...], rows shown; top, key" or "no settings sheet"; a press of its
@@ -379,6 +383,8 @@ void style_check_tick(bContext *C);
 void panel_check_tick(bContext *C);
 /** Development: the native file selector's request file (`sharit_files.mm`). */
 void files_check_tick(bContext *C);
+/** An Import or Save sheet closed as soon as its operator is gone (`sharit_files.mm`). */
+void files_sheet_watch(bContext *C);
 /** Development: Blender's window and every window above it in its scene, as a PNG at `path`. */
 void write_screenshot_png(const char *path);
 /** Classic Touch's top row and floating header groups over the 3D view (shown with the frame). */

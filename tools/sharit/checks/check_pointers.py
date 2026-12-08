@@ -54,6 +54,106 @@ ACCEPTED = {
         "MainView: found now by main_view(C), returned by value and used inside one pass; never stored",
     "source/blender/editors/sharit/sharit_touch_layout_private.hh:scene":
         "MainView: found now by main_view(C), returned by value and used inside one pass; never stored",
+    "source/blender/editors/sharit/sharit_panel_bind.hh:C":
+        "Roots (-=S=- 12-06): the context's data made by roots_from_context(C) at the start of one build or refresh pass, passed down by reference and dropped at its end; never kept in a host",
+    "source/blender/editors/sharit/sharit_panel_bind.hh:object":
+        "Roots (-=S=- 12-06): the context's data made by roots_from_context(C) at the start of one build or refresh pass, passed down by reference and dropped at its end; never kept in a host",
+    "source/blender/editors/sharit/sharit_panel_bind.hh:scene":
+        "Roots (-=S=- 12-06): the context's data made by roots_from_context(C) at the start of one build or refresh pass, passed down by reference and dropped at its end; never kept in a host",
+    "source/blender/editors/sharit/sharit_panel_bind.hh:view_layer":
+        "Roots (-=S=- 12-06): the context's data made by roots_from_context(C) at the start of one build or refresh pass, passed down by reference and dropped at its end; never kept in a host",
+    "source/blender/editors/sharit/sharit_panel_bind.hh:space":
+        "Roots (-=S=- 12-06): the context's data made by roots_from_context(C) at the start of one build or refresh pass, passed down by reference and dropped at its end; never kept in a host",
+    "source/blender/editors/sharit/sharit_panel_bind.hh:pose_bone":
+        "Roots (-=S=- 12-06): the context's data made by roots_from_context(C) at the start of one build or refresh pass, passed down by reference and dropped at its end; never kept in a host",
+    "source/blender/editors/sharit/sharit_panel_bind.hh:bone":
+        "Roots (-=S=- 12-06): the context's data made by roots_from_context(C) at the start of one build or refresh pass, passed down by reference and dropped at its end; never kept in a host",
+    "source/blender/editors/sharit/sharit_panel_bind.hh:edit_bone":
+        "Roots (-=S=- 12-06): the context's data made by roots_from_context(C) at the start of one build or refresh pass, passed down by reference and dropped at its end; never kept in a host",
+    "source/blender/editors/sharit/sharit_panel_bind.hh:armature":
+        "Roots (-=S=- 12-06): the context's data made by roots_from_context(C) at the start of one build or refresh pass, passed down by reference and dropped at its end; never kept in a host",
+    "source/blender/editors/sharit/sharit_panel_bind.hh:collection":
+        "Roots (-=S=- 12-06): the context's data made by roots_from_context(C) at the start of one build or refresh pass, passed down by reference and dropped at its end; never kept in a host",
+    "source/blender/editors/sharit/sharit_panel_bind.hh:texture":
+        "Roots (-=S=- 12-06): the context's data made by roots_from_context(C) at the start of one build or refresh pass, passed down by reference and dropped at its end; never kept in a host",
+    "source/blender/editors/sharit/sharit_panel_bind.hh:texture_slot":
+        "Roots (-=S=- 12-06): the context's data made by roots_from_context(C) at the start of one build or refresh pass, passed down by reference and dropped at its end; never kept in a host",
+    "source/blender/editors/sharit/sharit_panel_bind.hh:texture_user":
+        "Roots (-=S=- 12-06): the context's data made by roots_from_context(C) at the start of one build or refresh pass, passed down by reference and dropped at its end; never kept in a host",
+    "source/blender/editors/sharit/sharit_panel_bind.hh:node":
+        "Roots (-=S=- 12-06): the context's data made by roots_from_context(C) at the start of one build or refresh pass, passed down by reference and dropped at its end; never kept in a host",
+    "source/blender/editors/sharit/sharit_panel_bind.hh:tree":
+        "Roots (-=S=- 12-06): the context's data made by roots_from_context(C) at the start of one build or refresh pass, passed down by reference and dropped at its end; never kept in a host",
+    "source/blender/editors/sharit/sharit_panel_bind.hh:workspace":
+        "Roots (-=S=- 12-06): the context's data made by roots_from_context(C) at the start of one build or refresh pass, passed down by reference and dropped at its end; never kept in a host",
+    "source/blender/editors/sharit/sharit_panel_bind.hh:window":
+        "Roots (-=S=- 12-06): the context's data made by roots_from_context(C) at the start of one build or refresh pass, passed down by reference and dropped at its end; never kept in a host",
+    "source/blender/editors/sharit/sharit_panel_bind.hh:main_space":
+        "Roots (-=S=- 12-06): the context's data made by roots_from_context(C) at the start of one build or refresh pass, passed down by reference and dropped at its end; never kept in a host",
+    "source/blender/editors/sharit/sharit_panel_bind.hh:preferences":
+        "Roots (-=S=- 12-06): the context's data made by roots_from_context(C) at the start of one build or refresh pass, passed down by reference and dropped at its end; never kept in a host",
+    "source/blender/editors/sharit/sharit_panel_bind.hh:pose_object":
+        "Roots (-=S=- 12-06): the context's data made by roots_from_context(C) at the start of one build or refresh pass, passed down by reference and dropped at its end; never kept in a host",
+    "source/blender/editors/sharit/sharit_panel_bind.hh:cloth_modifier":
+        "Roots (-=S=- 12-06): the context's data made by roots_from_context(C) at the start of one build or refresh pass, passed down by reference and dropped at its end; never kept in a host",
+    "source/blender/editors/sharit/sharit_panel_bind.hh:soft_body_modifier":
+        "Roots (-=S=- 12-06): the context's data made by roots_from_context(C) at the start of one build or refresh pass, passed down by reference and dropped at its end; never kept in a host",
+    "source/blender/editors/sharit/sharit_panel_bind.hh:collision_modifier":
+        "Roots (-=S=- 12-06): the context's data made by roots_from_context(C) at the start of one build or refresh pass, passed down by reference and dropped at its end; never kept in a host",
+    "source/blender/editors/sharit/sharit_panel_bind.hh:fluid_modifier":
+        "Roots (-=S=- 12-06): the context's data made by roots_from_context(C) at the start of one build or refresh pass, passed down by reference and dropped at its end; never kept in a host",
+    "source/blender/editors/sharit/sharit_panel_bind.hh:dynamic_paint_modifier":
+        "Roots (-=S=- 12-06): the context's data made by roots_from_context(C) at the start of one build or refresh pass, passed down by reference and dropped at its end; never kept in a host",
+    "source/blender/editors/sharit/sharit_panel_bind.hh:nodes_modifier":
+        "Roots (-=S=- 12-06): the context's data made by roots_from_context(C) at the start of one build or refresh pass, passed down by reference and dropped at its end; never kept in a host",
+    "source/blender/editors/sharit/sharit_panel_bind.hh:tool_props":
+        "Roots (-=S=- 12-06): the context's data made by roots_from_context(C) at the start of one build or refresh pass, passed down by reference and dropped at its end; never kept in a host",
+    "source/blender/editors/sharit/sharit_panel_bind.hh:ptr":
+        "Binding: kept in a row between refreshes, but each refresh first finds it again from its key (binding_rebind, F2 piece 2) and every action resolves the key in the door; an unkeyed one (no path from a data-block) is guarded by the host's signature, which builds the rows again first",
+    "source/blender/editors/sharit/sharit_panel_bind.hh:data_":
+        "RnaResolver: made on the stack for one evaluation of a condition inside one pass, never stored",
+    "source/blender/editors/sharit/sharit_panel_bind.cc:modifiers":
+        "A table of member pointers into Roots (which Roots field holds which physics modifier), no Blender pointer: the checker reads the type name",
+    "source/blender/editors/sharit/sharit_panels.mm:ptr":
+        "g_override: the property an operator runs on, set right before the call inside one door action and cleared (pointer too) right after it",
+    "source/blender/editors/sharit/sharit_panels.mm:data":
+        "VisibleSection: the refresh's list of visible sections, a local of one refresh pass; never stored in the host",
+    "source/blender/editors/sharit/sharit_panels.mm:data_unkeyed":
+        "ListRowState: only for runtime data Blender makes no path to (a key is used whenever one can be made); guarded as an unkeyed Binding: the host's signature builds the rows again before a refresh reads it",
+    "source/blender/editors/sharit/sharit_asset_shelf.mm:g_source":
+        "SourceScope: the shelf a view reads or edits, set by a scope for the length of one read or edit inside one pass and put back as it ends (ShelfEditScope finds the popover's shelf again when the edit runs)",
+    "source/blender/editors/sharit/sharit_asset_shelf.mm:prev":
+        "SourceScope: the shelf before the scope, put back as the scope ends (one pass)",
+    "source/blender/editors/sharit/sharit_asset_shelf.mm:win":
+        "MainShelfView: found by main_shelf_view(C), returned by value and used inside one pass; never stored",
+    "source/blender/editors/sharit/sharit_asset_shelf.mm:area":
+        "MainShelfView: found by main_shelf_view(C), returned by value and used inside one pass; never stored",
+    "source/blender/editors/sharit/sharit_asset_shelf.mm:region":
+        "MainShelfView: found by main_shelf_view(C), returned by value and used inside one pass; never stored",
+    "source/blender/editors/sharit/sharit_asset_shelf.mm:shelf":
+        "MainShelfView: found by main_shelf_view(C), returned by value and used inside one pass; never stored",
+    "source/blender/editors/sharit/sharit_files.mm:op":
+        "Pending: the file selector's operator as an identity only, looked up among the windows' file-select handlers before every use (op_alive) and never read before; a new selector always passes through fileselect_native, which replaces it, so a reused address is never answered",
+    "source/blender/editors/sharit/sharit_files.mm:g_native_ops":
+        "Identities only (op_alive before every use; prune() drops the ones no longer waiting), never read through",
+    "source/blender/windowmanager/intern/wm_sharit_frame.cc:C":
+        "g_frame: the frame being drawn, set as it starts and cleared as it ends (frame_paint_cursors runs inside it)",
+    "source/blender/windowmanager/intern/wm_sharit_frame.cc:win":
+        "g_frame: the frame being drawn, set as it starts and cleared as it ends",
+    "source/blender/windowmanager/intern/wm_sharit_frame.cc:area":
+        "g_frame: the frame being drawn, set as it starts and cleared as it ends",
+    "source/blender/windowmanager/intern/wm_sharit_frame.cc:region":
+        "g_frame: the frame being drawn, set as it starts and cleared as it ends",
+    "source/blender/windowmanager/intern/wm_sharit_frame.cc:g_last_sharit_region":
+        "Identity only: compared with the regions of the live window found again by its id (frame_input_begin walks wm->windows, then the screen's areas), never read through",
+    "source/blender/editors/sharit/sharit_curve_bind.mm:profile_ptr_":
+        "ProfileSource: made by curve_source_for for one read or write inside one pass (the panels' curve rows keep no source since 12-06: each refresh and write makes one from the row's binding found again by its key), never kept",
+    "source/blender/editors/sharit/sharit_curve_bind.mm:mapping_ptr_":
+        "MappingSource: made for one read or write inside one pass, as ProfileSource, never kept",
+    "source/blender/editors/sharit/sharit_view_text.mm:g_capturing":
+        "The region whose text Blender draws now: set as its draw begins and cleared as it ends (main thread, inside the draw)",
+    "source/blender/editors/sharit/sharit_view_text.mm:g_region":
+        "Identity only: compared with the region being drawn, never read through",
 }
 
 # Blender's data, windows and interface objects: all of them can be freed while a native view

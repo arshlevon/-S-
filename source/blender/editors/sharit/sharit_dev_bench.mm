@@ -74,6 +74,7 @@
 
 #include "ED_screen.hh"
 #include "ED_sharit_dev_bench.hh"
+#include "ED_sharit_frame.hh"
 
 #include "UI_interface.hh"
 #include "WM_api.hh"
@@ -671,6 +672,15 @@ static void views_walk(UIView *view,
   if ([view isKindOfClass:UILabel.class]) {
     /* A label on more than one line: its lines as laid out. */
     UILabel *label_view = (UILabel *)view;
+    /* (editors, 12-06: F5, the layout check) A one-line label whose text is wider than it: shown
+     * cut off (its tail truncated or clipped), as a text field's "cut" above. */
+    if (label_view.numberOfLines == 1 && label_view.text.length && label_view.font != nil &&
+        label_view.bounds.size.width > 0.0 && !label_view.adjustsFontSizeToFitWidth &&
+        ceil([label_view.text sizeWithAttributes:@{NSFontAttributeName : label_view.font}].width) >
+            label_view.bounds.size.width + 0.5)
+    {
+      entry[@"cut"] = @1;
+    }
     if (label_view.numberOfLines != 1 && label_view.text.length &&
         label_view.bounds.size.height > label_view.font.lineHeight * 1.5)
     {
@@ -698,6 +708,14 @@ static void views_walk(UIView *view,
       if (lines.count > 1) {
         entry[@"lines"] = lines;
       }
+      /* (F5) Its line limit reached before the text's end: the rest is cut off. */
+      NSUInteger shown = 0;
+      for (NSString *line in lines) {
+        shown += line.length;
+      }
+      if (shown < [label_view.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length) {
+        entry[@"cut"] = @1;
+      }
     }
   }
   if (!view.userInteractionEnabled) {
@@ -710,6 +728,29 @@ static void views_walk(UIView *view,
   if ([view isKindOfClass:UIControl.class]) {
     UIControl *control = (UIControl *)view;
     entry[@"ctl"] = @1;
+    /* (editors, 12-06: F5) The area a touch reaches it by, as its own `pointInside` says (the
+     * kit widens a small control's to `SKTheme.minimumHitSize`, 44 pt, and its extra insets):
+     * measured from its middle outwards in half points, for a control under 44 pt either way
+     * (the layout check's "small" judges this, not the frame). Screen points: [w, h]. */
+    const CGSize size = view.bounds.size;
+    if (size.width > 0.0 && size.height > 0.0 && (size.width < 44.0 || size.height < 44.0)) {
+      const CGPoint mid = CGPointMake(CGRectGetMidX(view.bounds), CGRectGetMidY(view.bounds));
+      auto reach = [&](const CGFloat dx, const CGFloat dy, const CGFloat half) {
+        CGFloat d = 0.0;
+        while (d < half + 40.0 &&
+               [view pointInside:CGPointMake(mid.x + dx * (d + 0.5), mid.y + dy * (d + 0.5))
+                       withEvent:nil])
+        {
+          d += 0.5;
+        }
+        return d;
+      };
+      const CGFloat w = reach(-1, 0, size.width * 0.5) + reach(1, 0, size.width * 0.5);
+      const CGFloat h = reach(0, -1, size.height * 0.5) + reach(0, 1, size.height * 0.5);
+      /* (In the view's own points; the bench's screen is the same scale, no transform on
+       * controls in Touch's groups.) */
+      entry[@"hs"] = @[ @(w), @(h) ];
+    }
     if (!control.enabled) {
       entry[@"en"] = @0;
     }
@@ -1388,6 +1429,133 @@ static void blender_ui_expand(bScreen *screen)
   }
 }
 
+/* -------------------------------------------------------------------- */
+/** \name F5's "blender-drawn" ledger (editors, 12-06; decision 40: "touch mode should not have any
+ * blender looking windows or menus")
+ *
+ * `Documents/sharit_blender_drawn_request` (a token) writes `run/sharit_blender_drawn.json`: in
+ * Touch, every region on screen whose drawing is Blender's own and shows. A region is left out
+ * when Blender hides it (`RGN_FLAG_HIDDEN`, an empty rectangle), when the frame hides it
+ * (#frame_area_hidden, #frame_region_hidden) or a native host draws it (#frame_region_native),
+ * and when native views cover it: it shows where, at one of nine points over it (a 3 x 3 grid)
+ * or at the middle of one of its buttons, the front window a touch would reach is Blender's own
+ * (#view_at: SHARiT's overlays answer for what they cover, and pass the rest through). The 3D
+ * view's main region is the scene itself and is left out; its buttons (if any) are not.
+ * \{ */
+
+static void blender_drawn_region(const wmWindow &win,
+                                 const ScrArea *area,
+                                 const ARegion &region,
+                                 UIWindow *blender,
+                                 const CGRect window_points,
+                                 const CGFloat scale,
+                                 NSMutableArray *out)
+{
+  if (region.runtime == nullptr || BLI_rcti_is_empty(&region.winrct) ||
+      (region.flag & RGN_FLAG_HIDDEN) || (area && ed::sharit::frame_area_hidden(area)) ||
+      (area && ed::sharit::frame_region_hidden(area, &region)) ||
+      ed::sharit::frame_region_native(&region))
+  {
+    return;
+  }
+  const int win_height = WM_window_native_pixel_y(&win);
+  auto to_points = [&](const float x, const float y) {
+    return CGPointMake(window_points.origin.x + x / scale,
+                       window_points.origin.y + (win_height - y) / scale);
+  };
+  auto blender_in_front = [&](const CGPoint p) {
+    UIWindow *front = nil;
+    view_at(p, &front);
+    return front == blender;
+  };
+  const bool scene = area && area->spacetype == SPACE_VIEW3D &&
+                     region.regiontype == RGN_TYPE_WINDOW;
+  int shown = 0;
+  if (!scene) {
+    const rcti &r = region.winrct;
+    for (int i = 0; i < 3; i++) {
+      for (int j = 0; j < 3; j++) {
+        const float x = r.xmin + (r.xmax - r.xmin) * (0.15f + 0.35f * i);
+        const float y = r.ymin + (r.ymax - r.ymin) * (0.15f + 0.35f * j);
+        shown += blender_in_front(to_points(x, y)) ? 1 : 0;
+      }
+    }
+  }
+  NSMutableArray<NSString *> *blocks = [NSMutableArray array];
+  int buttons = 0;
+  for (const ui::Block &block : region.runtime->uiblocks) {
+    int block_shown = 0;
+    for (const std::unique_ptr<ui::Button> &but_ptr : block.buttons_ptrs) {
+      const ui::Button &but = *but_ptr;
+      if (but.flag & ui::UI_HIDDEN) {
+        continue;
+      }
+      rctf rf;
+      ui::block_to_window_rctf(const_cast<ARegion *>(&region), const_cast<ui::Block *>(&block),
+                               &rf, &but.rect);
+      const int cx = int((rf.xmin + rf.xmax) * 0.5f), cy = int((rf.ymin + rf.ymax) * 0.5f);
+      if (BLI_rcti_isect_pt(&region.winrct, cx, cy) && blender_in_front(to_points(cx, cy))) {
+        block_shown++;
+      }
+    }
+    if (block_shown) {
+      buttons += block_shown;
+      [blocks addObject:ns_text(block.name)];
+    }
+  }
+  if (shown == 0 && buttons == 0) {
+    return;
+  }
+  const char *area_name = nullptr, *region_name = nullptr;
+  if (area) {
+    RNA_enum_identifier(rna_enum_space_type_items, area->spacetype, &area_name);
+  }
+  RNA_enum_identifier(rna_enum_region_type_items, region.regiontype, &region_name);
+  NSMutableDictionary *entry = [NSMutableDictionary dictionary];
+  entry[@"area"] = area_name ? @(area_name) : @"";
+  entry[@"region"] = region_name ? @(region_name) : @"";
+  entry[@"popup"] = @(area == nullptr ? 1 : 0);
+  entry[@"points"] = @(shown);
+  entry[@"buttons"] = @(buttons);
+  entry[@"blocks"] = blocks;
+  [out addObject:entry];
+}
+
+static void blender_drawn_request_read(NSString *path)
+{
+  NSString *token = [[NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil]
+      stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+  NSMutableArray *regions = [NSMutableArray array];
+  wmWindowManager *wm = G_MAIN ? static_cast<wmWindowManager *>(G_MAIN->wm.first()) : nullptr;
+  wmWindow *win = wm ? wm->windows.first() : nullptr;
+  bScreen *screen = win ? WM_window_get_active_screen(win) : nullptr;
+  UIWindow *blender = blender_window();
+  const bool touch = ed::sharit::frame_active();
+  if (touch && screen != nullptr && blender != nil) {
+    const CGRect bounds = [blender convertRect:blender.bounds toWindow:nil];
+    const CGFloat scale = blender.screen.scale;
+    for (ScrArea &area : screen->areabase) {
+      for (ARegion &region : area.regionbase) {
+        blender_drawn_region(*win, &area, region, blender, bounds, scale, regions);
+      }
+    }
+    for (ARegion &region : screen->regionbase) {
+      blender_drawn_region(*win, nullptr, region, blender, bounds, scale, regions);
+    }
+  }
+  NSDictionary *root = @{@"token" : token ?: @"", @"touch" : @(touch ? 1 : 0), @"regions" : regions};
+  NSData *data = [NSJSONSerialization dataWithJSONObject:root options:0 error:nil];
+  NSString *dir = [documents() stringByAppendingPathComponent:@"run"];
+  [NSFileManager.defaultManager createDirectoryAtPath:dir
+                          withIntermediateDirectories:YES
+                                           attributes:nil
+                                                error:nil];
+  [data writeToFile:[dir stringByAppendingPathComponent:@"sharit_blender_drawn.json"] atomically:YES];
+}
+
+/** \} */
+
 /** `Documents/sharit_blender_ui_request` (its text is a token) writes Blender's own buttons to
  * `Documents/run/sharit_blender_ui.json`: the reference a test compares the native interface
  * with ("what does Blender show here?"), and where its buttons are, for a touch in Desktop
@@ -1861,6 +2029,12 @@ bool dev_bench_tick()
     if (access(request.c_str(), F_OK) == 0) {
       g_last_request = now;
       blender_ui_request_read([NSString stringWithUTF8String:request.c_str()]);
+    }
+    /* (F5, 12-06) The blender-drawn ledger: what of Blender's own drawing shows in Touch. */
+    const std::string drawn = documents_dir() + "/sharit_blender_drawn_request";
+    if (access(drawn.c_str(), F_OK) == 0) {
+      g_last_request = now;
+      blender_drawn_request_read([NSString stringWithUTF8String:drawn.c_str()]);
     }
   }
   static bool started = false;

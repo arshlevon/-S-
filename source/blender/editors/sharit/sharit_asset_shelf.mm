@@ -462,6 +462,21 @@ static constexpr CGFloat k_spacing = 8.0;
 static constexpr CGFloat k_inset = 12.0;
 static constexpr CGFloat k_pad = 10.0;
 
+/** (editors, 12-07: F5 "small") A catalog chip: its capsule stays small (Apple's small button
+ * size), its touch area is the full height of the bar's 44 pt glass it sits in. */
+@interface SHShelfChip : UIButton
+@end
+
+@implementation SHShelfChip
+
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event
+{
+  const CGFloat dy = MAX(0.0, (SKTheme.minimumHitSize - self.bounds.size.height) * 0.5);
+  return CGRectContainsPoint(CGRectInset(self.bounds, 0.0, -dy), point);
+}
+
+@end
+
 @interface SHAssetShelfView () <UICollectionViewDataSource,
                                 UICollectionViewDelegate,
                                 UISearchTextFieldDelegate>
@@ -744,9 +759,14 @@ static constexpr CGFloat k_pad = 10.0;
 {
   [super layoutSubviews];
   const CGRect b = self.bounds;
-  const CGFloat control = 36.0;
+  /* (editors, 12-07: F5 "small"; HIG "Layout") The bar's controls 44 pt tall, Apple's touch
+   * target: the search field, the catalogs button and the chips' glass (the chips keep their
+   * small capsules and take touches across the glass's height, #SHShelfChip). */
+  const CGFloat control = SKTheme.minimumHitSize;
   const CGFloat y = (k_bar - control) * 0.5;
-  const CGFloat search_w = MIN(260.0, b.size.width * 0.28);
+  /* (The catalogs button's extra width comes off the search field, so the chips keep their
+   * room.) */
+  const CGFloat search_w = MIN(260.0, b.size.width * 0.28) - (control - 36.0);
   _search.frame = CGRectMake(b.size.width - k_inset - search_w, y, search_w, control);
   _menu_glass.frame = CGRectMake(CGRectGetMinX(_search.frame) - k_spacing - control, y, control,
                                  control);
@@ -814,7 +834,7 @@ static constexpr CGFloat k_pad = 10.0;
     if (!tab.active) {
       config.baseForegroundColor = SKTheme.labelPrimary;
     }
-    UIButton *chip = [UIButton buttonWithConfiguration:config primaryAction:nil];
+    UIButton *chip = [SHShelfChip buttonWithConfiguration:config primaryAction:nil];
     chip.tag = NSInteger(i);
     chip.accessibilityTraits |= tab.active ? UIAccessibilityTraitSelected : 0;
     [chip addTarget:self action:@selector(sk_chip:) forControlEvents:UIControlEventTouchUpInside];

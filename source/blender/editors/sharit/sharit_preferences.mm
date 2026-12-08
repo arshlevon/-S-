@@ -45,6 +45,8 @@
 
 #include "WM_api.hh"
 
+#include "BPY_extern_run.hh"
+
 #include "sharit_door.hh"
 #include "sharit_internal.hh"
 #include "sharit_panel_bind.hh"
@@ -73,7 +75,9 @@ static bool section_native(const std::string &identifier)
   return identifier == "INTERFACE" || identifier == "VIEWPORT" || identifier == "EDITING" ||
          identifier == "ANIMATION" || identifier == "INPUT" || identifier == "SYSTEM" ||
          identifier == "SAVE_LOAD" || identifier == "FILE_PATHS" || identifier == "THEMES" ||
-         identifier == "LIGHTS" || identifier == "DONATE" || identifier == "NAVIGATION";
+         identifier == "LIGHTS" || identifier == "DONATE" || identifier == "NAVIGATION" ||
+         identifier == "ASSETS" || identifier == "ADDONS" ||
+         identifier == "EXTENSIONS";
 }
 
 static std::string section_set(const std::string &identifier)
@@ -218,6 +222,18 @@ static UIWindow *g_key_before = nil;
 static void sheet_close(const bool animated);
 static void fallback_watch_start();
 static int fallback_windows_hide_nav(bContext *C);
+
+/** Blender's Preferences at a section (its own window, as before), the sheet closed; the sheet
+ * comes back when it closes (#fallback_watch_start). */
+static void open_in_blender(const std::string &id)
+{
+  prefs_section_set(id);
+  run_operator("SCREEN_OT_userpref_show", wm::OpCallContext::InvokeDefault, id);
+  /* Its sections' list hidden before its first draw (the watch keeps it so). */
+  door::run(door::Where::window(), [](bContext *C) { fallback_windows_hide_nav(C); });
+  sheet_close(true);
+  fallback_watch_start();
+}
 
 @implementation SHPreferencesController {
   std::vector<PrefsSection> _sections;
@@ -399,13 +415,7 @@ static int fallback_windows_hide_nav(bContext *C);
 {
   const std::string id = identifier.UTF8String ?: "";
   if (!section_native(id)) {
-    /* Blender's Preferences at that section (its own window, as before), the sheet closed. */
-    prefs_section_set(id);
-    run_operator("SCREEN_OT_userpref_show", wm::OpCallContext::InvokeDefault, id);
-    /* Its sections' list hidden before its first draw (the watch keeps it so). */
-    door::run(door::Where::window(), [](bContext *C) { fallback_windows_hide_nav(C); });
-    sheet_close(true);
-    fallback_watch_start();
+    open_in_blender(id);
     return;
   }
   _section = [identifier copy];
@@ -742,6 +752,20 @@ bool preferences_sheet_show()
   if (scene == nil || g_window != nil ||
       scene.activationState == UISceneActivationStateBackground)
   {
+    /* Why Blender's own Preferences window comes instead (the caller's fallback): which of the
+     * three, and the app's scenes with their states (0 foreground active, 1 inactive, 2
+     * background, -1 unattached). On the iPad a tap comes only to a scene in the foreground and
+     * the sheet's window is gone with the sheet, so the fallback is reached from a script, a
+     * shortcut or the Mac bench's window out of sight, not from the Touch button. */
+    std::string states;
+    for (UIScene *sc in UIApplication.sharedApplication.connectedScenes) {
+      states += (states.empty() ? "" : ",") + std::to_string(int(sc.activationState));
+    }
+    trace("preferences: the native sheet refused: %s (scenes: %s)",
+          scene == nil ? "no window scene" :
+          g_window != nil ? "a sheet window already up" :
+                            "the scene is in the background",
+          states.c_str());
     return false;
   }
   SHPreferencesController *controller = [[SHPreferencesController alloc] init];
@@ -799,6 +823,26 @@ bool preferences_sheet_showing()
 void preferences_sheet_close()
 {
   sheet_close(false);
+}
+
+void preferences_addon_open_in_blender(const char *module)
+{
+  /* Blender's list narrowed to the add-on, its row open (`sharit_addons.show_one`), then its
+   * Add-ons section in Blender's window. */
+  std::string quoted = "'";
+  for (const char *c = module; *c; c++) {
+    if (*c == '\\' || *c == '\'') {
+      quoted += '\\';
+    }
+    quoted += *c;
+  }
+  quoted += "'";
+  const std::string expr = "sharit_addons.show_one(" + quoted + ")";
+  door::run(door::Where::window(), [expr](bContext *C) {
+    const char *imports[] = {"sharit_addons", nullptr};
+    BPY_run_string_exec(C, imports, expr.c_str());
+  });
+  open_in_blender("ADDONS");
 }
 
 }  // namespace blender::ed::sharit

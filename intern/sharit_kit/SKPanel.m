@@ -8,6 +8,7 @@
 
 #import "SKPanel.h"
 
+#import "SKControl.h"
 #import "SKHaptics.h"
 #import "SKItems.h"
 #import "SKMisc.h"
@@ -20,8 +21,54 @@
 /** \name Property Row
  * \{ */
 
+/** (editors, 12-07: F5 "cut") How wide `view` would be to show all of its content: a kit
+ * control's own measure (#sk_fittingWidth), a horizontal stack's items side by side (an
+ * equal-width stack: its widest item for each), else the intrinsic width; 0 for no preference. */
+static CGFloat sk_content_width(UIView *view, int depth)
+{
+  if (view == nil || view.hidden || depth > 3) {
+    return 0.0;
+  }
+  if ([view isKindOfClass:[SKControl class]]) {
+    return [(SKControl *)view sk_fittingWidth];
+  }
+  if ([view isKindOfClass:[UIStackView class]]) {
+    UIStackView *stack = (UIStackView *)view;
+    if (stack.axis != UILayoutConstraintAxisHorizontal) {
+      CGFloat widest = 0.0;
+      for (UIView *v in stack.arrangedSubviews) {
+        widest = MAX(widest, sk_content_width(v, depth + 1));
+      }
+      return widest;
+    }
+    CGFloat sum = 0.0, widest = 0.0;
+    int n = 0;
+    for (UIView *v in stack.arrangedSubviews) {
+      if (v.hidden) {
+        continue;
+      }
+      const CGFloat w = sk_content_width(v, depth + 1);
+      sum += w;
+      widest = MAX(widest, w);
+      n++;
+    }
+    if (n == 0 || widest <= 0.0) {
+      return 0.0;
+    }
+    const CGFloat items = stack.distribution == UIStackViewDistributionFillEqually ? widest * n :
+                                                                                     sum;
+    return ceil(items + stack.spacing * (n - 1));
+  }
+  const CGFloat w = view.intrinsicContentSize.width;
+  return (w > 0.0 && w != UIViewNoIntrinsicMetric) ? ceil(w) : 0.0;
+}
+
 @implementation SKPropertyRow {
   UILabel *_label_view;
+  /** (editors, 12-07: F5 "cut") The height the row's content needs at its last width beyond
+   * the standard (a label on two lines; a label above the control), for #intrinsicContentSize;
+   * 0 when the standard row holds it. */
+  CGFloat _label_needed_h;
 }
 
 - (instancetype)initWithLabel:(NSString *)label control:(UIView *)control decorator:(UIView *)decorator
@@ -111,7 +158,63 @@
   const CGFloat row = [SKTheme rowHeightForTraits:self.traitCollection];
   const CGFloat control = [self sk_controlHeight];
   const CGFloat pad = row - [SKTheme controlHeightForTraits:self.traitCollection];
-  return CGSizeMake(UIViewNoIntrinsicMetric, MAX(row, control + pad));
+  return CGSizeMake(UIViewNoIntrinsicMetric, MAX(MAX(row, control + pad), _label_needed_h + pad));
+}
+
+/** (editors, 12-07: F5 "cut"; HIG "Typography": text that doesn't fit wraps, it is not clipped)
+ * Fits the label in its column `width` wide: one line when it fits; else two lines broken between
+ * words (right-aligned as before), when every word fits the width; else (a word wider than the
+ * column) the text shrinks to fit, down to 80 %; past that, the middle is cut as before. Returns
+ * the height the label needs. */
+- (CGFloat)sk_fitLabelToWidth:(CGFloat)width
+{
+  UIFont *font = _label_view.font;
+  NSString *text = _label_view.text;
+  _label_view.numberOfLines = 1;
+  _label_view.lineBreakMode = NSLineBreakByTruncatingMiddle;
+  _label_view.adjustsFontSizeToFitWidth = NO;
+  const CGFloat one = font ? ceil(font.lineHeight) : 0.0;
+  if (text.length == 0 || font == nil || width <= 0.0) {
+    return one;
+  }
+  NSDictionary *attrs = @{NSFontAttributeName : font};
+  CGFloat (^width_of)(NSString *) = ^CGFloat(NSString *t) {
+    return ceil([t sizeWithAttributes:attrs].width);
+  };
+  if (width_of(text) <= width) {
+    return one;
+  }
+  BOOL words_fit = YES;
+  for (NSString *word in [text componentsSeparatedByCharactersInSet:NSCharacterSet
+                                                                        .whitespaceCharacterSet])
+  {
+    words_fit = words_fit && width_of(word) <= width;
+  }
+  if (words_fit) {
+    const CGRect wrapped = [text boundingRectWithSize:CGSizeMake(width, CGFLOAT_MAX)
+                                              options:NSStringDrawingUsesLineFragmentOrigin
+                                           attributes:attrs
+                                              context:nil];
+    if (ceil(wrapped.size.height) <= ceil(font.lineHeight * 2.0) + 1.0) {
+      _label_view.numberOfLines = 2;
+      _label_view.lineBreakMode = NSLineBreakByWordWrapping;
+      return ceil(wrapped.size.height);
+    }
+  }
+  const CGFloat k_min_scale = 0.8;
+  if (width_of(text) * k_min_scale <= width) {
+    _label_view.adjustsFontSizeToFitWidth = YES;
+    _label_view.minimumScaleFactor = k_min_scale;
+  }
+  return one;
+}
+
+/** (editors, 12-07: F5 "cut") How wide the control would be to show all of its content (a
+ * pull-down's value, a data-block's name, a row of toggles' titles): its intrinsic width, else
+ * the width its constraints need; 0 when it has no preference (a number field, a slider). */
+- (CGFloat)sk_controlFittingWidth
+{
+  return sk_content_width(_control, 0);
 }
 
 - (void)layoutSubviews
@@ -130,27 +233,65 @@
       deco_w = MAX(deco_w, w);
     }
   }
-  const CGFloat control_h = MIN(b.size.height, [self sk_controlHeight]);
-  const CGFloat y = round((b.size.height - control_h) * 0.5);
+  const CGFloat standard = [SKTheme controlHeightForTraits:self.traitCollection];
+  const CGFloat pad = MAX(0.0, [SKTheme rowHeightForTraits:self.traitCollection] - standard);
+  const CGFloat label_w = round(b.size.width * _splitFraction);
+  const BOOL has_label = _splitFraction > 0.0 && !_labelHidden && _label.length > 0;
+  /* (editors, 12-07: F5 "cut"; HIG "Layout": when a control's content can't fit beside its
+   * label, the label goes above it and the control takes the row's whole width, as iOS's own
+   * settings rows do at large text sizes; never a clipped value.) */
+  const CGFloat fitting = has_label ? [self sk_controlFittingWidth] : 0.0;
+  const BOOL stacked = has_label &&
+                       fitting > MAX(0.0, b.size.width - label_w - deco_w) + 0.5 &&
+                       b.size.width - deco_w > b.size.width - label_w - deco_w + 0.5;
+  CGFloat want = 0.0;
 
-  CGFloat x = 0.0;
-  if (_splitFraction > 0.0) {
-    const CGFloat label_w = round(b.size.width * _splitFraction);
+  if (stacked) {
     _label_view.hidden = NO;
-    /* The label sits on the control's first line (vector stacks are taller). */
-    const CGFloat line = [SKTheme controlHeightForTraits:self.traitCollection];
-    _label_view.frame = CGRectMake(0.0, y, label_w - gap, MIN(line, control_h));
-    x = label_w;
+    _label_view.textAlignment = NSTextAlignmentNatural;
+    const CGFloat width = MAX(0.0, b.size.width - deco_w);
+    const CGFloat label_h = [self sk_fitLabelToWidth:width];
+    const CGFloat control_h = [self sk_controlHeight];
+    const CGFloat top = round(pad * 0.5);
+    _label_view.frame = CGRectMake(0.0, top, width, label_h);
+    const CGFloat cy = top + label_h + 2.0;
+    _control.frame = CGRectMake(0.0, cy, width, control_h);
+    if (_decorator) {
+      _decorator.frame = CGRectMake(b.size.width - deco_w, cy, deco_w, control_h);
+    }
+    want = label_h + 2.0 + control_h;
   }
   else {
-    _label_view.hidden = YES;
+    _label_view.textAlignment = NSTextAlignmentRight;
+    const CGFloat control_h = MIN(b.size.height, [self sk_controlHeight]);
+    const CGFloat y = round((b.size.height - control_h) * 0.5);
+    CGFloat x = 0.0;
+    if (_splitFraction > 0.0) {
+      _label_view.hidden = NO;
+      /* The label sits on the control's first line (vector stacks are taller); two lines of it
+       * centred on that line, the row taller when they need it (#sk_fitLabelToWidth). */
+      const CGFloat line = MIN(standard, control_h);
+      const CGFloat needed = [self sk_fitLabelToWidth:label_w - gap];
+      const CGFloat label_h = MAX(line, needed);
+      _label_view.frame = CGRectMake(
+          0.0, MAX(0.0, round(y + (line - label_h) * 0.5)), label_w - gap, label_h);
+      x = label_w;
+      want = needed > line + 0.5 ? needed : 0.0;
+    }
+    else {
+      _label_view.hidden = YES;
+    }
+    const CGFloat control_w = MAX(0.0, b.size.width - x - deco_w);
+    _control.frame = CGRectMake(x, y, control_w, control_h);
+    if (_decorator) {
+      /* The decorator column spans the control: one glyph per line of a vector stack (the
+       * stacks inside fill equally), a single glyph centered on a one-line control. */
+      _decorator.frame = CGRectMake(b.size.width - deco_w, y, deco_w, control_h);
+    }
   }
-  const CGFloat control_w = MAX(0.0, b.size.width - x - deco_w);
-  _control.frame = CGRectMake(x, y, control_w, control_h);
-  if (_decorator) {
-    /* The decorator column spans the control: one glyph per line of a vector stack (the
-     * stacks inside fill equally), a single glyph centered on a one-line control. */
-    _decorator.frame = CGRectMake(b.size.width - deco_w, y, deco_w, control_h);
+  if (fabs(want - _label_needed_h) > 0.5) {
+    _label_needed_h = want;
+    [self invalidateIntrinsicContentSize];
   }
 }
 

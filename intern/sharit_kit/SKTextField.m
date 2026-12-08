@@ -700,6 +700,20 @@ static void configure_text_input(id<UITextInputTraits> input)
   return CGSizeMake(UIViewNoIntrinsicMetric, [SKTheme controlHeightForTraits:self.traitCollection]);
 }
 
+/** (F5 "cut") Its name whole: the icon, the text and the "x" (no intrinsic width: it fills). */
+- (CGFloat)sk_fittingWidth
+{
+  const CGFloat scale = [SKTheme scaleForTraits:self.traitCollection];
+  const CGFloat icon = [SKTheme iconSizeForTraits:self.traitCollection];
+  const CGFloat pad = round(8.0 * scale);
+  NSString *shown = _text.length ? _text : _placeholder;
+  UIFont *font = _text_label.font ?: [SKTheme bodyFontForTraits:self.traitCollection];
+  const CGFloat text = shown.length ? ceil([shown sizeWithAttributes:@{NSFontAttributeName : font}].width) :
+                                      0.0;
+  const CGFloat clear_w = [self sk_clearVisible] ? icon + 2.0 * pad : pad;
+  return pad + icon + round(6.0 * scale) + text + clear_w;
+}
+
 /** Width of the trailing zone that belongs to the "x" (44 pt hit area). */
 - (CGFloat)sk_clearZone
 {

@@ -1196,6 +1196,31 @@ def _sizes():
                 raise BenchError("Blender's interface did not come")
             time.sleep(0.01)
 
+    def blender_drawn(self, timeout=10.0):
+        """F5's "blender-drawn" ledger (decision 40, 12-06: in Touch, nothing should look like
+        Blender's own windows or menus): every region on screen whose own drawing shows, one
+        entry each: `area` and `region` (type names; `area` "" and `popup` 1 for a popup or
+        menu), `points` (how many of 9 points over it show Blender's drawing), `buttons` (its
+        buttons that show) and `blocks` (their blocks' names: a menu's idname). Empty outside
+        Touch (`touch` 0 in the app's answer). `sharit_dev_bench.mm`, #blender_drawn_region."""
+        token = self._token()
+        out = os.path.join(self.run, "sharit_blender_drawn.json")
+        self._remove(out)
+        self._write(os.path.join(self.docs, "sharit_blender_drawn_request"), token)
+        end = time.time() + timeout
+        while True:
+            self._wait_file(out, max(0.1, end - time.time()), "the blender-drawn ledger")
+            try:
+                with open(out) as f:
+                    data = json.load(f)
+            except (ValueError, FileNotFoundError):
+                data = None
+            if data and data.get("token") == token:
+                return data["regions"] if data.get("touch") else []
+            if time.time() > end:
+                raise BenchError("the blender-drawn ledger did not come")
+            time.sleep(0.01)
+
     # ------------------------------------------------------------------ pictures
 
     def shot(self, name, timeout=10.0):

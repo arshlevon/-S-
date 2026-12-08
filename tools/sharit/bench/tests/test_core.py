@@ -196,7 +196,7 @@ def test_preferences_close_while_the_main_view_is_paused(b):
         assert b.py(tb._METAL_VIEW + "result = _paused()") is False
         b.py(tb._METAL_VIEW + "_paused(True)")
         for _ in range(6):
-            prefs.open_blender(b, "Add-ons")  # (Blender's own window: what this is about.)
+            prefs.open_blender(b, "Developer Tools")  # (Blender's own window: what this is about.)
             prefs.close_blender(b)
             time.sleep(0.5)
             assert b.py("result = 1", timeout=20.0) == 1, "the app stopped answering"

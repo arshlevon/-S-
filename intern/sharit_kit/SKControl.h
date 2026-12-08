@@ -70,6 +70,11 @@ typedef UIMenu *_Nullable (^SKContextMenuProvider)(__kindof SKControl *control);
 /** Alpha for inactive / search-miss / disabled states. */
 - (CGFloat)sk_contentAlpha;
 
+/** (editors, 12-07: F5 "cut") How wide the control would be to show all of its content, for a
+ * property row that decides whether its label goes above it (#SKPropertyRow): by default the
+ * intrinsic width, 0 when it has none. */
+- (CGFloat)sk_fittingWidth;
+
 @end
 
 NS_ASSUME_NONNULL_END

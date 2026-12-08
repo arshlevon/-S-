@@ -494,6 +494,28 @@ NSArray<UTType *> *types_of(const std::vector<std::string> &extensions)
 
 }  // namespace
 
+/** -=S=-: an Import or Save sheet whose operator stopped waiting some other way than by the
+ * sheet's own buttons (a second selector, a file load, a closed window, a script) goes at once,
+ * its rows first: they read the operator's properties (#import_rows_build, #save_rows_build),
+ * which Blender has freed. Run at every main-loop turn while a sheet is up. */
+void files_sheet_watch(bContext *C)
+{
+  if (!settings_sheet_showing() || !g_pending.active ||
+      !(g_pending.kind == Kind::Save || g_pending.import_sheet))
+  {
+    return;
+  }
+  if (op_alive(C, g_pending.op)) {
+    return;
+  }
+  trace("files: the %s sheet for %s outlived its operator: closed",
+        g_pending.import_sheet ? "Import" : "Save", g_pending.idname.c_str());
+  settings_sheet_close();
+  g_pending.import_sheet = false;
+  g_pending.import_paths.clear();
+  finish(C, false, {});
+}
+
 }  // namespace blender::ed::sharit
 
 /** The document picker's answer. */
@@ -1519,7 +1541,7 @@ bool fileselect_native(bContext *C, wmOperator *op)
    * another window, is cancelled through Blender.) So a record never outlives its picker, and
    * none can read as native for a later operator at the same address. */
   if (g_pending.active && g_pending.op != op) {
-    if (g_pending.kind == Kind::Save) {
+    if (g_pending.kind == Kind::Save || g_pending.import_sheet /* -=S=- */) {
       settings_sheet_close();
     }
     window_close();

@@ -240,10 +240,21 @@ SEARCH = ("_w = bpy.context.window\n"
           "    bpy.ops.wm.search_menu('INVOKE_DEFAULT')\n")
 
 
+TEXT_ON = ("_a = max((a for a in bpy.context.window.screen.areas if a.type == 'VIEW_3D'),\n"
+           "         key=lambda a: a.width * a.height)\n"
+           "_a.spaces.active.overlay.show_text = True\n_a.tag_redraw()\nresult = 1\n")
+
+
 def test_the_3d_views_text_stays_while_a_menu_or_search_is_open(b):
     """Seen 11-29: with the SHARiT menu open the text jumped from beside the tool column to
     right of the window's middle, with Search open further still (the reports row at the bottom
-    was counted as part of the tool column)."""
+    was counted as part of the tool column).
+
+    Text Info is turned on first: Touch's factory startup has it off since 12-07
+    (`test_default_startup.py`)."""
+    b.py(TEXT_ON)
+    b.wait_until(lambda: len(b.find(cls="SHViewTextReadout", shown=False)) == 1,
+                 what="the 3D view's text shown")
     home = _view_text(b)
     faults = []
     for name, shows in (("S", {"text": "About -=S=-"}), ("Search", {"cls": "SHSearchListView"}),

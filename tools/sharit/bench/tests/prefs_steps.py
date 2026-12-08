@@ -79,6 +79,7 @@ def close_blender(b):
     b.tap(b.wait_for(text="Done", cls="UIButton"))
     b.wait_gone(text="Done", cls="UIButton")
     sheet_back_closed(b)
+    restore_developer_ui(b)
 
 
 def open_blender_by_script(b, section):
@@ -90,9 +91,23 @@ def open_blender_by_script(b, section):
     b.wait_for(text="Done", cls="UIButton", timeout=8.0)
 
 
+_DEV_UI_BEFORE = []
+
+
+def restore_developer_ui(b):
+    """Developer Extras as it was before #open_blender turned it on (once)."""
+    while _DEV_UI_BEFORE:
+        b.py("bpy.context.preferences.view.show_developer_ui = %r\nresult = 1" % _DEV_UI_BEFORE.pop())
+
+
 def open_blender(b, section):
     """Blender's own Preferences at `section` (one not native yet), by its sidebar row: Blender's
-    window with its title bar's Done."""
+    window with its title bar's Done. (Since 12-07 the sections not native are the developer
+    ones, Developer Tools and Experimental: Developer Extras is turned on first, as a person
+    does to see them; #close_blender or #restore_developer_ui turns it back.)"""
+    if section in ("Developer Tools", "Experimental"):
+        _DEV_UI_BEFORE.append(b.py("result = bpy.context.preferences.view.show_developer_ui"))
+        b.py("bpy.context.preferences.view.show_developer_ui = True\nresult = 1")
     open_native(b)
     show_section(b, section)
     b.wait_for(text="Done", cls="UIButton", timeout=8.0)

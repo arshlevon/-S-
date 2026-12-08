@@ -79,6 +79,9 @@ struct Roots {
   /** Blender's preferences (`context.preferences`: the Shading popover's Studio Light Edit,
    * the debug sections' experimental options). */
   PointerRNA preferences = {};
+  /** -=S=- (12-07): Blender's window manager (`context.window_manager`: Preferences > Add-ons'
+   * search, `addon_search`, and its tags, `addon_tags`). */
+  PointerRNA window_manager = {};
   /** The armature posed while weight painting (`context.pose_object`: the Bones overlay in
    * Weight Paint). */
   PointerRNA pose_object = {};

@@ -26,7 +26,11 @@
 #include <sys/stat.h>
 #include <vector>
 
+#include "BKE_action.hh"
+#include "BKE_anim_data.hh"
 #include "BKE_context.hh"
+#include "BKE_lib_id.hh"
+#include "BKE_nla.hh"
 #include "BKE_image.hh"
 #include "BKE_screen.hh"
 
@@ -36,6 +40,7 @@
 
 #include "BLT_translation.hh"
 
+#include "DNA_anim_types.h"
 #include "DNA_image_types.h"
 #include "IMB_imbuf_types.hh"
 #include "DNA_scene_types.h"
@@ -457,6 +462,53 @@ static PointerRNA row_data(const Roots &roots, const PanelSetDesc &desc, const S
   [self sk_runOperator:"wm.call_panel" props:props];
 }
 
+/** An Action picker's New (`template_action`, the Dope Sheet's Action and Shape Key modes): what
+ * Blender's `action.new` does from that template's button (`action_new_exec`, `action_data.cc`):
+ * the owner's animation data made if it has none, the Action there kept in the NLA (stashed), a
+ * new Action (a copy of it, else an empty "Action") assigned. Run without the button, Blender's
+ * operator makes an Action and assigns it to nothing. NO: `path` is not `<id>.animation_data.action`
+ * (the operator runs then). */
+- (BOOL)sk_newActionAt:(std::shared_ptr<const PanelSetDesc>)desc
+               section:(int)s
+                  path:(const std::string &)path
+{
+  static const std::string tail = ".animation_data.action";
+  if (path.size() <= tail.size() || path.compare(path.size() - tail.size(), tail.size(), tail) != 0) {
+    return NO;
+  }
+  const std::string owner_path = path.substr(0, path.size() - tail.size());
+  [self sk_edit:[desc, s, path, owner_path](bContext *C) {
+    const Roots roots = roots_from_context(C);
+    const PointerRNA owner = resolve_data(roots, owner_path);
+    ID *id = owner.owner_id;
+    if (id == nullptr || owner.data != id || !id_type_can_have_animdata(GS(id->name))) {
+      return;
+    }
+    AnimData *adt = BKE_animdata_ensure_id(id);
+    if (adt == nullptr || (adt->flag & ADT_NLA_EDIT_ON)) {
+      return;
+    }
+    const Binding b = resolve_property(roots, row_data(roots, *desc, desc->sections[s]), path, -1);
+    if (!b.valid()) {
+      return;
+    }
+    Main *bmain = CTX_data_main(C);
+    bAction *old = adt->action;
+    if (old) {
+      BKE_nla_action_stash({*id, *adt}, ID_IS_OVERRIDE_LIBRARY(id));
+    }
+    bAction *action = old ? id_cast<bAction *>(BKE_id_copy(bmain, &old->id)) :
+                            BKE_action_add(bmain, DATA_("Action"));
+    /* (One user already; the pointer's set gives it its users, as Blender's operator says.) */
+    id_us_min(&action->id);
+    if (set_pointer(C, b, RNA_id_pointer_create(&action->id))) {
+      finish_edit(C, b, -1);
+    }
+    WM_event_add_notifier(C, NC_ANIMATION | ND_KEYFRAME | NA_ADDED, nullptr);
+  }];
+  return YES;
+}
+
 /** The data-block picker's list: the file's data-blocks of the pointer's type, New, Open. */
 - (void)sk_idPicker:(int)s row:(int)r from:(UIView *)source
 {
@@ -538,6 +590,9 @@ static PointerRNA row_data(const Roots &roots, const PanelSetDesc &desc, const S
     }];
   };
   list.onNew = ^(NSString *) {
+    if (id_new == "action.new" && [weak_self sk_newActionAt:desc section:s path:path]) {
+      return;
+    }
     [weak_self sk_runOperator:id_new props:OpProps()];
   };
   [list presentFromView:source];

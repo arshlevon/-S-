@@ -468,8 +468,9 @@ static void frame_paint_cursors()
   wm_draw_region_paint_cursors(g_frame.C, g_frame.area, g_frame.region);
 }
 
-/** The window whose regions lost a redraw tag to #frame_untag_others (nullptr: none). */
-static const wmWindow *g_untagged_window = nullptr;
+/** The window whose regions lost a redraw tag to #frame_untag_others, by its id (0: none). By id,
+ * not address (F2): a closed window's address can be a new window's. */
+static int g_untagged_winid = 0;
 
 void wm_sharit_frame_window_tag_full_redraw(wmWindow *win)
 {
@@ -479,9 +480,9 @@ void wm_sharit_frame_window_tag_full_redraw(wmWindow *win)
   }
   /* Tags #frame_untag_others dropped asked for more than a redraw of what the region holds:
    * every region is built again, and the screen drawn. */
-  const bool rebuild = g_untagged_window == win;
+  const bool rebuild = g_untagged_winid != 0 && g_untagged_winid == win->winid;
   if (rebuild) {
-    g_untagged_window = nullptr;
+    g_untagged_winid = 0;
     screen->do_draw = true;
   }
   ED_screen_areas_iter (win, screen, area) {
@@ -538,7 +539,7 @@ static void frame_untag_others(wmWindow *win, const ARegion *drawn)
     dropped = true;
   }
   if (dropped) {
-    g_untagged_window = win;
+    g_untagged_winid = win->winid;
   }
 }
 
@@ -569,12 +570,12 @@ static gpu::Texture *bench_target(const wmWindow *win, const bool bench)
   return texture;
 }
 
-/** The window whose last frame SHARiT's frame drew (nullptr: none). */
-static const wmWindow *g_last_sharit_window = nullptr;
+/** The window whose last frame SHARiT's frame drew, by its id (0: none; F2, as above). */
+static int g_last_sharit_winid = 0;
 
 bool wm_sharit_frame_front_buffer_stale(const wmWindow *win)
 {
-  return win != nullptr && g_last_sharit_window == win;
+  return win != nullptr && g_last_sharit_winid != 0 && g_last_sharit_winid == win->winid;
 }
 
 /** SHARiT's frame has drawn a region (#draw::sharit_frame::region_frame_drawn): only then does
@@ -593,7 +594,7 @@ static double g_last_sharit_frame_time = 0.0;
  */
 static void frame_input_begin()
 {
-  if (g_last_sharit_window == nullptr || g_last_sharit_region == nullptr ||
+  if (g_last_sharit_winid == 0 || g_last_sharit_region == nullptr ||
       BLI_time_now_seconds() - g_last_sharit_frame_time < 1.0 ||
       draw::sharit_frame::bench_get() || SHARIT_DEV_SWITCH("sharit_frame_wake_off_"))
   {
@@ -605,7 +606,7 @@ static void frame_input_begin()
     return;
   }
   for (wmWindow &win : wm->windows) {
-    if (&win != g_last_sharit_window) {
+    if (win.winid != g_last_sharit_winid) {
       continue;
     }
     bScreen *screen = WM_window_get_active_screen(&win);
@@ -737,7 +738,7 @@ static bool frame_draw(bContext *C, wmWindow *win, const ARegion *bench_region)
       /* Its depth wasn't written (memoryless): Blender's readers of the depth ask. */
       draw::sharit_frame::region_frame_drawn(region, true);
       g_region_frames_kept = true;
-      g_last_sharit_window = win;
+      g_last_sharit_winid = win->winid;
       if (bench_region == nullptr) {
         g_last_sharit_region = region;
         g_last_sharit_frame_time = BLI_time_now_seconds();
@@ -768,9 +769,9 @@ static bool frame_draw(bContext *C, wmWindow *win, const ARegion *bench_region)
   if (bench_region) {
     return false;
   }
-  if (g_last_sharit_window == win) {
+  if (g_last_sharit_winid != 0 && g_last_sharit_winid == win->winid) {
     wm_sharit_frame_window_tag_full_redraw(win);
-    g_last_sharit_window = nullptr;
+    g_last_sharit_winid = 0;
   }
   return false;
 }

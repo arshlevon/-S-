@@ -3947,6 +3947,175 @@ static const char *const k_prefs_navigation = R"JSON(
 }
 )JSON";
 
+/** Preferences > Asset Libraries (`space_userpref.py` `USERPREF_PT_assets`, and
+ * `userpref_asset_libraries_list.cc` with `draw_active_library_settings`): Blender's "Internet
+ * Access Required" notice, the built-in Essentials (Include Online Essentials), Add, and each
+ * library by its name with Blender's settings for it (Enabled, Name, Path or URL, Import Method,
+ * Relative Path, Remove; a project's library greyed with Open Project Settings). Remote
+ * libraries only with Blender's experimental flag, as Blender lists them. (Blender's tree groups
+ * an extension's libraries under its repository; here they are listed by name. The
+ * authentication secret and Regenerate UUID stay in Blender's own page.) */
+static const char *const k_prefs_assets = R"JSON(
+{
+  "root": "preferences",
+  "sections": [
+    {
+      "id": "USERPREF_PT_assets", "title": "Internet Access Required", "closed": false, "data": "preferences",
+      "when": "not preferences.system.use_online_access and not preferences.extensions.use_online_access_handled and preferences.asset_libraries.use_online_essentials",
+      "rows": [
+        {"label": "Internet access is required to browse and download online assets."},
+        {"label": "You can adjust this later from \"System\" preferences."},
+        {"operator": "wm.context_set_boolean", "text": "Continue Offline", "icon": "X", "props": {"data_path": "preferences.extensions.use_online_access_handled", "value": true}},
+        {"operator": "extensions.userpref_allow_online", "text": "Allow Online Access", "icon": "CHECKMARK"}
+      ]
+    },
+    {
+      "id": "USERPREF_PT_file_paths_asset_libraries", "title": "Asset Libraries", "closed": false, "data": "preferences.filepaths",
+      "rows": [
+        {"operator": "preferences.asset_library_add", "text": "Add Local Asset Library", "icon": "DISK_DRIVE", "props": {"type": "LOCAL"}},
+        {"operator": "preferences.asset_library_add", "text": "Add Remote Asset Library", "icon": "INTERNET", "props": {"type": "REMOTE"}, "when": "preferences.experimental.use_remote_asset_libraries"}
+      ],
+      "children": [
+        {
+          "id": "SHARIT_PT_asset_library_essentials", "title": "Essentials", "closed": true, "data": "preferences.asset_libraries",
+          "rows": [
+            {"label": "Built-In"},
+            {"prop": "use_online_essentials", "text": "Include Online Essentials"}
+          ]
+        },
+        {
+          "id": "SHARIT_PT_asset_library", "title": "Asset Library", "closed": true,
+          "each": "asset_libraries",
+          "when": "not use_remote_url or preferences.experimental.use_remote_asset_libraries",
+          "rows": [
+            {"prop": "enabled", "text": "Enabled", "enabled": "not is_project_defined"},
+            {"label": "Edit Project asset libraries in Project Settings.", "when": "is_project_defined"},
+            {"operator": "screen.project_settings_show", "text": "Open Project Settings", "icon": "PROJECT", "props": {"section": "Asset Libraries"}, "when": "is_project_defined"},
+            {"prop": "name", "text": "Name", "enabled": "not is_project_defined"},
+            {"prop": "path", "text": "Path", "when": "not use_remote_url", "enabled": "not is_project_defined"},
+            {"prop": "remote_url", "text": "Repository URL", "when": "use_remote_url", "enabled": "not is_project_defined and not extension_id"},
+            {"prop": "import_method", "text": "Import Method", "enabled": "not is_project_defined"},
+            {"prop": "use_relative_path", "when": "not use_remote_url", "enabled": "not is_project_defined"},
+            {"operator": "preferences.asset_library_remove", "text": "Remove", "icon": "REMOVE", "props": {"index": "@each_index"}, "when": "not is_project_defined and not extension_id"}
+          ]
+        }
+      ]
+    }
+  ]
+}
+)JSON";
+
+/** Preferences > Add-ons (the extensions add-on's `addons_panel_draw`, `bl_pkg`): Blender's
+ * search (`window_manager.addon_search`), Enabled Only, its settings menu's Refresh Local and
+ * Install from Disk... (`USERPREF_MT_addons_settings`), its Tags popover (`USERPREF_PT_addons_tags`:
+ * All, None, each tag's switch) and the add-ons themselves ("addons": `sharit_addons`, by touch:
+ * each add-on's switch, details, Uninstall; its own Preferences box in Blender's page). */
+static const char *const k_prefs_addons = R"JSON(
+{
+  "root": "preferences",
+  "sections": [
+    {
+      "id": "USERPREF_PT_addons", "title": "Add-ons", "closed": false, "data": "preferences",
+      "rows": [
+        {"prop": "window_manager.addon_search", "text": "Search", "icon": "VIEWZOOM"},
+        {"prop": "view.show_addons_enabled_only", "text": "Enabled Only"},
+        {"operator": "extensions.repo_refresh_all", "text": "Refresh Local", "icon": "FILE_REFRESH"},
+        {"operator": "extensions.package_install_files", "text": "Install from Disk...", "icon": "IMPORT"}
+      ],
+      "children": [
+        {
+          "id": "USERPREF_PT_addons_tags", "title": "Tags", "closed": true, "data": "window_manager",
+          "rows": [
+            {"operator": "extensions.userpref_tags_set", "text": "All", "props": {"value": true, "data_path": "addon_tags"}},
+            {"operator": "extensions.userpref_tags_set", "text": "None", "props": {"value": false, "data_path": "addon_tags"}},
+            {"auto": "addon_tags"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "SHARIT_PT_addons_list", "title": "Add-ons List", "hide_header": true, "data": "preferences",
+      "rows": [
+        {"auto": "addons"}
+      ]
+    }
+  ]
+}
+)JSON";
+
+/** Preferences > Get Extensions (the extensions add-on's `extensions_panel_draw`, `bl_pkg`):
+ * Blender's search and type, its settings menu (`USERPREF_MT_extensions_settings`: Visit
+ * Extensions Platform, Refresh Remote, Refresh Local, Install Available Updates, Install from
+ * Disk...), its Filter popover (`USERPREF_PT_extensions_filter`: Filter Extensions, the
+ * repository, the tags) and Repositories popover (`USERPREF_PT_extensions_repos`, each repository
+ * by its name with its enabled switch and settings; Add Remote/Local, Remove, Remove & Files), then
+ * the extensions themselves ("extensions": `sharit_addons.extensions_json`). (A repository's
+ * access token and its own Sync stay in Blender's popover.) */
+static const char *const k_prefs_extensions = R"JSON(
+{
+  "root": "preferences",
+  "sections": [
+    {
+      "id": "USERPREF_PT_extensions", "title": "Get Extensions", "closed": false, "data": "preferences",
+      "rows": [
+        {"prop": "window_manager.extension_search", "text": "Search", "icon": "VIEWZOOM"},
+        {"prop": "window_manager.extension_type", "text": "Type"},
+        {"operator": "wm.url_open_preset", "text": "Visit Extensions Platform", "icon": "URL", "props": {"type": "EXTENSIONS"}},
+        {"operator": "extensions.repo_sync_all", "text": "Refresh Remote", "icon": "FILE_REFRESH"},
+        {"operator": "extensions.repo_refresh_all", "text": "Refresh Local"},
+        {"operator": "extensions.package_upgrade_all", "text": "Install Available Updates", "icon": "IMPORT"},
+        {"operator": "extensions.package_install_files", "text": "Install from Disk..."}
+      ],
+      "children": [
+        {
+          "id": "USERPREF_PT_extensions_filter", "title": "Filter", "closed": true, "data": "window_manager",
+          "header_prop": "extension_use_filter",
+          "rows": [
+            {"prop": "extension_repo_filter", "text": "Repository", "active": "extension_use_filter"},
+            {"operator": "extensions.userpref_tags_set", "text": "All", "props": {"value": true, "data_path": "extension_tags"}},
+            {"operator": "extensions.userpref_tags_set", "text": "None", "props": {"value": false, "data_path": "extension_tags"}},
+            {"auto": "extension_tags"}
+          ]
+        },
+        {
+          "id": "USERPREF_PT_extensions_repos", "title": "Repositories", "closed": true, "data": "preferences.extensions",
+          "rows": [
+            {"operator": "preferences.extension_repo_add", "text": "Add Remote Repository", "icon": "INTERNET", "props": {"type": "REMOTE"}},
+            {"operator": "preferences.extension_repo_add", "text": "Add Local Repository", "icon": "DISK_DRIVE", "props": {"type": "LOCAL"}}
+          ],
+          "children": [
+            {
+              "id": "SHARIT_PT_extension_repo", "title": "Repository", "closed": true,
+              "each": "repos", "header_prop": "enabled",
+              "rows": [
+                {"prop": "name", "text": "Name"},
+                {"prop": "remote_url", "text": "Repository URL", "when": "use_remote_url"},
+                {"prop": "use_sync_on_startup", "text": "Check for Updates on Startup", "when": "use_remote_url"},
+                {"prop": "use_custom_directory", "text": "Custom Directory"},
+                {"prop": "custom_directory", "text": "Directory", "when": "use_custom_directory"},
+                {"prop": "directory", "text": "Directory", "when": "not use_custom_directory", "enabled": "False"},
+                {"prop": "use_access_token", "text": "Requires Access Token", "when": "use_remote_url"},
+                {"prop": "use_cache", "text": "Clean Files After Install", "when": "use_remote_url"},
+                {"prop": "source", "text": "Source", "when": "not use_remote_url"},
+                {"prop": "module", "text": "Module"},
+                {"operator": "preferences.extension_repo_remove", "text": "Remove Repository", "icon": "REMOVE", "props": {"index": "@each_index"}},
+                {"operator": "preferences.extension_repo_remove", "text": "Remove Repository & Files", "icon": "REMOVE", "props": {"index": "@each_index", "remove_files": true}, "when": "use_remote_url or source != 'SYSTEM'"}
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "SHARIT_PT_extensions_list", "title": "Extensions", "hide_header": true, "data": "preferences",
+      "rows": [
+        {"auto": "extensions"}
+      ]
+    }
+  ]
+}
+)JSON";
+
 static const char *const k_popover_proportional = R"JSON(
 {
   "root": "object",
@@ -8923,6 +9092,15 @@ StringRef panel_set_builtin(StringRef name)
   }
   if (name == "prefs_navigation") {
     return k_prefs_navigation;
+  }
+  if (name == "prefs_assets") {
+    return k_prefs_assets;
+  }
+  if (name == "prefs_addons") {
+    return k_prefs_addons;
+  }
+  if (name == "prefs_extensions") {
+    return k_prefs_extensions;
   }
   if (name == "prefs_donate") {
     return k_prefs_donate;

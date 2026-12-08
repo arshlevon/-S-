@@ -1686,7 +1686,18 @@ bool ED_region_is_overlap(const int spacetype, const int regiontype)
     return true;
   }
   if ((U.uiflag2 & USER_REGION_OVERLAP) == 0) {
-    return false;
+#ifdef WITH_APPLE_CROSSPLATFORM
+    /* SHARiT (editors, 12-08) In Touch a 3D view runs on under the native controls (the top row,
+     * the tool column, the dock), so a side region laid out beside the view rather than over it
+     * stood at the view's edge, under the dock: Blender's sidebar (an add-on's tabs, Editors >
+     * Blender's Sidebar) could not be reached. Its side regions overlap whatever the preference
+     * says, and the frame lays them in the room the native controls leave
+     * (#frame_overlap_rect). The preference still applies in Classic and to other editors. */
+    if (!(spacetype == SPACE_VIEW3D && ed::sharit::frame_active()))
+#endif
+    {
+      return false;
+    }
   }
 
   switch (spacetype) {
