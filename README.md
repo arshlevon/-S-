@@ -52,7 +52,8 @@ This is an early public beta. Expect rough edges: some editors are only partly c
 and it can crash. **Save often**, and please [report what you find](https://github.com/arshlevon/-S-/issues/new):
 your iPad model, iPadOS version, what you did, and what happened.
 
-The current release is **beta 1.01**. What's new in it is in the
+The current release is **beta 1.01**, on [TestFlight](https://testflight.apple.com/join/xrTsUMHr)
+and as `S-beta-1.01.ipa` (the same build). What's new in it is in the
 [release notes](https://github.com/arshlevon/-S-/releases/tag/beta-1.01).
 
 Known issues:

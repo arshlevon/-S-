@@ -6,7 +6,9 @@ interface built from native iPadOS controls, made for fingers and the Apple Penc
 needed to run well on an iPad's Metal GPU.
 
 This page lists what -=S=- changes compared with desktop Blender 5.3, what works differently or
-isn't available yet, and what is planned. Items marked *(new in beta 1.01)* arrived with beta 1.01.
+isn't available yet, and what is planned. Items marked *(new in beta 1.01)* arrived with beta 1.01, the build on
+[TestFlight](https://testflight.apple.com/join/xrTsUMHr) and in the
+[latest release](https://github.com/arshlevon/-S-/releases/latest).
 
 ## Running on the iPad
 
