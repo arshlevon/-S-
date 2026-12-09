@@ -667,6 +667,11 @@ static bool blender_hides(const ARegion *region)
 
 static bool native_region_registered(const ARegion *region);
 
+bool frame_drawer_sidebar_native(const int spacetype)
+{
+  return spacetype == SPACE_CLIP;
+}
+
 bool frame_region_hidden(const ScrArea *area, const ARegion *region)
 {
   if (!frame_active() || area == nullptr || region == nullptr || ED_area_is_global(area)) {
@@ -677,6 +682,16 @@ bool frame_region_hidden(const ScrArea *area, const ARegion *region)
     /* Blender's redo panel ("Adjust Last Operation"), in whichever editor the operator ran: the
      * touch layout's capsule and its native popover stand in for it (`redo_panel_wanted`). */
     return true;
+  }
+  if (ELEM(type, RGN_TYPE_TOOLS, RGN_TYPE_UI) && frame_drawer_sidebar_native(area->spacetype)) {
+    /* (editors, 12-07: decision 40) The drawer's editor whose sidebar and tool region show
+     * natively from the drawer's bar (its Sidebar button): Blender's own go there. */
+    wmWindowManager *wm = G_MAIN ? static_cast<wmWindowManager *>(G_MAIN->wm.first()) : nullptr;
+    wmWindow *win = wm ? wm->windows.first() : nullptr;
+    const bScreen *screen = win ? WM_window_get_active_screen(win) : nullptr;
+    if (screen && area_role(screen, area) == Role::Drawer) {
+      return true;
+    }
   }
   if (ELEM(type, RGN_TYPE_ASSET_SHELF, RGN_TYPE_ASSET_SHELF_HEADER) &&
       !ELEM(area->spacetype, SPACE_VIEW3D, SPACE_PROPERTIES, SPACE_OUTLINER))
@@ -736,7 +751,39 @@ bool frame_region_hidden(const ScrArea *area, const ARegion *region)
     wmWindowManager *wm = G_MAIN ? static_cast<wmWindowManager *>(G_MAIN->wm.first()) : nullptr;
     wmWindow *win = wm ? wm->windows.first() : nullptr;
     const bScreen *screen = win ? WM_window_get_active_screen(win) : nullptr;
+    /* (editors, 12-07: decision 40) The Video Sequencer and the node editors in the drawer: their
+     * canvas's tool control holds the toolbar's tools there too (the clip editor's, its bar's
+     * Sidebar button: #frame_drawer_sidebar_native, above). */
+    if (screen && area_role(screen, area) == Role::Drawer) {
+      return true;
+    }
     return screen && frame_main_area(screen) == area && (!g_show_toolbar || blender_hides(region));
+  }
+  if (type == RGN_TYPE_FOOTER && area->spacetype == SPACE_TEXT) {
+    /* (editors, 12-07: decision 40) The Text Editor's footer (its file and whether it is saved):
+     * the pane's bar says it, in the drawer and full screen (`text_footer_detail`). */
+    wmWindowManager *wm = G_MAIN ? static_cast<wmWindowManager *>(G_MAIN->wm.first()) : nullptr;
+    wmWindow *win = wm ? wm->windows.first() : nullptr;
+    const bScreen *screen = win ? WM_window_get_active_screen(win) : nullptr;
+    if (screen && ((g_drawer_header_pt > 0.0f && area_role(screen, area) == Role::Drawer) ||
+                   (frame_main_area_picked(screen) && frame_main_area(screen) == area)))
+    {
+      return true;
+    }
+  }
+  if (type == RGN_TYPE_FOOTER && area->spacetype == SPACE_SEQ) {
+    /* (editors, 12-07: decision 40) The Video Sequencer's playback footer: its native header
+     * holds the same controls (`header_sequence_editor`'s playback, transport and frame groups),
+     * where that header stands in for Blender's (the main editor's row, the drawer's bar). */
+    wmWindowManager *wm = G_MAIN ? static_cast<wmWindowManager *>(G_MAIN->wm.first()) : nullptr;
+    wmWindow *win = wm ? wm->windows.first() : nullptr;
+    const bScreen *screen = win ? WM_window_get_active_screen(win) : nullptr;
+    if (screen && ((g_main_header_native && frame_main_area(screen) == area) ||
+                   (g_drawer_header_pt > 0.0f && g_drawer_header_native &&
+                    area_role(screen, area) == Role::Drawer)))
+    {
+      return true;
+    }
   }
   switch (area->spacetype) {
     case SPACE_VIEW3D: {
@@ -1678,6 +1725,15 @@ const char *frame_area_status_text(const ScrArea *area)
 {
   auto found = status_texts().find(area);
   return found != status_texts().end() ? found->second.c_str() : nullptr;
+}
+
+bool frame_area_header_native(const bScreen *screen, const ScrArea *area)
+{
+  /* (editors, 12-09) As the Video Sequencer's footer above asks it. */
+  return screen != nullptr && area != nullptr &&
+         ((g_main_header_native && frame_main_area(screen) == area) ||
+          (g_drawer_header_pt > 0.0f && g_drawer_header_native &&
+           area_role(screen, area) == Role::Drawer));
 }
 
 void frame_main_header_native_set(const bool native)

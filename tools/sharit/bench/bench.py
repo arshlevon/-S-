@@ -53,6 +53,11 @@ APP_OUTPUT = os.path.join(BENCH_DIR, "results", "_app", "copy" + _N)
 _SENT = collections.deque(maxlen=24)
 
 
+
+# Kit controls that keep a touch that began on them (`SKTouchClaiming`): a panel does not scroll
+# for a drag that starts on one.
+CLAIMING_CLASSES = ("SKColorWheel", "SKColorSquare", "SKColorStrip", "SKGrip")
+
 class BenchError(Exception):
     """The bench could not do what was asked (not a fault in SHARiT)."""
 
@@ -982,6 +987,94 @@ def _sizes():
         self._answered("sharit_gamepad_request", "sharit_gamepad.txt", ["off"],
                        "the controller")
 
+    # ------------------------------------------------------------------ a hardware keyboard
+
+    # (editors, 12-08) A US keyboard's layout, as the system would apply it: the HID usage
+    # (keyboard page) of each character's key, and whether Shift types it.
+    _US_KEYS = dict(
+        [(chr(ord("a") + i), (0x04 + i, False)) for i in range(26)] +
+        [(chr(ord("A") + i), (0x04 + i, True)) for i in range(26)] +
+        [(str((i + 1) % 10), (0x1E + i, False)) for i in range(10)] +
+        list(zip("!@#$%^&*()", [(0x1E + i, True) for i in range(10)])) +
+        [(c, (u, False)) for c, u in zip("-=[]\\;'`,./ ", (0x2D, 0x2E, 0x2F, 0x30, 0x31, 0x33,
+                                                          0x34, 0x35, 0x36, 0x37, 0x38, 0x2C))] +
+        [(c, (u, True)) for c, u in zip("_+{}|:\"~<>?", (0x2D, 0x2E, 0x2F, 0x30, 0x31, 0x33,
+                                                         0x34, 0x35, 0x36, 0x37, 0x38))])
+    _US_UNSHIFTED = {u: c for c, (u, sh) in _US_KEYS.items() if not sh}
+    # Named keys: (usage, text, on the number pad).
+    KEY_NAMES = dict(
+        [("RETURN", (0x28, "\r", False)), ("ESC", (0x29, "\x1b", False)),
+         ("BACKSPACE", (0x2A, "\x08", False)), ("TAB", (0x2B, "\t", False)),
+         ("SPACE", (0x2C, " ", False)), ("INSERT", (0x49, "", False)), ("HOME", (0x4A, "", False)),
+         ("PAGE_UP", (0x4B, "", False)), ("DEL", (0x4C, "\x7f", False)), ("END", (0x4D, "", False)),
+         ("PAGE_DOWN", (0x4E, "", False)), ("RIGHT", (0x4F, "", False)),
+         ("LEFT", (0x50, "", False)), ("DOWN", (0x51, "", False)), ("UP", (0x52, "", False)),
+         ("NUMPAD_SLASH", (0x54, "/", True)), ("NUMPAD_ASTERISK", (0x55, "*", True)),
+         ("NUMPAD_MINUS", (0x56, "-", True)), ("NUMPAD_PLUS", (0x57, "+", True)),
+         ("NUMPAD_ENTER", (0x58, "\r", True)), ("NUMPAD_PERIOD", (0x63, ".", True)),
+         ("NUMPAD_0", (0x62, "0", True))] +
+        [("NUMPAD_%d" % (i + 1), (0x59 + i, str(i + 1), True)) for i in range(9)] +
+        [("F%d" % (i + 1), (0x3A + i, "", False)) for i in range(12)])
+    # The modifiers: (left key's usage, UIKeyModifierFlags bit).
+    MODIFIERS = {"shift": (0xE1, 1 << 17), "ctrl": (0xE0, 1 << 18), "alt": (0xE2, 1 << 19),
+                 "cmd": (0xE3, 1 << 20)}
+    _NUMERIC_PAD = 1 << 21
+
+    @staticmethod
+    def _hex(text):
+        return text.encode("utf-8").hex() if text else "-"
+
+    def _keyboard(self, lines):
+        return [w == "1" for w in self._answered("sharit_keyboard_request", "sharit_keyboard.txt",
+                                                 lines, "the keyboard")]
+
+    def key(self, name, shift=False, ctrl=False, alt=False, cmd=False, hold=0.05, settle=0.25):
+        """A hardware keyboard's key, pressed and released: `name` is one character (as a US
+        keyboard types it: "A" is Shift and A) or a name of KEY_NAMES ("RETURN", "NUMPAD_1",
+        "F3"...). The modifiers asked for are pressed first and released last, as fingers do.
+        `hold`: seconds between the press and the release (a held key repeats after 0.5 s).
+        The app hands each key to the code UIKit's presses reach (`GHOST_iosBenchKey`), after a
+        text field holding the keyboard has typed it. Returns, per press and release, whether
+        Blender took it."""
+        if name in self.KEY_NAMES:
+            usage, text, pad = self.KEY_NAMES[name]
+            ignoring = text
+        else:
+            usage, shifted = self._US_KEYS[name]
+            shift = shift or shifted
+            pad = False
+            ignoring = self._US_UNSHIFTED.get(usage, name)
+            text = name
+        if shift and name not in self.KEY_NAMES and len(name) == 1:
+            text = name if shifted else name.upper()
+        flags = 0
+        down, up = [], []
+        for mod, on in (("ctrl", ctrl), ("alt", alt), ("shift", shift), ("cmd", cmd)):
+            if on:
+                m_usage, bit = self.MODIFIERS[mod]
+                flags |= bit
+                down.append("down %d %d - -" % (m_usage, flags))
+                up.insert(0, (m_usage, bit))
+        key_flags = flags | (self._NUMERIC_PAD if pad else 0)
+        down.append("down %d %d %s %s" % (usage, key_flags, self._hex(text), self._hex(ignoring)))
+        took = self._keyboard(down)
+        time.sleep(hold)
+        lines = ["up %d %d %s %s" % (usage, key_flags, self._hex(text), self._hex(ignoring))]
+        for m_usage, bit in up:
+            flags &= ~bit
+            lines.append("up %d %d - -" % (m_usage, flags))
+        took += self._keyboard(lines)
+        time.sleep(settle)
+        return took
+
+    def type_keys(self, text, settle=0.25):
+        """Types `text` key by key on a US hardware keyboard (Shift where it takes it)."""
+        took = []
+        for c in text:
+            took += self.key(c, settle=0.03)
+        time.sleep(settle)
+        return took
+
     def pencil_tap(self, where, pressure=0.5, settle=0.25):
         x, y = self._point(where)
         hit = self.touch([(0, 1, "b", x, y, pressure), (70, 1, "e", x, y, 0.0)])
@@ -996,9 +1089,18 @@ def _sizes():
             if found:
                 return found[0]
             x, y, w, h = scroller.visible
+            y0, y1 = y + h * 0.75, y + h * 0.75 - min(step, h * 0.6)
+            # (Starting beside the controls that keep a touch that began on them, the colour
+            # wheel and value bar and grips, as a person scrolls. -=S=- 12-09.)
+            claimed = [v.visible for v in self.views() if v.cls in CLAIMING_CLASSES and
+                       v.visible[2] > 0]
             cx = x + w / 2.0
-            self.drag((cx, y + h * 0.75), (cx, y + h * 0.75 - min(step, h * 0.6)), ms=350,
-                      end_hold_ms=250, settle=0.2)
+            for fx in (0.5, 0.08, 0.92, 0.3, 0.7):
+                cx = x + w * fx
+                if not any(c[0] - 4 <= cx <= c[0] + c[2] + 4 and
+                           c[1] - 4 <= y0 <= c[1] + c[3] + 4 for c in claimed):
+                    break
+            self.drag((cx, y0), (cx, y1), ms=350, end_hold_ms=250, settle=0.2)
             self.wait_still(scroller)
         raise AssertionError("no view for %r after scrolling" % (how,))
 
@@ -1408,6 +1510,40 @@ if _ui:
             subprocess.run(["defaults", "delete", domain, key], capture_output=True)
         self.launch()
 
+    # (editors, 12-08) Preferences other tests need as Blender ships them, put back by `reset()`
+    # when one is not (and only then saved, and named in the log). Blender keeps preferences
+    # across launches, and a test cut off between changing one and changing it back leaves it
+    # changed for every later test on that copy. One line each: the preference, its value, and
+    # what breaks without it. Found: bench copy 3's Global Undo off (12-08, the sessions'
+    # restart at 16:39 cut `test_preferences_native.py`'s switch test between its two taps).
+    KEPT_PREFERENCES = (
+        # Every undo: `ed.undo`'s poll refuses with it off (core.number_pad_sets_a_value_and_undo_
+        # redo_follow, keyboard's Ctrl-Z tests, every test that undoes between its steps).
+        ("edit.use_global_undo", True),
+        # The same tests, with no steps to undo to.
+        ("edit.undo_steps", 32),
+        # Blender's regions laid over its 3D view, as test places assume (test_addon_sidebar
+        # turns it off and back; Classic's region places).
+        ("system.use_region_overlap", True),
+        # (interface, 12-09) Touch's Undo and Redo arrows shown, as they come (every test that
+        # finds or taps them; test_undo_redo_option turns them off, and saves, and back).
+        ("view.show_touch_undo_redo", True),
+    )
+
+    def _reset_kept_preferences(self):
+        code = ("import bpy\n_p = bpy.context.preferences\nresult = []\n"
+                "for _path, _value in %r:\n"
+                "    _owner, _name = _path.split('.')\n"
+                "    _o = getattr(_p, _owner)\n"
+                "    if getattr(_o, _name) != _value:\n"
+                "        result.append('%%s was %%r' %% (_path, getattr(_o, _name)))\n"
+                "        setattr(_o, _name, _value)\n"
+                "if result:\n"
+                "    bpy.ops.wm.save_userpref()\n" % (self.KEPT_PREFERENCES,))
+        wrong = self.py(code, window=False)
+        if wrong:
+            print("bench: preferences put back and saved: %s" % "; ".join(wrong), flush=True)
+
     def reset(self, style="TOUCH", pie=True, tools=True):
         """Blender's factory startup file in the given interface style, popups closed, and (with
         `pie`) the pie system's pies as they come. A test that checks that a changed pie is kept
@@ -1421,6 +1557,7 @@ if _ui:
         # 1's pie on Cloth (12-03, 11:59), and every later test there that picks from the pie's
         # first palette failed.
         self._reset_pinch_scales()
+        self._reset_kept_preferences()
         if pie:
             self.reset_pie()
         # A native menu or popup the test before left open (it failed with one open, or ended

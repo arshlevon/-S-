@@ -86,6 +86,8 @@ enum eWM_IOSRunning {
  * \a pie_on: the pie system is on (the SHARiT style and Touch). \a setting_ignore: iPadOS's own
  * setting for this gesture of the Pencil's barrel says Ignore. Both are read by the barrel's
  * rows only. \a running: what runs modally (#eWM_IOSRunning), read by two fingers' rows only.
+ * \a pencil_seen: an Apple Pencil is in use (`GHOST_iosPencilSeen`), read by a finger's hold
+ * where a click paints only.
  */
 int WM_ios_input_action(int pointer,
                         int gesture,
@@ -94,7 +96,8 @@ int WM_ios_input_action(int pointer,
                         bool native_style,
                         bool pie_on = false,
                         bool setting_ignore = false,
-                        int running = WM_IOS_RUNNING_NONE);
+                        int running = WM_IOS_RUNNING_NONE,
+                        bool pencil_seen = false);
 
 /** True when some row of \a gesture depends on the kind of region or the state (so the caller
  * has to find them out); false when every row of it holds everywhere. */

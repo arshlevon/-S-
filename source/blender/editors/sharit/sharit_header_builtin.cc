@@ -31,6 +31,10 @@ namespace blender::ed::sharit {
  * mode. The Filters and Overlays popovers are Blender's. Left out: JACK's audio-sync play
  * button (one play button there, no play-reversed), and the keying popover's icon by the key
  * type (the keyframe icon always). */
+/* (editors, 12-09: F5) The Dope Sheet's, Graph Editor's and NLA's channel search: Blender draws it
+ * over the channel list (`time_scrub_ui.cc`: `filter_text` and Invert, while the list shows); in
+ * Touch it is the header's `text` item, 44 pt, and the native channel list leaves its band empty
+ * where this header stands in for Blender's (`frame_area_header_native`). */
 static const char *const k_header_dopesheet = R"JSON(
 {
   "root": "space",
@@ -130,6 +134,8 @@ static const char *const k_header_dopesheet = R"JSON(
     {
       "id": "ds_filters", "side": "trailing", "when": "mode != 'TIMELINE'",
       "rows": [
+        {"kind": "text", "prop": "dopesheet.filter_text", "text": "Search Channels", "when": "show_region_channels"},
+        {"kind": "toggle", "prop": "dopesheet.use_filter_invert", "text": "Invert", "icon": "ARROW_LEFTRIGHT", "when": "show_region_channels"},
         {"kind": "toggle", "prop": "dopesheet.show_only_slot_of_active_object", "when": "mode == 'ACTION'"},
         {"kind": "toggle", "prop": "dopesheet.show_only_selected", "when": "mode in {'DOPESHEET', 'ACTION', 'GPENCIL'}"},
         {"kind": "toggle", "prop": "dopesheet.show_hidden", "when": "mode in {'DOPESHEET', 'ACTION', 'GPENCIL'}"},
@@ -189,6 +195,8 @@ static const char *const k_header_graph = R"JSON(
     {
       "id": "filters", "side": "trailing",
       "rows": [
+        {"kind": "text", "prop": "dopesheet.filter_text", "text": "Search Channels", "when": "show_region_channels"},
+        {"kind": "toggle", "prop": "dopesheet.use_filter_invert", "text": "Invert", "icon": "ARROW_LEFTRIGHT", "when": "show_region_channels"},
         {"kind": "toggle", "prop": "dopesheet.show_only_selected"},
         {"kind": "toggle", "prop": "dopesheet.show_hidden"},
         {"kind": "toggle", "prop": "dopesheet.show_only_errors"},
@@ -233,6 +241,8 @@ static const char *const k_header_nla = R"JSON(
     {
       "id": "filters", "side": "trailing",
       "rows": [
+        {"kind": "text", "prop": "dopesheet.filter_text", "text": "Search Channels", "when": "show_region_channels"},
+        {"kind": "toggle", "prop": "dopesheet.use_filter_invert", "text": "Invert", "icon": "ARROW_LEFTRIGHT", "when": "show_region_channels"},
         {"kind": "toggle", "prop": "dopesheet.show_only_selected"},
         {"kind": "toggle", "prop": "dopesheet.show_hidden"},
         {"kind": "toggle", "prop": "dopesheet.show_missing_nla"},
@@ -322,6 +332,81 @@ static const char *const k_header_info = R"JSON(
           {"menu": "INFO_MT_view", "text": "View"},
           {"menu": "INFO_MT_info", "text": "Info"}
         ]}
+      ]
+    }
+  ]
+}
+)JSON";
+
+/** The File Browser's header (`FILEBROWSER_HT_header`, `space_filebrowser.py`), both its modes:
+ * the File Browser's menus (its path, search and display buttons are the `UI` region's Directory
+ * Path panel, not the header's); the Asset Browser's menus, Import Settings (not for the Current
+ * File and Essentials libraries), the display popover, the search, Filters, and the Asset
+ * Details region (Blender's `screen.region_toggle` for `TOOL_PROPS`, shown pressed while that
+ * region shows). */
+static const char *const k_header_file_browser = R"JSON(
+{
+  "root": "space",
+  "sections": [
+    {
+      "id": "menus", "side": "leading", "when": "browse_mode == 'FILES'",
+      "rows": [
+        {"kind": "menus", "text": "Menus", "icon": "COLLAPSEMENU", "segments": [
+          {"menu": "FILEBROWSER_MT_view", "text": "View"},
+          {"menu": "FILEBROWSER_MT_select", "text": "Select"}
+        ]}
+      ]
+    },
+    {
+      "id": "asset_menus", "side": "leading", "when": "browse_mode == 'ASSETS'",
+      "rows": [
+        {"kind": "menus", "text": "Menus", "icon": "COLLAPSEMENU", "segments": [
+          {"menu": "ASSETBROWSER_MT_view", "text": "View"},
+          {"menu": "ASSETBROWSER_MT_select", "text": "Select"},
+          {"menu": "ASSETBROWSER_MT_library", "text": "Library"},
+          {"menu": "ASSETBROWSER_MT_catalog", "text": "Catalog"},
+          {"menu": "ASSETBROWSER_MT_asset", "text": "Asset"}
+        ]}
+      ]
+    },
+    {
+      "id": "asset_import", "side": "trailing", "when": "browse_mode == 'ASSETS' and params and params.asset_library_reference not in {'LOCAL', 'ESSENTIALS'}",
+      "rows": [
+        {"kind": "popover", "popover": "ASSETBROWSER_PT_import_settings", "text": "Import Settings"}
+      ]
+    },
+    {
+      "id": "asset_view", "side": "trailing", "when": "browse_mode == 'ASSETS' and params",
+      "rows": [
+        {"kind": "popover", "popover": "ASSETBROWSER_PT_display", "icon": "IMGDISPLAY"},
+        {"kind": "text", "prop": "params.filter_search", "text": "Search"},
+        {"kind": "popover", "popover": "ASSETBROWSER_PT_filter", "icon": "FILTER"},
+        {"kind": "toggle", "prop": "show_region_tool_props", "text": "Asset Details", "icon": "PREFERENCES"}
+      ]
+    }
+  ]
+}
+)JSON";
+
+/** The Spreadsheet's header (`SPREADSHEET_HT_header`, `space_spreadsheet.py`): View; Show Only
+ * Selected (active where Blender's selection filter applies) and the row filters. */
+static const char *const k_header_spreadsheet = R"JSON(
+{
+  "root": "space",
+  "sections": [
+    {
+      "id": "menus", "side": "leading",
+      "rows": [
+        {"kind": "menus", "text": "Menus", "icon": "COLLAPSEMENU", "segments": [
+          {"menu": "SPREADSHEET_MT_view", "text": "View"}
+        ]}
+      ]
+    },
+    {
+      "id": "filters", "side": "trailing",
+      "rows": [
+        {"kind": "toggle", "prop": "show_only_selected", "active": "spreadsheet_selection_filter"},
+        {"kind": "toggle", "prop": "use_filter", "icon_when": [["use_filter", "FILTER_FILLED"], ["not use_filter", "FILTER"]]}
       ]
     }
   ]
@@ -843,6 +928,12 @@ StringRef header_set_builtin(StringRef name)
   }
   if (name == "header_info") {
     return k_header_info;
+  }
+  if (name == "header_file_browser") {
+    return k_header_file_browser;
+  }
+  if (name == "header_spreadsheet") {
+    return k_header_spreadsheet;
   }
   if (name == "popover_anim_snapping") {
     return k_popover_anim_snapping;

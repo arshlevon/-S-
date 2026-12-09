@@ -5373,6 +5373,17 @@ static void rna_def_userdef_view(BlenderRNA *brna)
                            "Menu, at the lower left");
   RNA_def_property_update(prop, 0, "rna_userdef_update");
 
+  /* -=S=- (12-08): Touch's Undo and Redo arrows shown or hidden, kept as the puck's choice. */
+  prop = RNA_def_property(srna, "show_touch_undo_redo", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_negative_sdna(
+      prop, nullptr, "interface_style.flag", USER_INTERFACE_STYLE_HIDE_UNDO_REDO);
+  RNA_def_property_ui_text(prop,
+                           "Undo and Redo",
+                           "Show the Undo and Redo arrows in the Touch interface, at the lower "
+                           "left (a two-finger tap undoes and a three-finger tap redoes either "
+                           "way)");
+  RNA_def_property_update(prop, 0, "rna_userdef_update");
+
   /* View. */
   prop = RNA_def_property(srna, "ui_scale", PROP_FLOAT, PROP_NONE);
   RNA_def_property_ui_text(

@@ -70,11 +70,15 @@ struct Row {
   /** Two fingers' rows only: what runs modally (#eWM_IOSRunning); -1: the row holds whatever
    * runs. */
   int running = -1;
+  /** A finger's hold where a click paints only: an Apple Pencil is in use (#PENCIL_SEEN); -1: the
+   * row holds either way. */
+  int pencil = -1;
 };
 
 const int PIE_ANY = -1;
 const int PIE_ON = 1;
 const int SETTING_IGNORE = 1;
+const int PENCIL_SEEN = 1;
 
 const eWM_IOSRegionKind K_ANY = WM_IOS_REGION_ANY;
 const eWM_IOSInputState S_ANY = WM_IOS_INPUT_STATE_ANY;
@@ -175,6 +179,12 @@ const Row table[] = {
     /* ---- A finger held still. ---- */
     /* LEFTMOUSE press at once, its release on lift, then (never moved) a RIGHTMOUSE click:
      * the context menu (`screen.region_context_menu`, the editor's own). */
+    /* -=S=- (12-08): where a click paints or sculpts, once an Apple Pencil is in use (one has
+     * touched or hovered since the app started, or iPadOS's "Only Draw with Apple Pencil" is on:
+     * `GHOST_iosPencilSeen`): no press, the context menu alone. A held finger is then a resting
+     * hand: its press drew a dot, and the Pencil drew on from it. Without a Pencil the hold
+     * presses as everywhere (the row below): hold, then drag, paints with the finger. */
+    {"finger_hold_view3d_paint_pencil", GHOST_kIOSPointerFinger, GHOST_kIOSGestureHold, WM_IOS_REGION_VIEW3D_PAINT, S_ANY, STYLE_BLENDER, GHOST_kIOSInputRightClick, PIE_ANY, -1, -1, PENCIL_SEEN},
     {"finger_hold", GHOST_kIOSPointerFinger, GHOST_kIOSGestureHold, K_ANY, S_ANY, STYLE_BLENDER, GHOST_kIOSInputLeftHoldThenRightClick},
     {"finger_hold_view3d_sharit", GHOST_kIOSPointerFinger, GHOST_kIOSGestureHold, WM_IOS_REGION_VIEW3D_OBJECT, S_ANY, STYLE_SHARIT, GHOST_kIOSInputRightClick},
     {"finger_hold_image_uv_sharit", GHOST_kIOSPointerFinger, GHOST_kIOSGestureHold, WM_IOS_REGION_IMAGE_UV, S_ANY, STYLE_SHARIT, GHOST_kIOSInputRightClick},
@@ -247,7 +257,8 @@ int WM_ios_input_action(const int pointer,
                         const bool native_style,
                         const bool pie_on,
                         const bool setting_ignore,
-                        const int running)
+                        const int running,
+                        const bool pencil_seen)
 {
   const Style style = native_style ? STYLE_SHARIT : STYLE_BLENDER;
   for (const Row &row : table) {
@@ -273,6 +284,9 @@ int WM_ios_input_action(const int pointer,
       continue;
     }
     if (row.running != -1 && row.running != running) {
+      continue;
+    }
+    if (row.pencil != -1 && (row.pencil == PENCIL_SEEN) != pencil_seen) {
       continue;
     }
     return row.action;

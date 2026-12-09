@@ -169,7 +169,15 @@ extern "C" void GHOST_iosTouchPadHitTest(bool (*contains)(double x, double y))
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event
 {
   UIView *hit = [super hitTest:point withEvent:event];
-  if (hit == self || hit == self.rootViewController.view) {
+  /* -=S=- (12-08, GitHub issue 1): on iPadOS 26 UIKit puts a plain UIView between the window's
+   * drop-shadow view and the root view controller's view (iPadOS 27 has none). The root view lets
+   * a touch through by answering nil, so the hit is then that wrapper: neither the window nor the
+   * root view, and this window kept every touch meant for the window below. The app took no touch
+   * outside a native control ("it freezes when the welcome sheet closes"). Whatever the root view
+   * sits in is the window's own wrapping, never a control: all of it lets the touch through.
+   * (`isDescendantOfView:` holds for the view itself.) */
+  UIView *root = self.rootViewController.view;
+  if (hit == self || (hit != nil && root != nil && [root isDescendantOfView:hit])) {
     return nil;
   }
   return hit;
@@ -3319,12 +3327,32 @@ static UIColor *accent_color()
  * corners concentric with the screen's (at least `corner_radius`); before iPadOS 26 the chrome
  * material it replaces.
  */
+/** -=S=- (12-08): the canvas behind the controls is light (Grease Pencil's white one): glass
+ * with no tint of its own is pinned dark, as the kit's (`SKTheme.lightCanvas`). Set by
+ * #GHOST_iosSetLightCanvas. */
+static bool g_light_canvas = false;
+
+/** The near-black tint of the kit's dark glass ("obsidian": `SKTheme.obsidianTint`). */
+static UIColor *obsidian_tint()
+{
+  return [UIColor colorWithRed:14.0 / 255.0 green:14.0 / 255.0 blue:18.0 / 255.0 alpha:0.62];
+}
+
+/** Glass views made with no tint, by interactive or not: given their effect again when the
+ * canvas turns light or dark. */
+static NSHashTable<UIVisualEffectView *> *plain_glass_views(BOOL interactive)
+{
+  static NSHashTable *plain = [NSHashTable weakObjectsHashTable];
+  static NSHashTable *plain_interactive = [NSHashTable weakObjectsHashTable];
+  return interactive ? plain_interactive : plain;
+}
+
 static UIVisualEffect *glass_effect(BOOL interactive, UIColor *tint)
 {
   if (@available(iOS 26.0, *)) {
     UIGlassEffect *glass = [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];
     glass.interactive = interactive;
-    glass.tintColor = tint;
+    glass.tintColor = tint ?: (g_light_canvas ? obsidian_tint() : nil);
     return glass;
   }
   return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterial];
@@ -3357,6 +3385,9 @@ static void set_capsule_corners(UIView *view, CGFloat height)
 static UIVisualEffectView *make_material_view(CGFloat corner_radius)
 {
   UIVisualEffectView *view = [[UIVisualEffectView alloc] initWithEffect:glass_effect(NO, nil)];
+  [plain_glass_views(NO) addObject:view];
+  view.overrideUserInterfaceStyle = g_light_canvas ? UIUserInterfaceStyleDark :
+                                                     UIUserInterfaceStyleUnspecified;
   view.translatesAutoresizingMaskIntoConstraints = NO;
   set_concentric_corners(view, corner_radius);
   view.clipsToBounds = YES;
@@ -3385,6 +3416,9 @@ static UIVisualEffectView *make_glass_container(CGFloat spacing)
 static UIVisualEffectView *make_glass_group(NSArray<UIView *> *items)
 {
   UIVisualEffectView *group = [[UIVisualEffectView alloc] initWithEffect:glass_effect(YES, nil)];
+  [plain_glass_views(YES) addObject:group];
+  group.overrideUserInterfaceStyle = g_light_canvas ? UIUserInterfaceStyleDark :
+                                                      UIUserInterfaceStyleUnspecified;
   group.translatesAutoresizingMaskIntoConstraints = NO;
   group.tintColor = UIColor.labelColor;
   set_capsule_corners(group, 48.0);
@@ -5174,6 +5208,23 @@ extern "C" bool GHOST_iosPieSystemActive()
 }
 
 /** Touch: the pie system without the style's controls. */
+/** -=S=- (12-08): the canvas behind the controls is light or not (`sharit_touch_layout.mm`):
+ * GHOST's glass with no tint of its own is pinned dark over a light one. Main thread. */
+extern "C" void GHOST_iosSetLightCanvas(bool light)
+{
+  if (g_light_canvas == light) {
+    return;
+  }
+  g_light_canvas = light;
+  for (int interactive = 0; interactive < 2; interactive++) {
+    for (UIVisualEffectView *view in plain_glass_views(BOOL(interactive)).allObjects) {
+      view.effect = glass_effect(BOOL(interactive), nil);
+      view.overrideUserInterfaceStyle = light ? UIUserInterfaceStyleDark :
+                                                UIUserInterfaceStyleUnspecified;
+    }
+  }
+}
+
 extern "C" void GHOST_iosPieSystemSet(bool on)
 {
   run_on_main(^{

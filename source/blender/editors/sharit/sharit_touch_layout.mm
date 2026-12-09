@@ -69,7 +69,13 @@
 #include "DNA_scene_types.h"
 #include "DNA_screen_types.h"
 #include "DNA_space_types.h"
+#include "DNA_text_types.h"
 #include "DNA_view3d_types.h"
+#include "DNA_node_types.h"
+#include "DNA_world_types.h"
+#include "NOD_shader.h"
+#include "BKE_node_legacy_types.hh"
+#include "UI_resources.hh"
 #include "DNA_windowmanager_types.h"
 #include "DNA_workspace_types.h"
 
@@ -901,6 +907,14 @@ static constexpr CGFloat k_desktop_tool_width = 71.5;
 /** SHARiT (editors, 12-05): while the column folds into or unfolds from its Tools button, the
  * sections move outside the scroll's bounds: no clip and no edge fade. */
 @property(nonatomic) BOOL sk_morphing;
+/** -=S=- (interface, 12-09) One short glow where more tools are (in place of Apple's indicator's
+ * flash): it tells a person the column scrolls. */
+- (void)sk_glowPulse;
+/** The view the glow sits just over (in its superview), cut away over the groups: outside the
+ * column's glass container, where plain layers are drawn as they are. */
+@property(nonatomic, weak) UIView *sk_glowBelow;
+/** Other glass the glow is cut away over (the Tools button's, above the column). */
+@property(nonatomic, weak) UIView *sk_glowAlsoCut;
 @end
 
 /** SHARiT (editors, 12-05): the Tools button and the tool column as one glass container (Apple's
@@ -994,6 +1008,10 @@ static constexpr CGFloat k_desktop_tool_width = 71.5;
 @end
 @implementation SHToolGlow {
   CALayer *_key;
+  /* -=S=- (12-09, the user: "copy the exact code, whatever is highlighting that object"): on the
+   * dark interface the key is the lit menu row's glass (#SKMakeHighlightGlass); the solid key
+   * with its glow stays over a light canvas (the orange the user picked, 12-08). */
+  SKGlassView *_glass;
 }
 /** The key's inset in the button, its glow's radius and strength. */
 static constexpr CGFloat k_glow_inset = 3.0;
@@ -1008,17 +1026,37 @@ static constexpr float k_glow_opacity = 0.8f;
   self.clipsToBounds = NO;
   self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
   _key = [CALayer layer];
-  _key.backgroundColor = SKTheme.accent.CGColor;
   _key.cornerRadius = 8.0;
   _key.cornerCurve = kCACornerCurveContinuous;
   _key.borderWidth = 1.0;
-  _key.borderColor = SKTheme.accent.CGColor;
-  _key.shadowColor = SKTheme.accent.CGColor;
+  [self sk_colorKey];
+  /* -=S=- (12-08): the accent follows a light canvas (the orange): a layer's colour is fixed
+   * when set, so set again. */
+  [self registerForTraitChanges:@[ SKLightCanvasTrait.class ] withAction:@selector(sk_colorKey)];
   _key.shadowOpacity = k_glow_opacity;
   _key.shadowRadius = k_glow_radius;
   _key.shadowOffset = CGSizeZero;
   [self.layer addSublayer:_key];
+  _glass = SKMakeHighlightGlass();
+  _glass.frame = CGRectInset(self.bounds, k_glow_inset, k_glow_inset);
+  _glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+  [self addSubview:_glass];
+  [self sk_colorKey];
   return self;
+}
+- (void)sk_colorKey
+{
+  UITraitCollection *traits = self.traitCollection;
+  const CGColorRef accent = [SKTheme.accentFill resolvedColorWithTraitCollection:traits].CGColor;
+  _key.backgroundColor = accent;
+  _key.borderColor = accent;
+  _key.shadowColor = accent;
+  /* (On the dark interface the key's faint blue lies under the glass, so the glass shows the blue
+   * inside the column's own glass too, where a nested glass loses its tint.) */
+  /* (Over a light canvas too, the user 12-09: the 2D view lit as modeling, on its dark glass.) */
+  _key.shadowOpacity = 0.0f;
+  _key.borderWidth = 0.0;
+  _glass.hidden = NO;
 }
 - (void)layoutSubviews
 {
@@ -1041,10 +1079,11 @@ static void tool_lit(SKButton *b, const bool on)
                      UIAccessibilityDarkerSystemColorsEnabled();
   b.layer.cornerRadius = 10.0;
   b.layer.cornerCurve = kCACornerCurveContinuous;
-  b.backgroundColor = (on && solid) ? [SKTheme.accent colorWithAlphaComponent:0.85] :
+  b.backgroundColor = (on && solid) ? [SKTheme.highlight colorWithAlphaComponent:0.35] :
                                       UIColor.clearColor;
   b.iconTemplate = on;
-  b.iconColor = on ? UIColor.whiteColor : nil;
+  /* (On the accent: its content colour, dark on the orange over a light canvas.) */
+  b.iconColor = on ? SKTheme.accentContent : nil;
   UIView *glow = [b viewWithTag:k_tool_glow_tag];
   if (on && !solid && glow == nil) {
     glow = [[SHToolGlow alloc] initWithFrame:b.bounds];
@@ -1084,8 +1123,9 @@ static void tool_lit(SKButton *b, const bool on)
 - (UIColor *)sk_contentColor
 {
   /* (12-06, the user: "leave it white, but let's have the blue glow behind it when we extend out
-   * the toolbar palette": always white; open, the tool in use's glow behind it, #tool_lit.) */
-  return SKTheme.labelPrimary;
+   * the toolbar palette"; -=S=- 12-09, the user: "anywhere there's blue and white ... I want it
+   * to be that yellow": open, the lit glass behind it and its toolbox in the lit row's yellow.) */
+  return self.value ? SKTheme.accentContent : SKTheme.labelPrimary;
 }
 - (void)sk_updateAccessibility
 {
@@ -1101,8 +1141,229 @@ static void tool_lit(SKButton *b, const bool on)
  * 16 pt of a cut edge (11-29: on a hard line right above Undo it read as a broken button, twice
  * taken for a fault): at the bottom while rows are hidden below, at the top while rows are hidden
  * above, at neither when everything fits or the column is at that end. No chevrons. */
+/** -=S=- (interface, 12-09, the user: no scroll bar on the tool column, "like there's a light
+ * behind it where I'm scrolling, like a faint highlight that's this color, kind of orange ...
+ * a little blurry"): while a finger scrolls the column and through its deceleration, a soft light
+ * spills from behind the rims of the glass groups near the finger, falling off with distance;
+ * drawn only outside the groups (cut away over the glass: never over it or its icons). The lit
+ * row's content colour (its yellow), over a light canvas too (the user 12-09: the 2D view as
+ * modeling). In 0.15 s, out 0.3 s after the scroll ends; Reduce Motion: a fade where the scroll
+ * began, no travelling; Increase Contrast: a step stronger. A pre-blurred image per group (no
+ * live blur); no touches. Its look is the four constants below: a change is one line. */
+@interface SHToolScrollGlow : UIView
+@end
+@implementation SHToolScrollGlow
+@end
+
+/* The glow's look (the user tunes these on the iPad). */
+static constexpr float k_glow_strength = 0.55f;          /* (The light's alpha at the finger.) */
+static constexpr float k_glow_strength_contrast = 0.8f;  /* (With Increase Contrast.) */
+static constexpr CGFloat k_glow_reach = 150.0;  /* (Spread along the column: gone this far.) */
+static constexpr CGFloat k_glow_blur = 10.0;    /* (Spread out from a rim; "a little blurry".) */
+
 @implementation SHToolScrollView {
   CAGradientLayer *_fade;
+  SHToolScrollGlow *_glow;
+  CAShapeLayer *_glow_mask;
+  NSMutableArray<CALayer *> *_glow_rims;
+  CGFloat _glow_y;  /* (The finger's place along the column, in the glow's own points.) */
+  BOOL _glow_on;
+  BOOL _glow_pulse;
+}
+
+/** The glow around one rounded rect, blurred, in `color`: drawn once per colour, stretched over
+ * each group (its middle is one point that stretches; a pre-blurred image, no live blur). */
+static UIImage *tool_glow_image(UIColor *color)
+{
+  static UIImage *image = nil;
+  static UIColor *made_for = nil;
+  if (image && [made_for isEqual:color]) {
+    return image;
+  }
+  const CGFloat r = 14.0, blur = k_glow_blur, pad = blur * 2.0;
+  const CGFloat side = (pad + r) * 2.0 + 1.0;
+  UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+  format.opaque = NO;
+  UIGraphicsImageRenderer *renderer =
+      [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(side, side) format:format];
+  image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+    CGContextRef c = ctx.CGContext;
+    const CGRect shape = CGRectInset(CGRectMake(0, 0, side, side), pad, pad);
+    /* (The shape with its blurred light around it; the group's own inside is cut away by the
+     * glow's mask, so only the light past the rim shows.) */
+    CGContextSetShadowWithColor(c, CGSizeZero, blur, color.CGColor);
+    [color setFill];
+    [[UIBezierPath bezierPathWithRoundedRect:shape cornerRadius:r] fill];
+  }];
+  made_for = color;
+  return image;
+}
+
+static UIColor *tool_glow_color(UITraitCollection *traits)
+{
+  /* (Over a light canvas the same, the user 12-09: the 2D view as modeling.) */
+  return [SKTheme.menuHighlightContent resolvedColorWithTraitCollection:traits];
+}
+
+- (void)sk_ensureGlow
+{
+  UIView *below = _sk_glowBelow;
+  UIView *host = below.superview;
+  if (host == nil) {
+    return;
+  }
+  if (_glow == nil) {
+    _glow = [[SHToolScrollGlow alloc] initWithFrame:CGRectZero];
+    _glow.userInteractionEnabled = NO;
+    _glow.accessibilityIdentifier = @"tools.scroll.glow";
+    _glow.isAccessibilityElement = NO;
+    _glow.alpha = 0.0;
+    _glow.hidden = YES;
+    _glow_mask = [CAShapeLayer layer];
+    _glow_mask.fillRule = kCAFillRuleEvenOdd;
+    _glow.layer.mask = _glow_mask;
+    _glow_rims = [NSMutableArray array];
+  }
+  if (_glow.superview != host) {
+    /* (Above the column, cut away over every group: the glass under it would blur light that
+     * lay behind it into its whole face; over it, the light shows past the rims only.) */
+    [host insertSubview:_glow aboveSubview:below];
+  }
+  /* (Over the column and past it on every side, so the light that spills out of a rim is inside
+   * it.) */
+  const CGRect around = CGRectInset([self convertRect:self.bounds toView:host], -40.0, -40.0);
+  if (!CGRectEqualToRect(_glow.frame, around)) {
+    _glow.frame = around;
+  }
+}
+
+/** The rims' places and strengths now: each group (a section of the column) as seen in the
+ * scroll's bounds, lit by its distance from `_glow_y`. */
+- (void)sk_placeGlow
+{
+  [self sk_ensureGlow];
+  UIView *column = self.subviews.firstObject;
+  if (_glow == nil || ![column isKindOfClass:UIStackView.class]) {
+    return;
+  }
+  NSArray<UIView *> *groups = ((UIStackView *)column).arrangedSubviews;
+  UIImage *image = tool_glow_image(tool_glow_color(self.traitCollection));
+  const CGFloat pad = k_glow_blur * 2.0;
+  const CGFloat side = image.size.width;
+  const float strength = SKTheme.increaseContrast ? k_glow_strength_contrast : k_glow_strength;
+  const CGRect seen = [self convertRect:self.bounds toView:_glow];
+  UIBezierPath *holes = [UIBezierPath bezierPathWithRect:_glow.bounds];
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  while (_glow_rims.count < groups.count) {
+    CALayer *rim = [CALayer layer];
+    [_glow.layer addSublayer:rim];
+    [_glow_rims addObject:rim];
+  }
+  for (NSUInteger i = 0; i < _glow_rims.count; i++) {
+    CALayer *rim = _glow_rims[i];
+    UIView *g = i < groups.count ? groups[i] : nil;
+    const CGRect r = g ? [g convertRect:g.bounds toView:_glow] : CGRectNull;
+    if (g == nil || g.hidden || !CGRectIntersectsRect(r, seen)) {
+      rim.opacity = 0.0f;
+      continue;
+    }
+    const CGFloat radius = MIN(MAX(g.layer.cornerRadius, 14.0), MIN(r.size.width, r.size.height) * 0.5);
+    (void)radius; /* (The image's own corners: the groups' radius, 14.) */
+    const CGFloat d = MAX(0.0, MAX(CGRectGetMinY(r) - _glow_y, _glow_y - CGRectGetMaxY(r)));
+    const CGFloat weight = MAX(0.0, 1.0 - d / k_glow_reach);
+    rim.contents = (id)image.CGImage;
+    rim.contentsScale = image.scale;
+    const CGFloat mid = (side * 0.5) / side;
+    rim.contentsCenter = CGRectMake(mid - 0.5 / side, mid - 0.5 / side, 1.0 / side, 1.0 / side);
+    rim.frame = CGRectInset(CGRectIntersection(r, seen), -pad, -pad); /* (What shows of it.) */
+    rim.opacity = strength * float(weight * weight);
+    [holes appendPath:[UIBezierPath bezierPathWithRoundedRect:CGRectIntersection(r, seen)
+                                                  cornerRadius:radius]];
+  }
+  if (UIView *also = _sk_glowAlsoCut; also && !also.hidden && also.window) {
+    const CGRect a = [also convertRect:also.bounds toView:_glow];
+    [holes appendPath:[UIBezierPath bezierPathWithRoundedRect:a
+                                                  cornerRadius:MIN(MAX(also.layer.cornerRadius, 14.0),
+                                                                   MIN(a.size.width, a.size.height) * 0.5)]];
+  }
+  _glow_mask.frame = _glow.bounds;
+  _glow_mask.path = holes.CGPath;
+  [CATransaction commit];
+}
+
+- (void)sk_glowShow:(BOOL)show
+{
+  if (show == _glow_on) {
+    return;
+  }
+  _glow_on = show;
+  [self sk_ensureGlow];
+  if (show) {
+    _glow.hidden = NO;
+  }
+  SHToolScrollGlow *glow = _glow;
+  __weak SHToolScrollView *weak_self = self;
+  [UIView animateWithDuration:show ? 0.15 : 0.3
+                        delay:0.0
+                      options:UIViewAnimationOptionBeginFromCurrentState |
+                              UIViewAnimationOptionAllowUserInteraction
+                   animations:^{ glow.alpha = show ? 1.0 : 0.0; }
+                   completion:^(BOOL) {
+                     SHToolScrollView *me = weak_self;
+                     if (me && !me->_glow_on) {
+                       glow.hidden = YES;
+                     }
+                   }];
+}
+
+/** Still scrolling? Else the glow goes (checked a little after the last step of a scroll). */
+- (void)sk_glowSettle
+{
+  if (self.tracking || self.dragging || self.decelerating) {
+    [self performSelector:@selector(sk_glowSettle) withObject:nil afterDelay:0.1];
+    return;
+  }
+  _glow_pulse = NO;
+  [self sk_glowShow:NO];
+}
+
+/** A scroll's step: the glow follows the finger (or stays where the scroll began, with Reduce
+ * Motion) and shows while the column moves. */
+- (void)sk_glowStep
+{
+  const BOOL moving = self.tracking || self.dragging || self.decelerating;
+  if (!moving && !_glow_pulse) {
+    if (_glow_on) {
+      [self sk_placeGlow];
+    }
+    return;
+  }
+  [self sk_ensureGlow];
+  if (moving && (self.tracking || self.dragging) && !(UIAccessibilityIsReduceMotionEnabled() && _glow_on)) {
+    _glow_y = [self.panGestureRecognizer locationInView:_glow].y;
+  }
+  [self sk_placeGlow];
+  [self sk_glowShow:YES];
+  [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(sk_glowSettle) object:nil];
+  [self performSelector:@selector(sk_glowSettle) withObject:nil afterDelay:0.12];
+}
+
+- (void)sk_glowPulse
+{
+  [self sk_ensureGlow];
+  if (_glow == nil || self.contentSize.height <= self.bounds.size.height + 0.5) {
+    return;
+  }
+  /* (At the edge where more tools are.) */
+  const BOOL below = self.contentOffset.y < self.contentSize.height - self.bounds.size.height - 0.5;
+  const CGRect seen = [self convertRect:self.bounds toView:_glow];
+  _glow_y = below ? CGRectGetMaxY(seen) : CGRectGetMinY(seen);
+  _glow_pulse = YES;
+  [self sk_placeGlow];
+  [self sk_glowShow:YES];
+  [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(sk_glowSettle) object:nil];
+  [self performSelector:@selector(sk_glowSettle) withObject:nil afterDelay:0.6];
 }
 
 static constexpr CGFloat k_tool_fade = 16.0;
@@ -1111,6 +1372,7 @@ static constexpr CGFloat k_tool_fade = 16.0;
 {
   [super layoutSubviews];
   /* (A scroll moves the bounds, so this runs at every step of one.) */
+  [self sk_glowStep];
   const CGRect b = self.bounds;
   const CGFloat more = self.contentSize.height - b.size.height;
   const BOOL above = self.contentOffset.y > 0.5;
@@ -1418,6 +1680,44 @@ struct ModeTool {
   int group = 0;
   bool separator = false;
 };
+
+/** (editors, 12-07: decision 40) The Text Editor's footer as a line in its pane's bar: as
+ * Blender's `TEXT_HT_footer` says it ("File: path", with "*" and "(unsaved)" when changed; "Text:
+ * Internal" or "Text: External"); nil for another editor or no text. */
+static NSString *text_footer_detail(const ScrArea *area)
+{
+  if (area == nullptr || area->spacetype != SPACE_TEXT || area->spacedata.first() == nullptr) {
+    return nil;
+  }
+  const Text *text = reinterpret_cast<const SpaceText *>(area->spacedata.first())->text;
+  if (text == nullptr) {
+    return nil;
+  }
+  if (text->filepath && text->filepath[0]) {
+    const bool dirty = (text->flags & TXT_ISDIRTY) != 0;
+    return dirty ? [NSString stringWithFormat:@"File: *%s (unsaved)", text->filepath] :
+                   [NSString stringWithFormat:@"File: %s", text->filepath];
+  }
+  return ID_IS_LINKED(&text->id) ? @"Text: External" : @"Text: Internal";
+}
+
+/** (editors, 12-07: decision 40) The panel set that shows a drawer editor's sidebar (and tool
+ * region) natively, from the drawer's bar: the Movie Clip editor's (Track, Solve, Mask and its
+ * sidebar's tabs: the set the dock's Tool tab shows for it as the main editor); nullptr for an
+ * editor without one (its own regions stay). `frame_region_hidden` hides the same editors'
+ * regions in the drawer (`sharit_screen_frame.cc`, #frame_drawer_sidebar_native). */
+static const char *drawer_sidebar_set(const ScrArea *area)
+{
+  if (area == nullptr || !frame_drawer_sidebar_native(area->spacetype)) {
+    return nullptr;
+  }
+  switch (area->spacetype) {
+    case SPACE_CLIP:
+      return "tooltab_clip_editor";
+    default:
+      return nullptr;
+  }
+}
 
 /** The main 3D view's tools for its mode now, and that mode's name (`CTX_data_mode_string`). The
  * list is Blender's Python (as its toolbar is), asked for in the 3D view's context; one path for
@@ -1972,7 +2272,9 @@ static std::string drag_modals_running()
   _tool_scroll.delaysContentTouches = NO; /* A tap lights its button at once. */
   _tool_scroll.canCancelContentTouches = YES;
   _tool_scroll.bounces = YES;
-  _tool_scroll.showsVerticalScrollIndicator = YES; /* Apple's: shown while it scrolls. */
+  /* -=S=- (12-09, the user): no indicator; while it scrolls, the light behind the groups near the
+   * finger (#SHToolScrollGlow), and the edge's fade where more tools are. */
+  _tool_scroll.showsVerticalScrollIndicator = NO;
   _tool_scroll.showsHorizontalScrollIndicator = NO;
   _tool_scroll.alwaysBounceVertical = NO;
   _tool_scroll.translatesAutoresizingMaskIntoConstraints = NO;
@@ -2013,11 +2315,14 @@ static std::string drag_modals_running()
   UIStackView *toggle_stack = [[UIStackView alloc] initWithArrangedSubviews:@[ _tools_toggle ]];
   toggle_stack.axis = UILayoutConstraintAxisVertical;
   _tools_toggle_glass = [self sk_column:toggle_stack];
+  ((SHToolScrollView *)_tool_scroll).sk_glowAlsoCut = _tools_toggle_glass; /* (-=S=- 12-09) */
   _tools_merge = [[SHToolsMerge alloc] initWithSpacing:k_tool_section_gap];
   _tools_merge.translatesAutoresizingMaskIntoConstraints = NO;
   [_tools_merge.contentView addSubview:_tools_toggle_glass];
   [_tools_merge.contentView addSubview:tools];
   [view addSubview:_tools_merge]; /* In the view before its constraints to the view are made. */
+  /* -=S=- (12-09) The scroll's glow over the column's glass container, cut away over the groups. */
+  ((SHToolScrollView *)_tool_scroll).sk_glowBelow = _tools_merge;
   [NSLayoutConstraint activateConstraints:@[
     [_tools_merge.leadingAnchor constraintEqualToAnchor:tools.leadingAnchor],
     [_tools_merge.trailingAnchor constraintEqualToAnchor:tools.trailingAnchor],
@@ -2506,6 +2811,8 @@ static const std::string k_addon_tab = "addon:";
 
 static void set_properties_tab(const std::string &tab)
 {
+  /* (interface, with editors, 12-08) A Properties tab: no add-on's sidebar category any more. */
+  addon_sidebar_native_clear();
   enqueue_edit(nullptr, [tab](bContext *C) {
     ScrArea *area = nullptr;
     PointerRNA ptr = dock_properties_ptr(&area);
@@ -2534,6 +2841,18 @@ static void set_properties_tab(const std::string &tab)
       if (mv.area == nullptr) {
         return;
       }
+      /* (interface, with editors, 12-08) Shown natively in the dock when the layout reader reads
+       * the category whole (`sharit_panels.mm`): its tab stays selected, as any tab, and another
+       * tab gives Properties back (#set_properties_tab). */
+      if (addon_sidebar_native_show(C2, mv.area, category)) {
+        /* (Blender's sidebar open on another category: closed, not both showing.) */
+        if (!addon_sidebar_open(mv.area).empty()) {
+          editors_pick(C2, "r:sidebar");
+        }
+        return;
+      }
+      /* (A category Blender draws: no category natively in the dock meanwhile.) */
+      addon_sidebar_native_clear();
       const std::string open = addon_sidebar_open(mv.area);
       if (open == category) {
         editors_pick(C2, "r:sidebar");
@@ -2700,6 +3019,17 @@ static void set_properties_tab(const std::string &tab)
   }
   if (current_is_scene) {
     selected = NSInteger(std::find(ids.begin(), ids.end(), k_scene_group) - ids.begin());
+  }
+  /* (interface, with editors, 12-08) An add-on's category shown natively: its tab selected. */
+  if (const std::string native = addon_sidebar_native_shown(); !native.empty()) {
+    const auto it = std::find(ids.begin(), ids.end(), k_addon_tab + native);
+    if (it != ids.end()) {
+      selected = NSInteger(it - ids.begin());
+    }
+    else {
+      /* (Its add-on disabled: the category is gone, Properties' own tab again.) */
+      addon_sidebar_native_clear();
+    }
   }
   if (ids != _tab_ids) {
     _tab_ids = ids;
@@ -3283,13 +3613,16 @@ static void set_properties_tab(const std::string &tab)
     UIView *hit = [_view hitTest:CGPointMake(CGRectGetMidX(in_view), CGRectGetMidY(in_view))
                        withEvent:nil];
     const bool hittable = hit != nil && [hit isDescendantOfView:last];
-    _scroll_ok = partial && scroll.showsVerticalScrollIndicator && at_end && visible && hittable;
+    /* (-=S=- 12-09: the column's cue that it scrolls is the faded edge and the glow, no
+     * indicator.) */
+    const bool cue = !scroll.showsVerticalScrollIndicator && scroll.layer.mask != nil;
+    _scroll_ok = partial && cue && at_end && visible && hittable;
     _scroll_note = [NSString
         stringWithFormat:@"the column scrolls (%.0f pt more): at its top %.0f%% of the row at the "
-                         @"cut-off edge shows (%s), the scroll indicator is %s; %d pages reach the "
+                         @"cut-off edge shows (%s), its cue (no indicator, a faded edge) is %s; %d pages reach the "
                          @"end (%s); the last tool %s is %s and a finger on it %s",
                          more, cut_part * 100.0, partial ? "a partial row" : "NOT a partial row",
-                         scroll.showsVerticalScrollIndicator ? "on" : "OFF", pages,
+                         cue ? "there" : "MISSING", pages,
                          at_end ? "yes" : "NO", id.c_str(), visible ? "in view" : "NOT in view",
                          hittable ? "reaches it" : "does NOT reach it"];
     if (_scroll_ok && !last.selected && !id.empty() && id != active_tool) {
@@ -4079,6 +4412,27 @@ static NSString *const k_hold_hint = @"Touch and hold for options.";
                   }];
   /* (editors, 11-29, R-d) A tap on one of the bar's tabs: that editor in the drawer, as its
    * Drawer row of the Editors list. */
+  /* (editors, 12-07: decision 40) The drawer editor's sidebar, natively, from its bar. */
+  _drawer_header_bar.sidebarAction = ^(UIView *from) {
+    bContext *C2 = door::context();
+    if (C2 == nullptr) {
+      return;
+    }
+    const MainView mv2 = main_view(C2);
+    ScrArea *drawer = mv2.screen ? frame_drawer_area(mv2.screen, nullptr) : nullptr;
+    ARegion *region = drawer ? BKE_area_find_region_type(drawer, RGN_TYPE_WINDOW) : nullptr;
+    const char *set = drawer_sidebar_set(drawer);
+    if (set == nullptr || region == nullptr) {
+      return;
+    }
+    UIView *content = (__bridge_transfer UIView *)panel_popover_view_in(set, mv2.win, drawer, region);
+    if (content) {
+      [SKPopover presentContent:content
+                  preferredSize:CGSizeMake(360.0, 480.0)
+                       fromView:from
+                      onDismiss:nil];
+    }
+  };
   _drawer_header_bar.tabPicked = ^(NSString *identifier) {
     const std::string id = identifier.UTF8String ?: "";
     enqueue_edit(nullptr, [id](bContext *C2) { editors_pick(C2, id); });
@@ -4178,7 +4532,7 @@ static NSString *const k_hold_hint = @"Touch and hold for options.";
   _job_percent = [SKLabel labelWithText:@"" icon:nil];
   _job_percent.style = SKLabelStyleBody;
   _job_progress = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
-  _job_progress.progressTintColor = SKTheme.accent;
+  _job_progress.progressTintColor = SKTheme.highlight;
   _job_cancel = [SKButton buttonWithTitle:nil icon:@"PANEL_CLOSE" style:SKButtonStyleBareIcon];
   _job_cancel.accessibilityLabel = @"Stop This Job";
   _job_cancel.tooltip = @"Stop this job";
@@ -5063,7 +5417,11 @@ static NSString *const k_hold_hint = @"Touch and hold for options.";
     return;
   }
   constexpr CGFloat k_dot_radius = 15.0; /* (`SKPuck`'s dot, 30 pt.) */
-  const CGPoint at = CGPointMake(CGRectGetMaxX(undo) + k_gap + k_dot_radius, CGRectGetMidY(undo));
+  /* (With the arrows hidden, the dot in their place, the column's line.) */
+  const CGPoint at = _undo_glass.hidden ?
+                         CGPointMake(CGRectGetMidX(undo), CGRectGetMidY(undo)) :
+                         CGPointMake(CGRectGetMaxX(undo) + k_gap + k_dot_radius,
+                                     CGRectGetMidY(undo));
   if (hypot(at.x - CGRectGetMidX(_puck.visibleFrame), at.y - CGRectGetMidY(_puck.visibleFrame)) >
       0.5)
   {
@@ -5171,7 +5529,7 @@ static NSString *const k_hold_hint = @"Touch and hold for options.";
     if (_tools_flashed != _tools_mode) {
       _tools_flashed = _tools_mode;
       [_view layoutIfNeeded];
-      [_tool_scroll flashScrollIndicators];
+      [(SHToolScrollView *)_tool_scroll sk_glowPulse]; /* (-=S=- 12-09: in place of the flash.) */
     }
   }
   else if (_tools_snap.active) {
@@ -5388,6 +5746,8 @@ static constexpr CGFloat k_drawer_header_pt = 46.0;
       }
     }
     [_drawer_header_bar setTabs:tabs selected:tab_now];
+    _drawer_header_bar.sidebarShown = drawer_sidebar_set(drawer) != nullptr;
+    [_drawer_header_bar setDetail:text_footer_detail(drawer)];
     const CGRect frame = CGRectMake(rect.xmin / s, (win_h - rect.ymax - 1) / s,
                                     (BLI_rcti_size_x(&rect) + 1) / s, k_drawer_header_pt);
     if (!CGRectEqualToRect(_drawer_header_bar.frame, frame)) {
@@ -5409,6 +5769,7 @@ static constexpr CGFloat k_drawer_header_pt = 46.0;
   if (main_bar) {
     const OtherEditor e = editor_of(C, mv.screen, mv.area);
     [_main_bar setName:ns(e.name) icon:e.icon.empty() ? nil : ns(e.icon)];
+    [_main_bar setDetail:text_footer_detail(mv.area)];
     const rcti &r = mv.area->totrct;
     const CGRect frame = CGRectMake(r.xmin / s, (win_h - r.ymax - 1) / s - k_drawer_header_pt,
                                     (BLI_rcti_size_x(&r) + 1) / s, k_drawer_header_pt);
@@ -6908,6 +7269,20 @@ static void multires_action_queue(const MultiresAction action)
   /* (editors, 12-06) The puck shown or hidden by the person's choice: Preferences > the Gizmos
    * popover's "Puck" (`show_touch_puck`), kept with the preferences. */
   _puck.userHidden = (U.interface_style.flag & USER_INTERFACE_STYLE_HIDE_PUCK) != 0;
+  /* -=S=- (12-08) The Undo and Redo arrows shown or hidden by the person's choice, beside the
+   * Puck's (`show_touch_undo_redo`): hidden, their place stays the column's end (the column keeps
+   * its room, above a drawer too) and the puck's dot takes it; the taps still undo and redo. */
+  {
+    const bool undo_hidden = (U.interface_style.flag & USER_INTERFACE_STYLE_HIDE_UNDO_REDO) != 0;
+    if (_undo_glass && _undo_glass.hidden != undo_hidden) {
+      _undo_glass.hidden = undo_hidden;
+      if (_puck && _puck.collapsed && !_puck.movedByPerson) {
+        _puck_home_follows = YES; /* (Its home moves with the arrows' place, unless it's theirs.) */
+      }
+      [self sk_placeUndo];
+      [_view setNeedsLayout]; /* (The redo capsule's leading edge, beside them or not.) */
+    }
+  }
   for (const BoundControl &bc : _bound) {
     UIControl *control = bc.control;
     if (control == nil) {
@@ -8215,8 +8590,157 @@ static void status_feed(bContext *C)
 
 /** \} */
 
+/* -=S=- (12-08): the light canvas (the user: Grease Pencil's white canvas made the glass light
+ * and its white icons vanished). */
+extern "C" void GHOST_iosSetLightCanvas(bool light);
+
+static float srgb_to_linear(const float c)
+{
+  return c <= 0.04045f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f);
+}
+
+/** Relative luminance of a linear colour (Rec. 709). */
+static float linear_luminance(const float rgb[3])
+{
+  return 0.2126f * rgb[0] + 0.7152f * rgb[1] + 0.0722f * rgb[2];
+}
+
+/** A theme colour (sRGB bytes) as linear luminance. */
+static float theme_luminance(const int spacetype, const int colorid)
+{
+  const unsigned char *c = ui::theme::get_color_ptr(ui::theme::theme_get(), spacetype, colorid);
+  if (c == nullptr) {
+    return -1.0f;
+  }
+  const float rgb[3] = {srgb_to_linear(c[0] / 255.0f),
+                        srgb_to_linear(c[1] / 255.0f),
+                        srgb_to_linear(c[2] / 255.0f)};
+  return linear_luminance(rgb);
+}
+
+/** The world as the viewport draws it with the scene's world: its Background node's colour times
+ * its strength (when nothing feeds them), else the world's own colour. */
+static float world_luminance(const World *world)
+{
+  if (world == nullptr) {
+    return 0.0f;
+  }
+  float rgb[3] = {world->horr, world->horg, world->horb};
+  if (bNodeTree *ntree = world->nodetree) {
+    bNode *output = ntreeShaderOutputNode(ntree, SHD_OUTPUT_EEVEE);
+    bNodeSocket *surface = output ? output->inputs.first() : nullptr;
+    bNode *from = (surface && surface->link) ? surface->link->fromnode : nullptr;
+    if (from && from->type_legacy == SH_NODE_BACKGROUND) {
+      float strength = 1.0f;
+      bool known = true;
+      for (bNodeSocket &sock : from->inputs) {
+        if (STREQ(sock.identifier, "Color")) {
+          if (sock.link) {
+            known = false;
+          }
+          else {
+            const float *value = static_cast<bNodeSocketValueRGBA *>(sock.default_value)->value;
+            rgb[0] = value[0];
+            rgb[1] = value[1];
+            rgb[2] = value[2];
+          }
+        }
+        else if (STREQ(sock.identifier, "Strength")) {
+          if (sock.link) {
+            known = false;
+          }
+          else {
+            strength = static_cast<bNodeSocketValueFloat *>(sock.default_value)->value;
+          }
+        }
+      }
+      if (!known) {
+        return 0.0f; /* (A texture or a sky: not taken as light.) */
+      }
+      rgb[0] *= strength;
+      rgb[1] *= strength;
+      rgb[2] *= strength;
+    }
+  }
+  return linear_luminance(rgb);
+}
+
+/**
+ * What the main editor draws behind the floating controls, as linear luminance (-1: unknown).
+ * The 3D view as Blender's drawing decides it: with the scene's world in Material Preview or
+ * Rendered, the world (Grease Pencil's 2D Animation template: Material Preview, the scene's
+ * world, 0.95 white); a studio light's world is not taken as light; in Solid and Wireframe the
+ * background the shading names (the theme's, its gradient's two colours averaged; the world's
+ * colour; the viewport's own colour). Any other editor: its theme background.
+ */
+static float main_canvas_luminance(const bScreen *screen, const Scene *scene)
+{
+  ScrArea *area = screen ? frame_main_area(screen) : nullptr;
+  if (area == nullptr) {
+    return -1.0f;
+  }
+  if (area->spacetype != SPACE_VIEW3D) {
+    return theme_luminance(area->spacetype, TH_BACK);
+  }
+  const View3D *v3d = reinterpret_cast<const View3D *>(area->spacedata.first());
+  if (v3d == nullptr) {
+    return -1.0f;
+  }
+  if (v3d->shading.type == OB_MATERIAL || v3d->shading.type == OB_RENDER) {
+    return V3D_USES_SCENE_WORLD(v3d) ? world_luminance(scene ? scene->world : nullptr) : 0.0f;
+  }
+  switch (v3d->shading.background_type) {
+    case V3D_SHADING_BACKGROUND_WORLD:
+      if (const World *world = scene ? scene->world : nullptr) {
+        const float rgb[3] = {world->horr, world->horg, world->horb};
+        return linear_luminance(rgb);
+      }
+      return 0.0f;
+    case V3D_SHADING_BACKGROUND_VIEWPORT:
+      return linear_luminance(v3d->shading.background_color);
+    default: {
+      const unsigned char *type = ui::theme::get_color_ptr(
+          ui::theme::theme_get(), SPACE_VIEW3D, TH_BACKGROUND_TYPE);
+      const float back = theme_luminance(SPACE_VIEW3D, TH_BACK);
+      if (type && type[0] != TH_BACKGROUND_SINGLE_COLOR) {
+        return 0.5f * (back + theme_luminance(SPACE_VIEW3D, TH_BACK_GRAD));
+      }
+      return back;
+    }
+  }
+}
+
+/** The light canvas, decided with a margin so it never flickers: on at 0.40 linear (about
+ * 170 of 255 grey on screen), off under 0.30. */
+static void light_canvas_tick(bContext *C)
+{
+  static bool light = false;
+  wmWindowManager *wm = CTX_wm_manager(C);
+  wmWindow *win = wm ? wm->windows.first() : nullptr;
+  if (win == nullptr) {
+    return;
+  }
+  const float lum = main_canvas_luminance(WM_window_get_active_screen(win),
+                                          WM_window_get_active_scene(win));
+  if (lum < 0.0f) {
+    return;
+  }
+  const bool now = light ? lum >= 0.30f : lum >= 0.40f;
+  if (now == light) {
+    return;
+  }
+  light = now;
+  trace("touch: the canvas behind the controls is %s (luminance %.2f)", now ? "light" : "dark",
+        lum);
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [SKTheme setLightCanvas:now];
+    GHOST_iosSetLightCanvas(now);
+  });
+}
+
 void touch_layout_tick(bContext *C)
 {
+  light_canvas_tick(C);
   status_feed(C);
   view_text_tick();
   if (wmWindowManager *frames_wm = CTX_wm_manager(C)) {

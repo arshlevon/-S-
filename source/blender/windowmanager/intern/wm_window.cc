@@ -2586,6 +2586,7 @@ static int wm_ghost_touch_region_flags(GHOST_IWindow *ghost_window, int32_t x, i
  * barrel says Ignore (`GHOST_WindowIOS.mm`). */
 extern "C" bool GHOST_iosPieSystemActive();
 extern "C" bool GHOST_iosPencilSettingIgnored(int gesture);
+extern "C" bool GHOST_iosPencilSeen();
 
 /**
  * SHARiT's input table (F4): what a gesture at a GHOST position becomes. The window's gesture
@@ -2630,8 +2631,11 @@ static int wm_ghost_ios_input_action(GHOST_IWindow *ghost_window,
   const int running = ELEM(gesture, GHOST_kIOSGestureTwoFingerDrag, GHOST_kIOSGesturePinch) ?
                           ED_sharit_running_tool_two_fingers(win) :
                           int(WM_IOS_RUNNING_NONE);
+  /* A finger's hold: whether an Apple Pencil is in use (where a click paints, the hold is then
+   * a resting hand's). */
+  const bool pencil_seen = gesture == GHOST_kIOSGestureHold && GHOST_iosPencilSeen();
   return WM_ios_input_action(
-      pointer, gesture, kind, state, native_style, pie_on, setting_ignore, running);
+      pointer, gesture, kind, state, native_style, pie_on, setting_ignore, running, pencil_seen);
 }
 
 /** Where Blender's cursor is, for a drag that moves it by its own travel. */

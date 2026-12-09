@@ -89,6 +89,13 @@ typedef NS_ENUM(NSInteger, SKGlassShape) {
  * row's content, 6 pt in from the card's edges; the lit row's label and icon take
  * #SKTheme menuHighlightContent. `SKOverlayList` (the menus) uses it, so the two stay one. */
 FOUNDATION_EXTERN SKGlassView *SKMakeLitRowGlass(void);
+/** -=S=- (12-09, the user: "copy the exact code, whatever is highlighting that object, and use
+ * that ... the new way we highlight"): the lit menu row's glass as any highlight (a slider's
+ * bar, the selected tab, a list's active row, the selected segment): tinted with #SKTheme
+ * accentFill (on the dark interface the lit row's own blue at #SKLitRowTintAlpha; over a light
+ * canvas the quieted orange), interactive, not touchable. Content on it: #SKTheme
+ * accentContent. Lay it behind the content. */
+FOUNDATION_EXTERN SKGlassView *SKMakeHighlightGlass(void);
 /** 0.26: the highest alpha at which the accent label keeps 4.5 to 1 on the glass
  * (`test_menu_submenus.py` measures it). */
 FOUNDATION_EXTERN const CGFloat SKLitRowTintAlpha;

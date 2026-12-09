@@ -119,6 +119,10 @@ enum class RowKind {
    * Multicam's Cut To, four to a row): `buttons` holds them, each with its own `when` and
    * `enabled`; `columns` keeps Blender's column count when fewer show (the rest left empty). */
   Buttons,
+  /** (editors, 12-09) A label with its icon and Blender's icon-only toggles at its end, as the
+   * layout reader reads a label followed on its line by only those (the 3D view's Selectability
+   * & Visibility: a type's pointer and eye): `text`, `icon`, the toggles in `trailing`. */
+  IconToggles,
 };
 
 /** A button drawn after the row's control, in the decorator column's place (Blender draws the
@@ -143,6 +147,11 @@ struct TrailingDesc {
    * `icon_off`. */
   std::string op;
   std::vector<std::pair<std::string, std::string>> op_props;
+  /* (editors, 12-09) An icon toggles row's toggle (#RowKind::IconToggles): shown on while the
+   * value is off (`invert_checkbox`), and dimmed (still answering) while the boolean `active`
+   * names is off ("not <prop>": while it is on), as Blender's `rowsub.active`. */
+  bool invert = false;
+  std::string active;
 };
 
 /** A list row (`template_list` and its column of buttons, as Blender's list panels draw them):

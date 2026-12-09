@@ -14,7 +14,10 @@ test the bench looks at the screen the test left, as the native views list it
   HIG "Layout"). The touch area is what the control's own `pointInside` answers (the dump's "hs",
   measured for controls under 44 pt: the kit widens them to `SKTheme.minimumHitSize`), else its
   frame. The system's own controls with their own touch areas (UISwitch, UISlider, UIStepper,
-  UIPageControl) are left out. (Not seen: a superview that clips touches outside its bounds.)
+  UIPageControl) are left out, and so are UIKit's private ones (a class starting with "_UI",
+  editors 12-09: the navigation bar's title control, 28 x 28, the text field's clear button,
+  42 x 42), which SHARiT neither makes nor sizes. (Not seen: a superview that clips touches
+  outside its bounds.)
 - **cut**: text that doesn't fit: a one-line label narrower than its text, or a label whose line
   limit ends before its text does (the dump's `cut`). Not an editable text field (the master,
   12-07: a field scrolls its text while it is edited, and a resting field truncating its text is
@@ -44,6 +47,8 @@ RULES = ("overlap", "small", "cut", "broken word", "blender-drawn", "content")
 # Ledger entries that are the editor's content (see "content" above).
 CONTENT = ("NODE_EDITOR/WINDOW ",)
 SYSTEM_SIZED = {"UISwitch", "UISlider", "UIStepper", "UIPageControl"}
+# UIKit's private controls (editors, 12-09): out of "small" only.
+SYSTEM_PRIVATE = "_UI"
 MIN_TARGET = 44.0
 OVERLAP_SLACK = 1.0
 
@@ -98,7 +103,7 @@ def findings(views):
             if w > OVERLAP_SLACK and h > OVERLAP_SLACK:
                 out.add(("overlap", " / ".join(sorted((_name(a), _name(b))))))
     for v in controls:
-        if v.get("c") in SYSTEM_SIZED:
+        if v.get("c") in SYSTEM_SIZED or v.get("c", "").startswith(SYSTEM_PRIVATE):
             continue
         # The area a touch reaches it by (the dump's "hs", from the control's own pointInside:
         # the kit widens small controls to 44 pt), else its frame.

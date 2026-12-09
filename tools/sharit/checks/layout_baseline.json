@@ -100,26 +100,20 @@
  "canvas_touches_anim.fingers_and_pencil_in_the_timeline_canvas": {
   "small": 1
  },
- "canvas_touches_clip.fingers_and_pencil_in_the_clip_canvas": {
-  "blender-drawn": 2
- },
- "canvas_touches_clip.fingers_in_the_clip_mask_canvas": {
-  "blender-drawn": 2
- },
  "canvas_touches_seq.a_tap_and_a_double_tap_on_a_strip_are_blenders_clicks": {
-  "blender-drawn": 2
+  "blender-drawn": 1
  },
  "canvas_touches_seq.blade_cuts_with_the_pencil_and_a_finger_moves_the_view": {
-  "blender-drawn": 2
+  "blender-drawn": 1
  },
  "canvas_touches_seq.fingers_and_pencil_in_the_sequencer_preview": {
-  "blender-drawn": 2
+  "blender-drawn": 1
  },
  "canvas_touches_seq.fingers_and_pencil_in_the_sequencer_timeline": {
-  "blender-drawn": 2
+  "blender-drawn": 1
  },
  "canvas_touches_seq.the_sequencer_channels_are_a_list": {
-  "blender-drawn": 2
+  "blender-drawn": 1
  },
  "drawer_headers.animation_dope_sheet_keeps_blenders_header": {
   "blender-drawn": 3,
@@ -154,6 +148,12 @@
  },
  "drawer_headers.uv_editing_uv_editor_has_its_header_in_the_bar": {
   "blender-drawn": 2
+ },
+ "drawer_regions.the_sequencers_tools_and_playback_are_native": {
+  "cut": 1
+ },
+ "drawer_regions.the_text_editors_file_line_is_in_its_bar": {
+  "blender-drawn": 1
  },
  "drawer_tabs.a_drag_from_a_tab_resizes_the_drawer_and_switches_nothing": {
   "blender-drawn": 3
@@ -672,9 +672,6 @@
  },
  "sound.a_speaker_added_and_given_a_sound_by_touch_plays_in_the_scene": {
   "cut": 1
- },
- "sound.display_waveform_set_by_touch_draws_the_strips_waveform": {
-  "blender-drawn": 2
  },
  "sound.play_audio_off_mutes_all_sound": {
   "cut": 1

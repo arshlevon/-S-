@@ -825,6 +825,9 @@ enum eUserDef_InterfaceStyle_Flag : char {
   /** Touch: the puck (Shift, Alt, Ctrl and the Quick Menu, lower left) hidden by choice. Zero,
    * the default, shows it. */
   USER_INTERFACE_STYLE_HIDE_PUCK = (1 << 0),
+  /** -=S=- (12-08): Touch's Undo and Redo arrows (lower left) hidden by choice: the two- and
+   * three-finger taps still undo and redo. Zero, the default, shows them. */
+  USER_INTERFACE_STYLE_HIDE_UNDO_REDO = (1 << 1),
 };
 
 /** Which interface the app shows (iOS). */

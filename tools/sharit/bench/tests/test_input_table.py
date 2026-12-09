@@ -323,6 +323,23 @@ def test_row_finger_hold(b):
     assert [v for v in b.views() if v.cls in b.POPUP_CLASSES], "no context menu opened"
 
 
+def test_row_finger_hold_view3d_paint_pencil(b):
+    """Where a click paints, once an Apple Pencil has touched in this run of the app a finger
+    held still is a resting hand: no left press (it would paint), only the right press on lift
+    (the context menu). The whole of it, with a stroke judged by what it leaves, is in
+    `test_gpencil_strokes.py`."""
+    _sculpt(b)
+    p = _free_point(b)
+    b.pencil_tap(p)
+    time.sleep(2.0)  # (For 1.5 s after the Pencil lifts a resting hand is not even the menu.)
+    _record(b)
+    _clear(b)
+    b.long_press(p, ms=900)
+    kinds = _kinds(_events(b, settle=0.8))
+    assert "RIGHTMOUSE/PRESS" in kinds, kinds
+    assert not [k for k in kinds if k.startswith("LEFTMOUSE")], kinds
+
+
 # ---------------------------------------------------------------------------- one-finger drags
 
 def _drag_orbits(b):

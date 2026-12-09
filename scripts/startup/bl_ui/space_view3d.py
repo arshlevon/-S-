@@ -7144,6 +7144,7 @@ class VIEW3D_PT_gizmo_display(Panel):
             col = layout.column()
             col.label(text="Touch")
             col.prop(prefs_view, "show_touch_puck", text="Puck")
+            col.prop(prefs_view, "show_touch_undo_redo", text="Undo and Redo")
 
         layout.separator()
 

@@ -27,10 +27,11 @@ static const CGFloat k_thumb_share = 0.42;
 static CALayer *lit_layer()
 {
   CALayer *l = [CALayer layer];
-  l.backgroundColor = SKTheme.accent.CGColor;
-  l.borderColor = SKTheme.accent.CGColor;
+  UITraitCollection *traits = UITraitCollection.currentTraitCollection;
+  l.backgroundColor = [SKTheme.accentFill resolvedColorWithTraitCollection:traits].CGColor;
+  l.borderColor = [SKTheme.highlight resolvedColorWithTraitCollection:traits].CGColor;
   l.borderWidth = 1.0;
-  l.shadowColor = SKTheme.accent.CGColor;
+  l.shadowColor = [SKTheme.highlight resolvedColorWithTraitCollection:traits].CGColor;
   l.shadowOpacity = 0.8f;
   l.shadowRadius = 6.0;
   l.shadowOffset = CGSizeZero;
@@ -331,7 +332,7 @@ static void set_lit(CALayer *l, const BOOL lit)
 {
   const BOOL lit = self.lit;
   set_lit(_fill, lit);
-  _label.textColor = lit ? UIColor.whiteColor : SKTheme.labelPrimary;
+  _label.textColor = lit ? SKTheme.accentContent : SKTheme.labelPrimary;
   self.accessibilityValue = _held ? NSLocalizedString(@"Held", nil) : nil;
 }
 

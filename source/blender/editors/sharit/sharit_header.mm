@@ -178,6 +178,7 @@ struct SHHeaderItem {
   NSArray<SKButton *> *layers = nil; /* image_layers: slot, layer, pass */
   SKLabel *label = nil;              /* label */
   SKNumberField *number = nil;       /* number */
+  UISearchTextField *text = nil;     /* text */
 };
 
 static constexpr CGFloat k_item = 38.0;
@@ -358,6 +359,26 @@ static PointerRNA row_data(const Roots &roots, const PanelSetDesc &desc, const S
       set_enum(C, b, value);
     }
     finish_edit(C, b, -1);
+  }];
+}
+
+/** A text item's string (each keystroke, then its end: one edit, as Blender's field). */
+- (void)sk_setText:(const std::string &)path section:(int)s value:(const std::string &)value finish:(BOOL)finish
+{
+  std::shared_ptr<const PanelSetDesc> desc = _desc;
+  [self sk_edit:[desc, s, path, value, finish](bContext *C) {
+    const Roots roots = roots_from_context(C);
+    const PointerRNA data = row_data(roots, *desc, desc->sections[s]);
+    const Binding b = resolve_property(roots, data, path, -1);
+    if (!b.valid() || RNA_property_type(b.prop) != PROP_STRING) {
+      return;
+    }
+    if (get_string(b) != value) {
+      set_string(C, b, value);
+    }
+    if (finish) {
+      finish_edit(C, b, -1);
+    }
   }];
 }
 
@@ -927,6 +948,34 @@ static void image_layer_set(bContext *C, const int which, const int value)
     item.number = field;
     return field;
   }
+  if (kind == "text") {
+    /* A text field for any string property: `prop` its path (from the section's data), `text`
+     * its placeholder and spoken name ("Search" without one). The system's search field, 44 pt
+     * tall (Apple's least touch target), written as it is typed, as Blender's filter fields are;
+     * one edit when typing ends. (The Asset Browser's `params.filter_search`; editors' channel
+     * search.) */
+    UISearchTextField *field = [[UISearchTextField alloc] init];
+    field.placeholder = ns(rd.text.empty() ? "Search" : rd.text);
+    field.accessibilityLabel = field.placeholder;
+    field.returnKeyType = UIReturnKeySearch;
+    field.autocorrectionType = UITextAutocorrectionTypeNo;
+    field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    field.spellCheckingType = UITextSpellCheckingTypeNo;
+    __weak UISearchTextField *weak_field = field;
+    [field addAction:[UIAction actionWithHandler:^(UIAction *) {
+             [weak_self sk_setText:path section:s value:std::string(weak_field.text.UTF8String ?: "") finish:NO];
+           }]
+        forControlEvents:UIControlEventEditingChanged];
+    [field addAction:[UIAction actionWithHandler:^(UIAction *) {
+             [weak_self sk_setText:path section:s value:std::string(weak_field.text.UTF8String ?: "") finish:YES];
+           }]
+        forControlEvents:UIControlEventEditingDidEnd];
+    [field addAction:[UIAction actionWithHandler:^(UIAction *) { [weak_field resignFirstResponder]; }]
+        forControlEvents:UIControlEventEditingDidEndOnExit];
+    fix_size(field, 160.0, 44.0);
+    item.text = field;
+    return field;
+  }
   if (kind == "label") {
     /* Text Blender's header writes itself (the clip editor's "Solve error: 0.52 px"): `text`,
      * with `{}` or Python's `{:.2f}` standing for the value of `prop`. */
@@ -1161,6 +1210,23 @@ static void refresh_toggle(bContext *C,
     set_dim(field, active, enabled && editable);
     return YES;
   }
+  if (kind == "text") {
+    const Binding b = resolve_property(roots, data, rd.prop, -1);
+    if (!b.valid() || RNA_property_type(b.prop) != PROP_STRING) {
+      set_dim(item.view, false, false);
+      return YES;
+    }
+    UISearchTextField *field = item.text;
+    if (!field.isEditing) {
+      NSString *value = ns(get_string(b));
+      if (![field.text isEqualToString:value]) {
+        field.text = value;
+      }
+    }
+    const bool editable = RNA_property_editable(const_cast<PointerRNA *>(&b.ptr), b.prop);
+    set_dim(field, active, enabled && editable);
+    return YES;
+  }
   if (kind == "segments") {
     int i = 0;
     for (SKToggleButton *t in item.segments) {
@@ -1369,6 +1435,9 @@ static void refresh_toggle(bContext *C,
     else if (item.number) {
       state = [NSString stringWithFormat:@"%g", item.number.value];
     }
+    else if (item.text) {
+      state = item.text.text ?: @"";
+    }
     const CGRect f = [item.view convertRect:item.view.bounds toView:nil];
     [out appendFormat:@"[item] %s/%d %s %s '%@' at %.0f,%.0f %.0fx%.0f%s\n",
                       sd.id.c_str(),
@@ -1399,6 +1468,9 @@ static void refresh_toggle(bContext *C,
     }
     if (item.number) {
       return item.number;
+    }
+    if (item.text) {
+      return item.text;
     }
     if (parts.count > 2) {
       if ([parts[2] isEqualToString:@"chevron"]) {

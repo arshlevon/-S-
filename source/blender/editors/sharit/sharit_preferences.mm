@@ -815,6 +815,40 @@ bool preferences_sheet_show()
   return true;
 }
 
+bool preferences_sheet_show_current()
+{
+  /* -=S=- (12-08, with audio): the operators that open Blender's Preferences at a section (View
+   * Details, a package's details, Online Extensions) set `active_section` and then asked for
+   * Blender's window, which in Touch came over the native sheet. They ask here first. Decided
+   * now (Blender's section, the sheet's room); the views on the next run-loop turn, outside the
+   * operator running in Blender's loop. */
+  std::string id;
+  for (const PrefsSection &s : sections_now()) {
+    if (s.value == int(U.space_data.section_active)) {
+      id = s.identifier;
+    }
+  }
+  if (id.empty() || !section_native(id)) {
+    return false;
+  }
+  UIWindowScene *scene = blender_window().windowScene;
+  if (g_window == nil && (scene == nil || scene.activationState == UISceneActivationStateBackground))
+  {
+    return false;
+  }
+  NSString *section = @(id.c_str());
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (g_window != nil) {
+      /* (Up: switched to the section, its rows made anew, so a search set just before shows.) */
+      [sheet_controller() sk_showSection:section];
+    }
+    else {
+      preferences_sheet_show();
+    }
+  });
+  return true;
+}
+
 bool preferences_sheet_showing()
 {
   return g_window != nil;

@@ -31,9 +31,10 @@ namespace blender::ed::sharit {
 
 namespace {
 
-/** The last answer, and what it was read for. */
+/** The last answer, and what it was read for: the editor's type and its panel types (no pointer
+ * to the editor is kept; another main editor of the same type within half a second reads the
+ * same list, which only the polls could change). */
 struct Cache {
-  const ScrArea *area = nullptr;
   short spacetype = 0;
   int paneltypes = -1;
   double at = -1.0;
@@ -56,12 +57,11 @@ std::vector<std::string> addon_sidebar_categories(bContext *C, ScrArea *area)
   }
   const int paneltypes = BLI_listbase_count(&art->paneltypes);
   const double now = BLI_time_now_seconds();
-  if (g_cache.area == area && g_cache.spacetype == area->spacetype &&
+  if (g_cache.spacetype == area->spacetype &&
       g_cache.paneltypes == paneltypes && now - g_cache.at < 0.5)
   {
     return g_cache.categories;
   }
-  g_cache.area = area;
   g_cache.spacetype = area->spacetype;
   g_cache.paneltypes = paneltypes;
   g_cache.at = now;

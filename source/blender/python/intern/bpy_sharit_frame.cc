@@ -86,6 +86,66 @@ static PyObject *sharit_frame_bench(PyObject * /*self*/, PyObject *arg)
   Py_RETURN_NONE;
 }
 
+extern "C" void GHOST_iosLatencyProbe(bool on, char *r_text, int size);
+
+namespace draw {
+void DRW_cache_grease_pencil_stroke_split_debug(const bool *enable, int r_builds[3]);
+}
+
+PyDoc_STRVAR(sharit_frame_gpencil_stroke_split_doc,
+             R"(.. function:: gpencil_stroke_split(on=None)
+
+   While the Grease Pencil draw tool's stroke grows, the buffers of everything else are kept and
+   only the stroke's own are built for each sample. Given a bool, turns that on or off (off: the
+   whole object's buffers for each sample, as Blender does).
+
+   :return: How many times each was built since the app started: the whole object's buffers,
+      the kept ones, the stroke's own.
+   :rtype: tuple[int, int, int]
+)");
+static PyObject *sharit_frame_gpencil_stroke_split(PyObject * /*self*/, PyObject *args)
+{
+  PyObject *on = Py_None;
+  if (!PyArg_ParseTuple(args, "|O:gpencil_stroke_split", &on)) {
+    return nullptr;
+  }
+  int builds[3] = {0, 0, 0};
+  if (on == Py_None) {
+    draw::DRW_cache_grease_pencil_stroke_split_debug(nullptr, builds);
+  }
+  else {
+    const bool enable = PyObject_IsTrue(on) == 1;
+    draw::DRW_cache_grease_pencil_stroke_split_debug(&enable, builds);
+  }
+  return Py_BuildValue("(iii)", builds[0], builds[1], builds[2]);
+}
+
+PyDoc_STRVAR(sharit_frame_latency_doc,
+             ".. function:: latency(on)\n"
+             "\n"
+             "   Measure the Apple Pencil's way to the screen, in any build. ``True`` starts;\n"
+             "   ``False`` ends and returns what was measured since: from a Pencil sample to the\n"
+             "   frame showing it (p50, p95, max, count), and its parts: the sample to UIKit's\n"
+             "   delivery, delivery to the step that used it (a sculpt dab, a Grease Pencil\n"
+             "   point), the step to its frame handed over (the redraw), handed over to the\n"
+             "   screen (the present).\n"
+             "\n"
+             "   :rtype: str or None\n");
+static PyObject *sharit_frame_latency(PyObject * /*self*/, PyObject *arg)
+{
+  const int on = PyObject_IsTrue(arg);
+  if (on == -1) {
+    return nullptr;
+  }
+  if (on) {
+    GHOST_iosLatencyProbe(true, nullptr, 0);
+    Py_RETURN_NONE;
+  }
+  char text[1024] = "";
+  GHOST_iosLatencyProbe(false, text, sizeof(text));
+  return PyUnicode_FromString(text);
+}
+
 PyDoc_STRVAR(sharit_frame_finish_doc,
              ".. function:: finish()\n"
              "\n"
@@ -718,8 +778,33 @@ static PyObject *sharit_frame_apple_pay_answer(PyObject * /*self*/, PyObject * /
 }  // namespace blender
 namespace blender::ed::sharit {
 std::string popups_dev_key_probe(const std::string &op);
+/* A weak stand-in: this binding and interface's sheet function (`sharit_preferences.mm`, which
+ * replaces it when linked) may land in either order; until then the binding answers False and the
+ * callers open Blender's window as before. */
+__attribute__((weak)) bool preferences_sheet_show_current()
+{
+  return false;
+}
 }
 namespace blender {
+
+/* -=S=- (audio, 12-08, with interface): the operators that show Preferences at a section or an
+ * add-on (`preferences.addon_show`, `extensions.package_asset_library_show`,
+ * `extensions.userpref_show_package`, `extensions.userpref_show_online`) opened Blender's own
+ * Preferences window over the native sheet, as `screen.userpref_show` does; through
+ * `sharit_addons.preferences_show_native` they show the native sheet at Blender's current section
+ * instead (`preferences_sheet_show_current`, `sharit_preferences.mm`). */
+PyDoc_STRVAR(sharit_frame_preferences_show_doc,
+             ".. function:: preferences_show()\n"
+             "\n"
+             "   The native Preferences sheet at Blender's current section "
+             "(``Preferences.active_section``): shown, or switched to it when it is up. False "
+             "when that section isn't native or the sheet can't show (the caller then opens "
+             "Blender's own Preferences, as before). Run from Blender's main loop.\n");
+static PyObject *sharit_frame_preferences_show(PyObject * /*self*/, PyObject * /*args*/)
+{
+  return PyBool_FromLong(ed::sharit::preferences_sheet_show_current());
+}
 
 PyDoc_STRVAR(sharit_frame_popups_key_probe_doc,
              ".. function:: popups_key_probe(op)\n"
@@ -737,6 +822,7 @@ static PyObject *sharit_frame_popups_key_probe(PyObject * /*self*/, PyObject *ar
 
 static PyMethodDef sharit_frame_methods[] = {
     {"popups_key_probe", sharit_frame_popups_key_probe, METH_O, sharit_frame_popups_key_probe_doc},
+    {"preferences_show", sharit_frame_preferences_show, METH_NOARGS, sharit_frame_preferences_show_doc},
 #  ifdef WITH_SHARIT_APPLE_PAY_BENCH
     {"apple_pay_stand_in", sharit_frame_apple_pay_stand_in, METH_VARARGS, sharit_frame_apple_pay_stand_in_doc},
     {"apple_pay_request", sharit_frame_apple_pay_request, METH_O, sharit_frame_apple_pay_request_doc},
@@ -773,6 +859,11 @@ static PyMethodDef sharit_frame_methods[] = {
     {"image_pass_set", sharit_frame_image_pass_set, METH_VARARGS, sharit_frame_image_pass_set_doc},
     {"canvas_layout", sharit_frame_canvas_layout, METH_O, sharit_frame_canvas_layout_doc},
     {"bench", sharit_frame_bench, METH_O, sharit_frame_bench_doc},
+    {"latency", sharit_frame_latency, METH_O, sharit_frame_latency_doc},
+    {"gpencil_stroke_split",
+     sharit_frame_gpencil_stroke_split,
+     METH_VARARGS,
+     sharit_frame_gpencil_stroke_split_doc},
     {"input_begin", sharit_frame_input_begin, METH_NOARGS, sharit_frame_input_begin_doc},
     {"finish", sharit_frame_finish, METH_NOARGS, sharit_frame_finish_doc},
     {nullptr, nullptr, 0, nullptr},

@@ -61,6 +61,11 @@ void frame_blender_region_set(int regiontype, bool show);
 /** A described header (`sharit_header.mm`) stands in for the main editor's own header (an
  * editor other than a 3D view): its header region is hidden while this is on. */
 void frame_main_header_native_set(bool native);
+/** (editors, 12-09) Whether `area`'s header is described and native just now: the main editor's
+ * (#frame_main_header_native_set) or the drawer's editor's (#frame_set_drawer_header's
+ * `native_header`). Its native header then holds what Blender draws elsewhere in the editor (the
+ * animation editors' channel search). */
+bool frame_area_header_native(const bScreen *screen, const ScrArea *area);
 /** A modal operator's header text (`ED_area_status_text`: transform's "D: 0.5 | ...", stitch,
  * rip) for an area whose header Blender hides in Touch: kept here for the native header to show
  * (null clears it). */
@@ -171,6 +176,10 @@ void frame_shelf_metrics_set(float bar_pt, float row_pt, float pad_pt);
 void frame_drawer_workspace(const char *name);
 /** The drawer's editor on `screen` (shown or not), with its run-time rectangle while open. */
 ScrArea *frame_drawer_area(const bScreen *screen, rcti *r_rect);
+/** (editors, 12-07: decision 40) The editors whose sidebar and tool region show natively from
+ * the drawer's bar (a popover of their described panels): in the drawer their own regions are
+ * hidden. The Movie Clip editor. */
+bool frame_drawer_sidebar_native(int spacetype);
 /** Picks the drawer's editor, or the editor that fills the window (null: back to the largest
  * 3D view). Kept until the workspace changes; nothing is saved. */
 void frame_drawer_area_set(const ScrArea *area);

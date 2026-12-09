@@ -3135,6 +3135,7 @@ static const char *const k_popover_gizmos = R"JSON(
         {"separator": true},
         {"label": "Touch"},
         {"prop": "preferences.view.show_touch_puck", "text": "Puck"},
+        {"prop": "preferences.view.show_touch_undo_redo", "text": "Undo and Redo"},
         {"separator": true},
         {"label": "Object Gizmos", "active": "show_gizmo and show_gizmo_context"},
         {"prop": "scene.transform_orientation_slots[1].type", "text": "-", "active": "show_gizmo and show_gizmo_context"},

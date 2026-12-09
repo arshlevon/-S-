@@ -51,6 +51,11 @@ class VIEW3D_PT_sharit_test(bpy.types.Panel):
         col = self.layout.column()
         col.scale_y = 4.0
         col.operator("sharit_test.bump", text="Bump")
+        # (interface, with editors, 12-08) The panel holds a popover, which the layout reader
+        # declines, so this category stays Blender's sidebar: the fallback this test is about.
+        # A category the reader reads whole shows natively in the dock instead:
+        # test_addon_sidebar_native.py. (At the panel's end: Bump stays at its top.)
+        self.layout.popover("VIEW3D_PT_shading")
 
 
 def register():
@@ -125,6 +130,10 @@ def test_an_add_ons_sidebar_category_is_a_dock_button_that_opens_blenders_sideba
 
         # The tap: Blender's sidebar on the add-on's category.
         b.tap(tab, settle=0.6)
+        # (interface, with editors, 12-08) Not read natively into the dock (its popover): read
+        # natively, its Bump would be a native button in the dock.
+        assert not b.find(text="Bump", cls="SKButton"), \
+            "the category was read natively into the dock, not left to Blender's sidebar"
         b.wait_until(lambda: b.py(SIDEBAR)[:2] == [True, CATEGORY], timeout=6.0,
                      what="Blender's sidebar shown on %r" % CATEGORY)
         time.sleep(0.5)

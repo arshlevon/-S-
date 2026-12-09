@@ -37,7 +37,7 @@ the Apple Pencil:
 - **Sculpting on the GPU** with Metal, multiresolution included.
 - **Desktop** style is still there: Blender's own interface, as on a computer.
 
-The name is the orange S mark; written as text it is `-=S=-` (said "S").
+The name is the S mark (the rounded S in yellow, #FFB02B); written as text it is `-=S=-` (said "S").
 
 ## What's different from Blender, and what's next
 
@@ -52,20 +52,26 @@ This is an early public beta. Expect rough edges: some editors are only partly c
 and it can crash. **Save often**, and please [report what you find](https://github.com/arshlevon/-S-/issues/new):
 your iPad model, iPadOS version, what you did, and what happened.
 
-The current release is **beta 1.02**, on [TestFlight](https://testflight.apple.com/join/xrTsUMHr)
-and as `S-beta-1.02.ipa`. What's new in it is in the
-[release notes](https://github.com/arshlevon/-S-/releases/tag/beta-1.02).
+The current release is **beta 1.03**, on [TestFlight](https://testflight.apple.com/join/xrTsUMHr)
+(build 5.3.0 (5)) and as `S-beta-1.03.ipa`. What's new in it is in the
+[release notes](https://github.com/arshlevon/-S-/releases/tag/beta-1.03).
 
-**Add-ons work in this beta.** Install them from Preferences > Get Extensions or from a `.zip`:
+**New in this beta:** a hardware keyboard's shortcuts reach Blender, a mouse or trackpad click
+works as a tap, a fix for the freeze after the welcome screen on iPadOS 26, and Grease Pencil
+drawing that ignores a resting hand and keeps up on a full canvas.
+
+**Add-ons work.** Install them from Preferences > Get Extensions or from a `.zip`:
 see **[Add-ons and extensions](doc/ipad/ADDONS.md)**.
 
 Known issues:
 
-- Add-on panels still look like Blender inside Touch.
+- An add-on's panels show as native controls where -=S=- can read them whole; the others still
+  look like Blender inside Touch.
 - Add-ons with compiled code for desktop systems, or that start another program, cannot run on
   iPadOS.
 - Cycles' OpenImageDenoise denoising isn't in the TestFlight build yet.
-- A hardware keyboard reaches text fields only; full keyboard and mouse support comes later.
+- A mouse or trackpad clicks and drags as a finger does; right and middle buttons and scrolling
+  come later.
 - Xbox, PlayStation and other controllers are supported but not yet tested on every model.
 
 ## Install
@@ -74,7 +80,7 @@ Known issues:
 app, then open **[https://testflight.apple.com/join/xrTsUMHr](https://testflight.apple.com/join/xrTsUMHr)** and tap **Accept** and **Install**. No computer and no
 Developer Mode are needed, and new builds arrive through TestFlight.
 
-**Sideloading (alternative).** Download `S-beta-1.02.ipa` from the
+**Sideloading (alternative).** Download `S-beta-1.03.ipa` from the
 [latest release](https://github.com/arshlevon/-S-/releases/latest) and sideload it with your own
 Apple ID, using **AltStore**, **SideStore** or **Sideloadly**.
 

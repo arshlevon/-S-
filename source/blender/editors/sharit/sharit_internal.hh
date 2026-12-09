@@ -264,6 +264,18 @@ bool settings_sheet_showing();
 /** Touch's native Preferences (`sharit_preferences.mm`, -=S=- 12-06): false when it can't show
  * now (then Blender's own opens). */
 bool preferences_sheet_show();
+/** The native sheet at Blender's current section (`U.space_data.section_active`): shown there,
+ * or, already up, switched to it (its rows made anew). False when that section isn't native or
+ * the sheet can't show: the caller opens Blender's own window, as before. */
+bool preferences_sheet_show_current();
+/** An add-on's sidebar category (Blender's N panel) shown natively in the dock: true when the
+ * layout reader reads every panel of it whole (`sharit_panels.mm`), false otherwise (nothing
+ * changes: editors' dock tab opens Blender's sidebar). The main editor is the frame's. */
+bool addon_sidebar_native_show(bContext *C, ScrArea *main_area, const std::string &category);
+/** The category the dock shows natively now ("" none). */
+std::string addon_sidebar_native_shown();
+/** The dock back to Properties' own tab. */
+void addon_sidebar_native_clear();
 bool preferences_sheet_showing();
 void preferences_sheet_close();
 /** -=S=- (12-07, Preferences > Add-ons): one add-on's own Preferences (drawn by the add-on's

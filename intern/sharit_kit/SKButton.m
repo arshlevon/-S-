@@ -92,6 +92,9 @@ static const CGFloat k_release_slop = 24.0;
                                          selector:@selector(sk_traitsDidChange)
                                              name:UIAccessibilityReduceMotionStatusDidChangeNotification
                                            object:nil];
+  /* -=S=- (12-08): the accent and the content on it follow a light canvas. */
+  [self registerForTraitChanges:@[ SKLightCanvasTrait.class ]
+                     withAction:@selector(sk_updateAppearance)];
   [self sk_traitsDidChange];
   return self;
 }
@@ -415,10 +418,10 @@ static const CGFloat k_release_slop = 24.0;
       return tint;
     }
     if ([self sk_isMixed] && [self sk_isToggle]) {
-      return [SKTheme.accent colorWithAlphaComponent:0.4];
+      return [SKTheme.highlight colorWithAlphaComponent:0.4];
     }
     if ([self sk_tintOn]) {
-      return self.highlighted ? [SKTheme.accent colorWithAlphaComponent:0.8] : SKTheme.accent;
+      return self.highlighted ? [SKTheme.highlight colorWithAlphaComponent:0.4] : SKTheme.accentFill;
     }
     return self.highlighted ? SKTheme.fieldFillActive : SKTheme.fieldFill;
   }
@@ -433,13 +436,16 @@ static const CGFloat k_release_slop = 24.0;
   UIColor *tint = self.stateTint;
   switch (_style) {
     case SKButtonStyleProminent:
-      return UIColor.whiteColor;
+      return SKTheme.accentContent;
     case SKButtonStyleLink:
       return SKTheme.accent;
     case SKButtonStyleField: {
       UIColor *fill = [self sk_fieldFill];
-      if (tint || [self sk_tintOn]) {
+      if (tint) {
         return SKTextColorOnColor(fill);
+      }
+      if ([self sk_tintOn]) {
+        return SKTheme.accentContent;
       }
       return SKTheme.labelPrimary;
     }
@@ -447,7 +453,7 @@ static const CGFloat k_release_slop = 24.0;
       if (tint) {
         return SKTextColorOnColor(tint);
       }
-      return [self sk_tintOn] ? UIColor.whiteColor : SKTheme.labelPrimary;
+      return [self sk_tintOn] ? SKTheme.accentContent : SKTheme.labelPrimary;
     case SKButtonStyleBareIcon:
       /* Emboss None-or-status: a bare icon still shows the property state by its color. */
       if (tint) {
@@ -475,14 +481,14 @@ static const CGFloat k_release_slop = 24.0;
   switch (_style) {
     case SKButtonStyleGlass:
       _glass.hidden = NO;
-      _glass.tint = tint ?: ([self sk_tintOn]  ? SKTheme.accent :
-                             [self sk_isMixed] ? [SKTheme.accent colorWithAlphaComponent:0.4] :
+      _glass.tint = tint ?: ([self sk_tintOn]  ? SKTheme.accentFill :
+                             [self sk_isMixed] ? [SKTheme.highlight colorWithAlphaComponent:0.4] :
                                                  nil);
       _glass.shape = SKGlassShapeCapsule;
       break;
     case SKButtonStyleProminent:
       _glass.hidden = NO;
-      _glass.tint = SKTheme.accent;
+      _glass.tint = SKTheme.accentFill;
       _glass.shape = SKGlassShapeCapsule;
       break;
     case SKButtonStyleBareIcon:

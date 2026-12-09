@@ -6,10 +6,10 @@ interface built from native iPadOS controls, made for fingers and the Apple Penc
 needed to run well on an iPad's Metal GPU.
 
 This page lists what -=S=- changes compared with desktop Blender 5.3, what works differently or
-isn't available yet, and what is planned. Items marked *(new in beta 1.02)* arrived with beta
-1.02, the build on [TestFlight](https://testflight.apple.com/join/xrTsUMHr) and in the
-[latest release](https://github.com/arshlevon/-S-/releases/latest); *(new in beta 1.01)* marks
-the release before it.
+isn't available yet, and what is planned. Items marked *(new in beta 1.03)* arrived with beta
+1.03, the build on [TestFlight](https://testflight.apple.com/join/xrTsUMHr) and in the
+[latest release](https://github.com/arshlevon/-S-/releases/latest); *(new in beta 1.02)* and
+*(new in beta 1.01)* mark the releases before it.
 
 ## Running on the iPad
 
@@ -24,7 +24,15 @@ the release before it.
   extensions.blender.org in Preferences > Get Extensions, or from a `.zip` or `.py` with
   Preferences > Add-ons > Install from Disk. numpy is included. An add-on's panels are reached
   from an Add-ons section at the end of a Properties tab and from buttons in the dock. See
-  **[Add-ons and extensions](ADDONS.md)**. *(new in beta 1.02)*
+  **[Add-ons and extensions](ADDONS.md)**. *(new in beta 1.02)* The panels, popovers and popups
+  of an add-on that -=S=- can read whole show as native controls, and a `.zip` or `.py` opened
+  with -=S=- from the Files app, or dropped on it, installs after a question.
+  *(new in beta 1.03)*
+- **A hardware keyboard.** A connected keyboard's keys reach Blender in both interface styles:
+  its shortcuts work in every editor, the number pad and key repeat included, and Command works
+  as on a Mac. In Touch a shortcut opens the native control a tap would open (Shift-A the native
+  Add menu, for example). A text field, a menu or a sheet keeps the keys while it is open.
+  *(new in beta 1.03)*
 - **Layouts stay intact.** Touch shows a workspace its own way (see below), but your file's own
   layout is kept: open it in the Desktop style, or on a computer, and it is as you left it.
 - **Cycles warms up in the background.** The first Cycles render after an install needs its Metal
@@ -65,6 +73,10 @@ Every launch starts in Touch *(new in beta 1.01)*; switch styles in Preferences 
   *(new in beta 1.01)*
 - **Extrude by dragging.** With an Extrude tool active and Tweak chosen as the select tool, a drag
   on a face selects it and extrudes it in one move. *(new in beta 1.01)*
+- **A resting hand is ignored while you draw.** The Pencil has its own touch handling: a palm on
+  the screen no longer blocks a stroke, joins it or leaves marks of its own. Fingers can paint
+  until a Pencil is used; after that they navigate, and a finger held on the canvas opens the
+  context menu. *(new in beta 1.03)*
 
 ### Controls
 
@@ -78,10 +90,21 @@ Every launch starts in Touch *(new in beta 1.01)*; switch styles in Preferences 
   Delete sits at the end of a card's Options menu, and Undo brings it back.
 - **The tool column folds away.** The toolbar folds into one Tools button (it starts folded) and
   unfolds when you tap it; the tool in use is lit in blue. Undo and Redo sit below it and move out
-  of a drawer's way. *(new in beta 1.01)*
+  of a drawer's way. *(new in beta 1.01)* While you scroll the column a soft glow follows your
+  finger; there is no scroll bar. *(new in beta 1.03)*
+- **Undo and Redo can be hidden.** An **Undo and Redo** switch under Puck in the Gizmos popover
+  hides the two arrows; the choice is saved. A two-finger tap still undoes and a three-finger tap
+  redoes. *(new in beta 1.03)*
+- **One look for what is lit.** The Tools button, the tool in use, a chosen tab, segment or list
+  row, and the Radius and Strength bars are lit with the same quiet blue glass, with their icon
+  or text in yellow. The 2D Animation workspace keeps the dark glass over its light canvas. A
+  submenu's arrow points to the side the submenu opens on. *(new in beta 1.03)*
 - **Header buttons: tap to toggle, hold for options.** Snap, Proportional Editing, Gizmos and
   Overlays turn on and off with a tap and show their options when held. Transform Orientation
   and Pivot Point show a list with Blender's names and icons. *(new in beta 1.01)*
+- **Selectability & Visibility.** The 3D view's visibility popover has one row for each object
+  type: its icon and name, a pointer for whether it can be selected and an eye for whether it
+  shows. *(new in beta 1.03)*
 - **Native Preferences.** Preferences open as a native sheet, and every section is native
   *(new in beta 1.01)*, Asset Libraries, Add-ons and Get Extensions included *(new in beta 1.02)*.
 - **A clean start.** New files open without the navigation gizmo, the view's text, the 3D cursor
@@ -117,6 +140,11 @@ Every launch starts in Touch *(new in beta 1.01)*; switch styles in Preferences 
 - **Editors by touch.** The Image and UV editors, Timeline, Dope Sheet, Graph Editor, NLA, node
   editors, Sequencer and Movie Clip editor take touch input; their content is Blender's own
   drawing inside the native frame. Markers can be worked by touch in the frame strip.
+- **Animation channels.** The Dope Sheet, Graph Editor and NLA have a native search field for
+  channels, with Invert. A long press on a channel or a Grease Pencil layer selects it and opens
+  its menu. *(new in beta 1.03)*
+- **Native headers in the drawer.** The File Browser, Asset Browser and Spreadsheet have native
+  headers there, as the other editors do. *(new in beta 1.03)*
 - **Geometry Nodes.** An Add sheet, a node tool strip, and values set on a node by touch.
 - **Menu Search** is in the Edit menu.
 
@@ -153,6 +181,13 @@ Every launch starts in Touch *(new in beta 1.01)*; switch styles in Preferences 
   the full symmetry options, and Subdivision opens Multiresolution: level, Subdivide, Rebuild
   Subdivisions, Delete Higher and Delete Lower. *(new in beta 1.01)*
 - **Native brush picker** with catalogs and search.
+- **Grease Pencil keeps up.** Drawing no longer falls behind the Pencil as a canvas fills with
+  strokes. *(new in beta 1.03)*
+- **The color wheel follows your finger.** A drag that begins on a color wheel or its value
+  bar changes the color, with a finger or the Pencil, and no longer scrolls the panel; a drag
+  that begins beside them still scrolls. *(new in beta 1.03)*
+- **A new S mark.** The app's icon, the splash and the app menu show the rounded S in yellow.
+  *(new in beta 1.03)*
 
 ## Files, sound and exchange
 
@@ -169,22 +204,23 @@ Every launch starts in Touch *(new in beta 1.01)*; switch styles in Preferences 
 
 ## Works differently or not available yet
 
-- **Keyboard and mouse.** A hardware keyboard types into text fields only; Blender's shortcuts
-  don't reach it yet. A mouse or trackpad moves the pointer but doesn't yet click or scroll in
-  Blender. Touch is the way in for now.
-- **Some screens still look like Blender.** A few menus, popovers and dialogs, the 3D view's
-  sidebar, tooltips, an add-on's panels, and the headers or sidebars of some editors placed in the
-  drawer can still appear in Blender's own style inside Touch.
+- **Mouse and trackpad.** A click is a tap and a drag is a one-finger drag
+  *(new in beta 1.03)*. Right and middle buttons and scrolling with a wheel or two fingers don't
+  reach Blender yet.
+- **Some screens still look like Blender.** A few menus and dialogs, the 3D view's sidebar,
+  tooltips, the add-on panels -=S=- can't read whole, and the sidebars of some editors placed in
+  the drawer can still appear in Blender's own style inside Touch.
 - **Add-ons with compiled code.** An add-on that brings compiled libraries for Windows, macOS or
   Linux, or that starts another program, cannot run: iPadOS only runs code that is part of the app.
-- **The Keymap section of Preferences** is hidden in Touch until keyboard shortcuts work.
+- **The Keymap section of Preferences** is not in Touch's Preferences yet; Blender's own
+  Preferences, in the Desktop style, have it.
 - **Landscape first.** Touch is laid out for landscape; portrait is not supported yet.
 - **One window.** Blender's extra windows don't become separate iPadOS windows yet.
 - **Not available on the iPad:** OSL shaders in Cycles (iPadOS doesn't allow the code generation
   they need; Cycles works without them), Hydra render delegates, VR (OpenXR), 3D mice, and
   complex text shaping for scripts that need it (right-to-left text, for example).
-- **Meshes first.** Touch has been checked most thoroughly on meshes; curves, armatures, Grease
-  Pencil and the other object types haven't had the same pass by touch yet.
+- **Meshes first.** Touch has been checked most thoroughly on meshes. Grease Pencil drawing had
+  a first pass in beta 1.03; curves, armatures and the other object types haven't had theirs yet.
 - **Rough edges.** This is a beta: some editors are only partly converted to touch, and it can
   crash. Save often.
 
@@ -194,9 +230,9 @@ Planned or in progress, **not done yet**. No dates and no promises: plans change
 what matters.
 
 ### Touch interface
-- **Nothing Blender-styled in Touch:** the remaining menus, popovers, dialogs, the 3D view's
-  sidebar (as a dock tab), every editor's header in the drawer, and an add-on's panels, all as
-  native controls.
+- **Nothing Blender-styled in Touch:** the remaining menus and dialogs, the 3D view's sidebar
+  (as a dock tab), and the add-on panels that aren't read yet, all as native controls.
+- **Playback and keying controls for the animation editors,** as a native bar.
 - **A new home for Menu Search.**
 - **Tool handles sized for a finger and the Pencil,** checked tool by tool.
 - **Every non-mesh object type made easy by touch,** and Geometry Nodes made easier still.
@@ -204,7 +240,7 @@ what matters.
 - **Keyboard hints** shown only while a hardware keyboard is attached.
 
 ### Input and windows
-- **Hardware keyboard and mouse** passed straight to Blender's own keymap, then a native Keymap
+- **Mouse and trackpad in full:** right and middle buttons and scrolling. Then a native Keymap
   section in Preferences.
 - **Multiple windows:** each Blender window as its own iPadOS window.
 - **Portrait orientation.**

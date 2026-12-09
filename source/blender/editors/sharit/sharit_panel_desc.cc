@@ -706,6 +706,21 @@ RowDesc parse_row(const DictionaryValue &dict, StringRef where, std::vector<std:
     row.value_from = str_or(dict, "from");
     row.text = str_or(dict, "text");
   }
+  else if (const ArrayValue *toggles = dict.lookup_array("toggles")) {
+    /* (editors, 12-09) A label with its icon toggles at its end (#RowKind::IconToggles). */
+    row.kind = RowKind::IconToggles;
+    row.text = str_or(dict, "label");
+    for (const std::shared_ptr<Value> &t : toggles->elements()) {
+      if (const DictionaryValue *td = t->as_dictionary_value()) {
+        TrailingDesc desc = toggle_desc(*td);
+        desc.icon_on = str_or(*td, "icon");
+        desc.icon_off = str_or(*td, "icon_off", desc.icon_on);
+        desc.invert = bool_or(*td, "invert");
+        desc.active = str_or(*td, "active");
+        row.trailing.push_back(std::move(desc));
+      }
+    }
+  }
   else if (dict.lookup("label")) {
     row.kind = RowKind::Label;
     row.text = str_or(dict, "label");
@@ -793,7 +808,7 @@ RowDesc parse_row(const DictionaryValue &dict, StringRef where, std::vector<std:
       }
     }
   }
-  if (row.kind != RowKind::Label) {
+  if (row.kind != RowKind::Label && row.kind != RowKind::IconToggles) { /* (editors, 12-09) */
     row.text = str_or(dict, "text");
   }
   row.index = int_or(dict, "index", -1);
