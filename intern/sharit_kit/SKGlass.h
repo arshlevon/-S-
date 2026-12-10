@@ -34,7 +34,18 @@ typedef NS_ENUM(NSInteger, SKGlassShape) {
   /** Corners concentric with the container's, never under `minimumCornerRadius`. */
   SKGlassShapeConcentric = 1,
   SKGlassShapeCircle = 2,
+  /** -=S=- (12-09, the user: "more squared off and just kind of with rounded corners", not
+   * "really circle round"): a fixed #SKSectionCornerRadius, continuous corners. The tool column's
+   * sections and every glass group of Touch's chrome (bars' groups, capsules over the 3D view). */
+  SKGlassShapeSection = 3,
+  /** A fixed radius of exactly #minimumCornerRadius, continuous corners: what is lit inside a
+   * #SKGlassShapeSection group, concentric with it (#SKButton sets it). */
+  SKGlassShapeFixed = 4,
 };
+
+/** -=S=- (12-09) The one corner radius of Touch's glass groups (#SKGlassShapeSection): the tool
+ * column's sections' as they drew before (concentric, 15 pt at least). */
+FOUNDATION_EXTERN const CGFloat SKSectionCornerRadius;
 
 /**
  * A glass surface. Put content in `contentView`. Follows Reduce Transparency and Increase
@@ -47,6 +58,9 @@ typedef NS_ENUM(NSInteger, SKGlassShape) {
 @property(nonatomic, readonly) SKGlassStyle style;
 @property(nonatomic) SKGlassShape shape;
 @property(nonatomic) CGFloat minimumCornerRadius; /* Default 12. */
+/** The radius its corners are drawn with now (the system's `effectiveRadiusForCorner:` on iPadOS
+ * 26, the layer's before): what the bench reads. */
+@property(nonatomic, readonly) CGFloat effectiveCornerRadius;
 /** Interactive glass (responds to touch with the system's highlight); for buttons. */
 @property(nonatomic, getter=isInteractive) BOOL interactive;
 /** Optional tint (a selected or "on" state). */

@@ -30,9 +30,10 @@ test the bench looks at the screen the test left, as the native views list it
   in front at one of nine points over it or at one of its buttons), or a popup or menu of
   Blender's open. Named "EDITOR/REGION (ui|region)" or "popup:<block>". The 3D view's main region
   is the scene and is left out (`Bench.blender_drawn`, `sharit_dev_bench.mm`).
-- **content** (the master, 12-07): Blender's drawing that is the editor's content, as the 3D
-  view's scene is: the Node Editor's canvas (its nodes' buttons), listed apart and not counted in
-  decision 40's number.
+- **content** (the master, 12-07; 12-10): Blender's drawing that is the editor's content, as the
+  3D view's scene is: the Node Editor's canvas (its nodes' buttons), the Spreadsheet's table, the
+  Python Console, the Text Editor's text and the File Browser's list, listed apart and not counted
+  in decision 40's number.
 
 A finding is named by its rule and the views' names (id, label or text, and class), not by
 frames, so the same fault in two runs is the same finding. The check reports and never fails a
@@ -45,7 +46,11 @@ import os
 
 RULES = ("overlap", "small", "cut", "broken word", "blender-drawn", "content")
 # Ledger entries that are the editor's content (see "content" above).
-CONTENT = ("NODE_EDITOR/WINDOW ",)
+# The editor's own document, as the 3D view's scene is (the master, 12-07 and 12-10): the Node
+# Editor's canvas, the Spreadsheet's table, the Python Console, the Text Editor's text and the File
+# Browser's list, the Info log (12-10). Listed apart, not counted in decision 40's number.
+CONTENT = ("NODE_EDITOR/WINDOW ", "SPREADSHEET/WINDOW ", "CONSOLE/WINDOW ", "TEXT_EDITOR/WINDOW ",
+           "FILE_BROWSER/WINDOW ", "INFO/WINDOW ")
 SYSTEM_SIZED = {"UISwitch", "UISlider", "UIStepper", "UIPageControl"}
 # UIKit's private controls (editors, 12-09): out of "small" only.
 SYSTEM_PRIVATE = "_UI"
@@ -81,7 +86,9 @@ def _ancestors(views):
 
 def _text_field(v):
     """An editable text field (UIKit's or the kit's), by its class."""
-    return v.get("c", "").endswith("TextField") or v.get("c") in ("UITextView", "SKKitTextView")
+    # (-=S=- 12-10: and the headers' `SHHeaderSearchField`, a `UISearchTextField`.)
+    return v.get("c", "").endswith(("TextField", "SearchField")) or \
+        v.get("c") in ("UITextView", "SKKitTextView")
 
 
 def findings(views):

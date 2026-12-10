@@ -2161,6 +2161,10 @@ static bool ghost_ios_window_turn_due(const double now)
     perf_append([NSString stringWithFormat:@"launch: first frame drawn %.2f s after the process "
                                            @"started",
                                            perf_since_process_start()]);
+    /* -=S=- (sculpt, 12-09): said once, for work that is to begin only when the app is on the
+     * screen (the GPU sculpting kernels' compile, `sculpt_gpu_warm.hh`). */
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"SharitFirstFrameDrawn"
+                                                        object:nil];
   }
   perf_set_rate(g_perf.legacy || frame_end - g_perf.last_activity < 1.0);
   /* F7 step 4: stop when nothing happens and Blender has nothing to do. */
@@ -2806,11 +2810,15 @@ static void hang_watchdog_start()
 
 /** \} */
 
+static void touch_pad_click_listen();
+
 GHOST_TSuccess GHOST_SystemIOS::init()
 {
   GHOST_TSuccess success = GHOST_System::init();
   if (success) {
     hang_watchdog_start();
+    /* (-=S=- sculpt, 12-09) The on-screen stick's tap, see #GHOST_iosTouchPadClick. */
+    touch_pad_click_listen();
 
 #ifdef WITH_INPUT_NDOF
     m_ndofManager = new GHOST_NDOFManagerCocoa(*this);
@@ -3715,6 +3723,57 @@ extern "C" void GHOST_iosTouchPadSet(const int on, const float x, const float y,
   }
 }
 
+/* (-=S=- sculpt, 12-09, the user: "if you tap the analog stick it should bring up the pie menus
+ * like when use a gamepad") A tap on the on-screen stick is the controller's stick click: the
+ * left thumbstick button is held in the state merged below for #k_touch_pad_click_seconds,
+ * counted from the first read after the tap (several readers read this state, each at its own
+ * pace; each finds its own press in it, as it does a controller's). So the tap does what the
+ * click does where the click is handled (`pollGamepad`, `GHOST_NativeUIIOS.mm`: the mode's pie,
+ * a pick in an open pie, the running tool committed) and nothing of its own. The kit tells of
+ * the tap with a notification (`SKPuckControls.h`; named here by its text, GHOST does not
+ * include the kit). Main thread. */
+static bool g_touch_pad_click_asked = false;
+static double g_touch_pad_click_until = 0.0;
+static constexpr double k_touch_pad_click_seconds = 0.12;
+
+extern "C" void GHOST_iosTouchPadClick()
+{
+  g_touch_pad_click_asked = true;
+  GHOST_iosPerfWake();
+}
+
+static bool touch_pad_click_held()
+{
+  const double now = CACurrentMediaTime();
+  if (g_touch_pad_click_asked) {
+    g_touch_pad_click_asked = false;
+    g_touch_pad_click_until = now + k_touch_pad_click_seconds;
+    /* (The readers are awake until the click is let go, and see that too.) */
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                 int64_t((k_touch_pad_click_seconds + 0.02) * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+                     GHOST_iosPerfWake();
+                   });
+  }
+  return now < g_touch_pad_click_until;
+}
+
+static void touch_pad_click_listen()
+{
+  static bool listening = false;
+  if (listening) {
+    return;
+  }
+  listening = true;
+  [NSNotificationCenter.defaultCenter
+      addObserverForName:@"SKPuckControlsStickTappedNotification"
+                  object:nil
+                   queue:nil
+              usingBlock:^(NSNotification *) {
+                GHOST_iosTouchPadClick();
+              }];
+}
+
 static bool read_gamepad_state(GHOST_GamepadState &r_state);
 
 /**
@@ -3758,7 +3817,8 @@ bool GHOST_ISystem::getGamepadState(GHOST_GamepadState &r_state)
   if (connected) {
     mirror_right_side(r_state);
   }
-  if (!g_touch_pad_on) {
+  const bool click = touch_pad_click_held();
+  if (!g_touch_pad_on && !click) {
     return connected;
   }
   if (!connected) {
@@ -3776,6 +3836,9 @@ bool GHOST_ISystem::getGamepadState(GHOST_GamepadState &r_state)
   }
   if (g_touch_pad_l2) {
     r_state.left_trigger = 1.0f;
+  }
+  if (click) {
+    r_state.buttons |= uint32_t(GHOST_kGamepadButtonLeftStick);
   }
   return true;
 }

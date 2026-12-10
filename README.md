@@ -52,13 +52,13 @@ This is an early public beta. Expect rough edges: some editors are only partly c
 and it can crash. **Save often**, and please [report what you find](https://github.com/arshlevon/-S-/issues/new):
 your iPad model, iPadOS version, what you did, and what happened.
 
-The current release is **beta 1.03**, on [TestFlight](https://testflight.apple.com/join/xrTsUMHr)
-(build 5.3.0 (5)) and as `S-beta-1.03.ipa`. What's new in it is in the
-[release notes](https://github.com/arshlevon/-S-/releases/tag/beta-1.03).
+The current release is **beta 1.04**, on [TestFlight](https://testflight.apple.com/join/xrTsUMHr)
+(build 5.3.0 (6)) and as `S-beta-1.04.ipa`. What's new in it is in the
+[release notes](https://github.com/arshlevon/-S-/releases/tag/beta-1.04).
 
-**New in this beta:** a hardware keyboard's shortcuts reach Blender, a mouse or trackpad click
-works as a tap, a fix for the freeze after the welcome screen on iPadOS 26, and Grease Pencil
-drawing that ignores a resting hand and keeps up on a full canvas.
+**New in this beta:** pull-down menus open with a tap again, a Startup Interface preference that
+starts the app in Touch or in Desktop, Touch and Pencil modes, an axis puck while you move, rotate
+or scale, and Grease Pencil drawing about 4 times faster in Material Preview on a plain world.
 
 **Add-ons work.** Install them from Preferences > Get Extensions or from a `.zip`:
 see **[Add-ons and extensions](doc/ipad/ADDONS.md)**.
@@ -73,6 +73,8 @@ Known issues:
 - A mouse or trackpad clicks and drags as a finger does; right and middle buttons and scrolling
   come later.
 - Xbox, PlayStation and other controllers are supported but not yet tested on every model.
+- In the node editors, a tap on a control inside a node opens the node's settings panel, where you
+  change it; a tap straight on the control comes later.
 
 ## Install
 
@@ -80,7 +82,7 @@ Known issues:
 app, then open **[https://testflight.apple.com/join/xrTsUMHr](https://testflight.apple.com/join/xrTsUMHr)** and tap **Accept** and **Install**. No computer and no
 Developer Mode are needed, and new builds arrive through TestFlight.
 
-**Sideloading (alternative).** Download `S-beta-1.03.ipa` from the
+**Sideloading (alternative).** Download `S-beta-1.04.ipa` from the
 [latest release](https://github.com/arshlevon/-S-/releases/latest) and sideload it with your own
 Apple ID, using **AltStore**, **SideStore** or **Sideloadly**.
 

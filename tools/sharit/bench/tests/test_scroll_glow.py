@@ -7,14 +7,17 @@
 while a finger drags the column; the glow (`tools.scroll.glow`, `SHToolScrollGlow` in
 `sharit_touch_layout.mm`) shows during the drag, lights the rims near the finger in the theme's
 colour (the lit row's yellow, over a light canvas too: the user, 12-09, the 2D view as modeling) and is gone
-after; the tools' touch areas are what they were. Pictures during a drag in Sculpt Mode and in
-Grease Pencil's Edit Mode over the light canvas (Draw Mode's column fits the bench's screen).
+after; the tools' touch areas are what they were. Pictures during a drag in Sculpt Mode, on the dark
+viewport and inside the 2D template over its white canvas.
 
-The bench answers one request at a time (a picture asked during a drag comes after the finger
-lifts): a flick, then the views and the picture at once, while the column still decelerates."""
+The finger drags and then rests on the column before it lifts. The picture is taken while it
+rests (Blender's loop serves pictures while a touch script plays), and the app's frame recorder
+samples every frame of the drag for the glow and the indicator. Nothing depends on how long the
+column coasts after a lift (12-09: a flick's coast was too short on a loaded Mac)."""
 
 import os
 import sys
+import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -59,22 +62,31 @@ def _drag_and_look(b, name, warm):
         "the column does not scroll here: %r" % (column.get("scroll"),))
     before = _tools(b, column)
     x = sx + sw / 2
-    p0, p1 = (x, sy + sh * 0.75), (x, sy + sh * 0.45)
+    p0, p1 = (x, sy + sh * 0.8), (x, sy + sh * 0.3)
+    at = p1[1]  # (where the finger rests: the light is there)
     quiet = b.picture("scroll_glow_%s_still" % name)
-    at = sy + sh * 0.15   # (where the flick ends: the light is there)
     rim_still = _rim(b, quiet, column, at)
-    # (The bench answers one request at a time: a picture asked during a drag comes after the
-    # finger lifts. So a flick, and the picture at once, while the column decelerates.)
-    b.drag((x, sy + sh * 0.92), (x, sy + sh * 0.08), ms=70, end_hold_ms=0, settle=0.0)
-    views = b.views()
-    bars = [v for v in views if "ScrollIndicator" in v.cls and v.visible[2] > 0]
-    glow = [v for v in b.find(ident=GLOW)]
-    anyglow = [(v.cls, v.frame, v.visible) for v in b.find(ident=GLOW, shown=False)]
-    moving = (_column(b).get("scroll"),)
+    # (The finger drags, then rests on the column 3.4 s before it lifts. The touch script and
+    # the view list share the app's request loop, so the views come after the lift; the picture
+    # is served from Blender's loop and comes while the finger rests, and the frame recorder
+    # samples every frame of the drag: neither depends on how long the column coasts.)
+    b.record_start([GLOW, "_UIScrollViewScrollIndicator"], ms=4200)
+    done = []
+    finger = threading.Thread(target=lambda: done.append(
+        b.drag(p0, p1, ms=500, end_hold_ms=3400, settle=0.0)))
+    finger.start()
+    time.sleep(1.0)
     pic = b.picture("scroll_glow_%s_drag" % name)
+    finger.join(timeout=15.0)
+    assert done, "the drag did not finish"
+    frames = b.record_result()
     rim_drag = _rim(b, pic, _column(b), at)
-    assert not bars, "an indicator shows during the drag: %r" % ([v.cls for v in bars],)
-    assert glow, "no glow shows during the drag (%r; column %r)" % (anyglow, moving)
+    lit = [ms for ms, views in frames if any(v.get("id") == GLOW for v in views)]
+    bars = [(ms, v["c"]) for ms, views in frames for v in views
+            if "ScrollIndicator" in v["c"] and v["f"][2] > 0 and v["f"][3] > 0]
+    assert not bars, "an indicator shows during the drag: %r" % (bars[:5],)
+    assert lit and min(lit) < 1000, "no glow shows during the drag (frames: %r)" % (
+        [(ms, [v.get("id") or v["c"] for v in views]) for ms, views in frames][:12],)
     assert warm(rim_still, rim_drag), "the rims near the finger are not lit in the theme's colour: " \
         "still %r, dragging %r" % (rim_still, rim_drag)
     b.wait_until(lambda: not b.find(ident=GLOW), timeout=4.0, what="the glow gone after the drag")

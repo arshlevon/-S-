@@ -295,7 +295,7 @@ static void open_in_blender(const std::string &id)
                                           target:self
                                           action:@selector(sk_save)];
   UIBarButtonItem *more = [[UIBarButtonItem alloc]
-      initWithImage:[UIImage systemImageNamed:@"ellipsis.circle"]
+      initWithImage:[UIImage systemImageNamed:SKMoreSymbol]
                menu:[self sk_saveLoadMenu]];
   more.accessibilityLabel = @"Save & Load";
   done.accessibilityIdentifier = @"prefs.done";

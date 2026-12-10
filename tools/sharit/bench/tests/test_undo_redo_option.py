@@ -10,8 +10,10 @@ that option right by where we hide the puck").
 "Undo and Redo" is the row after "Puck" in the Gizmos popover (a hold on the 3D view row's Show
 Gizmo): Blender's preference `show_touch_undo_redo` (`rna_userdef.cc`, `UserDef.interface_style`
 `USER_INTERFACE_STYLE_HIDE_UNDO_REDO`), kept with the preferences as the Puck's is; on by default.
-Hidden, the arrows' place stays the tool column's end; the puck's dot, whose home is beside them,
-takes their place (unless the person moved it). Two- and three-finger taps still undo and redo."""
+Hidden, the tool column runs on to the screen's bottom (12-09, `test_tool_column_full_height.py`)
+and the puck's dot, whose home is beside the arrows, rests there still: the standard gap right of
+the column, at their height (unless the person moved it). Two- and three-finger taps still undo
+and redo."""
 
 import os
 import sys
@@ -54,8 +56,13 @@ def test_the_undo_and_redo_option_hides_and_shows_the_arrows_and_is_kept(b):
     try:
         b.wait_until(lambda: len(_arrows(b)) == 2, timeout=8.0, what="Undo and Redo shown")
         assert b.py(PREF) is True, "the option is off to begin with"
-        undo = next(v for v in _arrows(b) if v.text == "Undo")
-        line_x = undo.center[0]
+        column = b.one(cls="SHToolScrollView").frame
+        window = b.one(cls="SHTouchLayoutView")["f"]
+        # (The dot's home at the bottom left, -=S=- 12-09 decision 44: the standard gap right of
+        # the column and above the window's bottom, 15 pt radius; the same with the arrows or
+        # without them.)
+        home_x = column[0] + column[2] + 10.0 + 15.0
+        line_y = window[1] + window[3] - 10.0 - 15.0
         b.py("bpy.context.preferences.is_dirty = False")
         b.tap(_row(b), settle=0.6)
         b.wait_until(lambda: b.py(PREF) is False, what="show_touch_undo_redo off")
@@ -63,13 +70,15 @@ def test_the_undo_and_redo_option_hides_and_shows_the_arrows_and_is_kept(b):
             "the change is not marked for the preferences' save"
         po._close(b)
         b.wait_until(lambda: not _arrows(b), what="the arrows gone")
-        # The puck's dot in their place, the column's line.
+        # The puck's dot where it rests: right of the column, at the bottom left.
         # (The dot's middle is its frame's: the puck's view reaches past the screen's edge, so
         # the part shown is not centred on it.)
-        b.wait_until(lambda: po._puck(b) and abs(po._puck(b)[0].frame[0] + po._puck(b)[0].frame[2] / 2
-                                                 - line_x) < 6.0,
-                     timeout=5.0, what="the puck's dot in the arrows' place (%r, line %.1f)"
-                     % ([v.frame for v in po._puck(b)], line_x))
+        def dot():
+            p = po._puck(b)
+            return p and (p[0].frame[0] + p[0].frame[2] / 2, p[0].frame[1] + p[0].frame[3] / 2)
+        b.wait_until(lambda: dot() and abs(dot()[0] - home_x) < 8.0 and abs(dot()[1] - line_y) < 30.0,
+                     timeout=5.0, what="the puck's dot right of the column at the bottom left "
+                     "(%r, home %.1f, %.1f)" % (dot(), home_x, line_y))
         # A new file keeps the choice (preferences are not the file's).
         b.py("bpy.ops.wm.read_homefile()\nresult = 1", timeout=60.0)
         time.sleep(2.0)

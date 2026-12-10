@@ -100,21 +100,32 @@ HIDE = ("for _a in bpy.context.window.screen.areas:\n"
         "result = 1\n")
 
 
+def rail(b):
+    """The dock's tab rail (the 3D view's sidebar has a tab strip of the same kind)."""
+    return next(v for v in b.find(cls=RAIL, shown=False) if v.get("id") != "view3d-sidebar.tabs")
+
+
+def rail_tabs(b, **how):
+    """The rail's tab buttons that fit `how`, scrolled out of sight too."""
+    return b.find(cls="SKTabButton", inside=rail(b), shown=False, **how)
+
+
 def _open_properties(b):
-    if not b.find(cls="SKTabButton"):
+    if not b.dock_tabs():
         b.tap(b.one(text="Properties", cls="SKToggleButton"))
-    b.wait_for(cls="SKTabButton")
+    b.wait_until(lambda: b.dock_tabs(), what="the dock's tabs")
     time.sleep(0.6)
 
 
 def _addon_tab(b, timeout=6.0):
     """The add-on's button in the rail, scrolled into reach."""
-    b.wait_for(text=CATEGORY, cls="SKTabButton", timeout=timeout, shown=False)
-    tab = b.one(text=CATEGORY, cls="SKTabButton", shown=False)
+    b.wait_until(lambda: rail_tabs(b, text=CATEGORY), timeout=timeout,
+                 what="the add-on's button in the rail")
+    tab = rail_tabs(b, text=CATEGORY)[0]
     if not tab.reachable:
-        b.scroll_to(b.first(cls="UIScrollView", inside=b.one(cls=RAIL)), text=CATEGORY,
+        b.scroll_to(b.first(cls="UIScrollView", inside=rail(b)), text=CATEGORY,
                     cls="SKTabButton")
-        tab = b.one(text=CATEGORY, cls="SKTabButton")
+        tab = rail_tabs(b, text=CATEGORY)[0]
     return tab
 
 
@@ -122,7 +133,7 @@ def test_an_add_ons_sidebar_category_is_a_dock_button_that_opens_blenders_sideba
     b.py(HIDE)
     overlap = b.py(OVERLAP % True)
     _open_properties(b)
-    assert not b.find(text=CATEGORY, cls="SKTabButton", shown=False)
+    assert not rail_tabs(b, text=CATEGORY)
     try:
         assert b.py(ENABLE) is True, "the test's add-on is not enabled"
         tab = _addon_tab(b)
@@ -140,10 +151,10 @@ def test_an_add_ons_sidebar_category_is_a_dock_button_that_opens_blenders_sideba
         # Its button, drawn by Blender: no header, so it stands at the sidebar's top (4 rows tall,
         # 20 px a row at the interface's scale); a tap at its middle runs it.
         shown, cat, x, y, w, h = b.py(SIDEBAR)
-        rail = b.one(cls=RAIL)
+        rail_view = rail(b)
         right = b.region_point(x + w, y)[0]
-        assert right <= rail.frame[0] + 0.5, (
-            "Blender's sidebar ends at %.0f pt, under the dock's rail (%.0f pt)" % (right, rail.frame[0]))
+        assert right <= rail_view.frame[0] + 0.5, (
+            "Blender's sidebar ends at %.0f pt, under the dock's rail (%.0f pt)" % (right, rail_view.frame[0]))
         unit = b.py("result = bpy.context.preferences.system.ui_scale * 20.0")
         point = b.region_point(x + w * 0.4, y + h - 2.5 * unit)
         b.tap(point, settle=0.4)
@@ -157,7 +168,7 @@ def test_an_add_ons_sidebar_category_is_a_dock_button_that_opens_blenders_sideba
 
         # Disabled, the add-on's button goes.
         assert b.py(DISABLE) is False
-        b.wait_until(lambda: not b.find(text=CATEGORY, cls="SKTabButton", shown=False),
+        b.wait_until(lambda: not rail_tabs(b, text=CATEGORY),
                      timeout=6.0, what="the add-on's button gone from the rail")
     finally:
         b.py(REMOVE)
@@ -183,10 +194,10 @@ def test_with_region_overlap_off_blenders_sidebar_still_stands_beside_the_dock(b
                      what="Blender's sidebar shown on %r" % CATEGORY)
         time.sleep(0.8)
         shown, cat, x, y, w, h = b.py(SIDEBAR)
-        rail = b.one(cls=RAIL)
+        rail_view = rail(b)
         right = b.region_point(x + w, y)[0]
-        assert right <= rail.frame[0] + 0.5, (
-            "Blender's sidebar ends at %.0f pt, under the dock's rail (%.0f pt)" % (right, rail.frame[0]))
+        assert right <= rail_view.frame[0] + 0.5, (
+            "Blender's sidebar ends at %.0f pt, under the dock's rail (%.0f pt)" % (right, rail_view.frame[0]))
         unit = b.py("result = bpy.context.preferences.system.ui_scale * 20.0")
         b.tap(b.region_point(x + w * 0.4, y + h - 2.5 * unit), settle=0.4)
         b.wait_until(lambda: b.py("result = bpy.context.scene.get('sharit_test_bump', 0)") == 1,
@@ -195,17 +206,18 @@ def test_with_region_overlap_off_blenders_sidebar_still_stands_beside_the_dock(b
         b.wait_until(lambda: b.py(SIDEBAR)[0] is False, timeout=6.0,
                      what="Blender's sidebar closed by the second tap")
 
-        # Editors > Blender's Sidebar: the same place.
+        # Editors > Sidebar (the 3D view's: the native panel, which leaves this category to
+        # Blender's drawing): the same place.
         b.tap(b.one(text="Editors", cls="SKButton"), settle=0.8)
-        b.tap(b.one(text="Blender's Sidebar", cls="SKOverlayRowCell"), settle=0.6)
+        b.tap(b.one(text="Sidebar", cls="SKOverlayRowCell"), settle=0.6)
         b.wait_until(lambda: b.py(SIDEBAR)[0] is True, timeout=6.0,
                      what="Blender's sidebar shown from the Editors list")
         time.sleep(0.8)
         shown, cat, x, y, w, h = b.py(SIDEBAR)
         right = b.region_point(x + w, y)[0]
-        assert right <= rail.frame[0] + 0.5, (
+        assert right <= rail_view.frame[0] + 0.5, (
             "from Editors, Blender's sidebar ends at %.0f pt, under the dock's rail (%.0f pt)"
-            % (right, rail.frame[0]))
+            % (right, rail_view.frame[0]))
     finally:
         b.py(REMOVE)
         b.py(HIDE)

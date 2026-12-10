@@ -97,10 +97,29 @@ struct GreasePencilStrokeSplit {
   /** The stroke's fill: its triangles, the first of the stroke's own batch. */
   int fill_triangles_num;
 
+  /**
+   * -=S=- (12-10, `gp_live_stroke`): the stroke grows in a geometry of its own
+   * (`BKE_sharit_gp_live_stroke.hh`) and is not in the evaluated drawing until the lift. Then
+   * no curve of the drawing is the stroke (#curve_in_drawing gives -1, #curve_index is the
+   * drawing's curve count), and a reader draws it after the drawing's last curve, from its own
+   * batch, with these values where it would read the stroke's curve attributes: its material
+   * index ("material_index"), "hide_stroke"; it has no fill and is no fill guide (a stroke with
+   * either is not drawn live), and \a verts_num already counts the extra vertex of a cyclic one.
+   * The stroke is never on an onion skin drawing.
+   */
+  bool live;
+  int live_material_index;
+  bool live_hide_stroke;
+
   /** The curve of the visible drawing \a drawing_i that is the stroke, or -1. */
   int curve_in_drawing(const int drawing_i) const
   {
-    return drawing_i == drawing_index ? curve_index : -1;
+    return (drawing_i == drawing_index && !live) ? curve_index : -1;
+  }
+  /** Whether the visible drawing \a drawing_i is followed by the live stroke. */
+  bool live_after_drawing(const int drawing_i) const
+  {
+    return live && drawing_i == drawing_index;
   }
 
   /**

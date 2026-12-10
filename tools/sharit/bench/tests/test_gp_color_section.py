@@ -19,7 +19,7 @@ MODE = "bpy.ops.object.mode_set(mode=%r)\nresult = bpy.context.mode"
 
 
 def _tool_tab(b):
-    if not b.find(cls="SKTabButton"):
+    if not b.dock_tabs():
         b.tap(b.one(text="Properties", cls="SKToggleButton"))
     b.tap(b.wait_for(text="Tool", cls="SKTabButton"))
     time.sleep(0.8)

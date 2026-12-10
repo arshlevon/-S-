@@ -15,8 +15,9 @@ left unreachable; `notes/editors-blender-drawn-plan-1207.md`).
   hidden in the drawer, and its playback footer (`SEQUENCER_HT_playback_controls`: Blender's
   `TIME_PT_playback`, auto keying, the transport, the frame) hidden where its native header shows:
   the header has those groups.
-- Text Editor: its footer (`TEXT_HT_footer`: "File: path", "Text: Internal") hidden; the pane's
-  bar says the same line.
+- Text Editor: its footer (`TEXT_HT_footer`: "File: path", "Text: Internal") hidden; its native
+  header says the same line (-=S=- interface, 12-10: the header's `file` group, also where it is
+  a workspace's own main editor).
 
 Each region is checked by the bench's ledger of Blender's own drawing on screen
 (`Bench.blender_drawn`)."""
@@ -100,10 +101,9 @@ def test_the_sequencers_tools_and_playback_are_native(b):
 
 
 def test_the_text_editors_file_line_is_in_its_bar(b):
-    """Layout's drawer as the Text Editor with a new text: no footer of Blender's; the drawer's
-    bar says "Text: Internal" as Blender's footer does. Full screen, the same in its bar. (A
-    workspace's own main editor, Scripting's, has no bar: there Blender's header shows, and its
-    footer with it.)"""
+    """Layout's drawer as the Text Editor with a new text: no footer of Blender's; its header in
+    the drawer's bar says "Text: Internal" as Blender's footer does. Full screen, the same in the
+    top row's header."""
     _drawer(b, "TEXT_EDITOR")
     b.py("_a = [a for a in bpy.context.screen.areas if a.type == 'TEXT_EDITOR'][0]\n"
          "_a.spaces.active.text = bpy.data.texts.new('bench.py')\n_a.tag_redraw()\nresult = 1")
@@ -111,8 +111,18 @@ def test_the_text_editors_file_line_is_in_its_bar(b):
         if bar == pb.MAIN_BAR:
             b.tap(b.one(ident=pb.FILL))
             b.wait_for(ident=pb.MAIN_BAR)
-        ident = bar + ".detail"
-        b.wait_until(lambda: b.find(ident=ident) and b.one(ident=ident).text == "Text: Internal",
-                     timeout=5.0, what="%s's line (%r)" % (bar, [v.text for v in b.find(ident=ident)]))
+        # The line in this place's header: the Text header's `file` group, in the drawer's bar
+        # for the drawer, and not in a drawer's bar full screen.
+        def lines(bar=bar):
+            views = b.views()
+            out = []
+            for g in b.find(ident="header:file", refresh=False):
+                in_drawer = any(b._is_inside(g, d, views) for d in b.find(ident=pb.BAR,
+                                                                          refresh=False))
+                if in_drawer == (bar == pb.BAR):
+                    out += [v.text for v in b.find(cls="SKLabel", inside=g, refresh=False)]
+            return out
+        b.wait_until(lambda: "Text: Internal" in lines(), timeout=5.0,
+                     what="%s: the header's line (%r)" % (bar, lines()))
         time.sleep(0.5)
         assert "FOOTER" not in _ledger(b, "TEXT_EDITOR"), (bar, _ledger(b, "TEXT_EDITOR"))

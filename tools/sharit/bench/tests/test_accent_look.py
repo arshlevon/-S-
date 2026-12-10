@@ -30,7 +30,7 @@ def _blue_pixels(b, pic, view):
 def test_the_highlight_is_the_lit_menu_rows_glass_in_object_and_sculpt_mode(b):
     b.reset()
     time.sleep(1.5)
-    if not b.find(cls="SKTabButton"):
+    if not b.dock_tabs():
         b.tap(b.one(text="Properties", cls="SKToggleButton"))
     time.sleep(1.5)
     pic = b.picture("accent_look_object")

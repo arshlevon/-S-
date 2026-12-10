@@ -722,6 +722,17 @@ def _sizes():
             raise AssertionError("no view for %r" % (how,))
         return found[0]
 
+    def dock_tabs(self, **how):
+        """The tabs of the dock's tab rail (Properties' tabs) that fit `how`, as shown now: none
+        while the dock is closed. Only the dock's own rail (`SKTabRail`), never the 3D view's
+        sidebar's tab strip of the same kind (`view3d-sidebar.tabs`), which a search for
+        `SKTabButton` alone also finds. (interface, 12-09)"""
+        rails = [v for v in self.find(cls="SKTabRail", shown=False)
+                 if v.get("id") != "view3d-sidebar.tabs"]
+        if not rails:
+            return []
+        return self.find(cls="SKTabButton", inside=rails[0], **how)
+
     def wait_for(self, timeout=5.0, **how):
         """Waits until a view fits, and returns the first."""
         end = time.time() + timeout
@@ -1028,11 +1039,18 @@ def _sizes():
         return [w == "1" for w in self._answered("sharit_keyboard_request", "sharit_keyboard.txt",
                                                  lines, "the keyboard")]
 
+    # A key held for less than this is pressed and released in one request (`key`).
+    ONE_REQUEST_HOLD = 0.3
+
     def key(self, name, shift=False, ctrl=False, alt=False, cmd=False, hold=0.05, settle=0.25):
         """A hardware keyboard's key, pressed and released: `name` is one character (as a US
         keyboard types it: "A" is Shift and A) or a name of KEY_NAMES ("RETURN", "NUMPAD_1",
         "F3"...). The modifiers asked for are pressed first and released last, as fingers do.
-        `hold`: seconds between the press and the release (a held key repeats after 0.5 s).
+        `hold`: seconds between the press and the release (a held key repeats after 0.5 s). A
+        hold shorter than `ONE_REQUEST_HOLD` is a plain keystroke: press and release go in one
+        request, taken in order at once (-=S=- editors, 12-10: as two requests, a busy app or Mac
+        could take the release more than 0.5 s after the press, and the app's own key repeat,
+        GHOST_SystemIOS's timer, typed the key again).
         The app hands each key to the code UIKit's presses reach (`GHOST_iosBenchKey`), after a
         text field holding the keyboard has typed it. Returns, per press and release, whether
         Blender took it."""
@@ -1057,13 +1075,16 @@ def _sizes():
                 up.insert(0, (m_usage, bit))
         key_flags = flags | (self._NUMERIC_PAD if pad else 0)
         down.append("down %d %d %s %s" % (usage, key_flags, self._hex(text), self._hex(ignoring)))
-        took = self._keyboard(down)
-        time.sleep(hold)
         lines = ["up %d %d %s %s" % (usage, key_flags, self._hex(text), self._hex(ignoring))]
         for m_usage, bit in up:
             flags &= ~bit
             lines.append("up %d %d - -" % (m_usage, flags))
-        took += self._keyboard(lines)
+        if hold < self.ONE_REQUEST_HOLD:
+            took = self._keyboard(down + lines)
+        else:
+            took = self._keyboard(down)
+            time.sleep(hold)
+            took += self._keyboard(lines)
         time.sleep(settle)
         return took
 
@@ -1525,9 +1546,12 @@ if _ui:
         # Blender's regions laid over its 3D view, as test places assume (test_addon_sidebar
         # turns it off and back; Classic's region places).
         ("system.use_region_overlap", True),
-        # (interface, 12-09) Touch's Undo and Redo arrows shown, as they come (every test that
-        # finds or taps them; test_undo_redo_option turns them off, and saves, and back).
+        # (interface, 12-09) Touch's Undo and Redo arrows and its puck shown, through the same two
+        # switches the person has: they ship hidden (the user, 12-09), and every test that finds
+        # or taps them turns them on here, in one place. A test of the shipped defaults starts
+        # from preferences of its own (`test_hidden_by_default.py`).
         ("view.show_touch_undo_redo", True),
+        ("view.show_touch_puck", True),
     )
 
     def _reset_kept_preferences(self):
@@ -1544,20 +1568,126 @@ if _ui:
         if wrong:
             print("bench: preferences put back and saved: %s" % "; ".join(wrong), flush=True)
 
-    def reset(self, style="TOUCH", pie=True, tools=True):
+    # (editors, 12-09; decision 44) Preferences > Input > Work with, what one finger does: every
+    # test starts on this. Pencil mode unless the run says otherwise: the tests written before the
+    # two modes expect one finger to turn the view (`SHARIT_BENCH_WORK_WITH=FINGERS` runs them in
+    # Touch mode, the app's default). Not saved: a test that wants the other mode asks for it with
+    # `work_with`, and the next reset puts it back.
+    WORK_WITH = os.environ.get("SHARIT_BENCH_WORK_WITH", "PENCIL")
+
+    def work_with(self, how):
+        """Preferences > Input > Work with: "FINGERS" (Touch mode) or "PENCIL" (not saved; asked
+        at the start of each gesture, so the next one follows it)."""
+        self.py("import bpy\n_i = bpy.context.preferences.inputs\n"
+                "if _i.work_with != %r:\n    _i.work_with = %r\n" % (how, how), window=False)
+
+    def files_request(self, step, timeout=10.0):
+        """One step of the native file selector's development request (`sharit_files.mm`):
+        "read", "cancel", ... Its answer."""
+        report = os.path.join(self.run, "touch_files.txt")
+        self._remove(report)
+        self._write(os.path.join(self.docs, "touch_files_request"), "bench|" + step)
+        self._wait_file(report, timeout, "the file selector's answer to %r" % step)
+        time.sleep(0.1)
+        with open(report) as f:
+            line = f.read().strip().split("\n")[-1]
+        return line.split(" " + step + ": ", 1)[-1]
+
+    def _reset_file_selector(self):
+        """A file selector left waiting, closed by its Cancel (`sharit_files.mm`'s "cancel": the
+        picker's window, a sheet, the library browser, the operator ended as a Cancel ends it;
+        also one whose operator is gone). Returns what was waiting, or None."""
+        waiting = self.files_request("read")
+        if waiting.startswith("none"):
+            return None
+        self.files_request("cancel")
+        end = time.time() + 5.0
+        while not self.files_request("read").startswith("none"):
+            if time.time() > end:
+                raise BenchError("a file selector left waiting did not close: %s" % waiting)
+            time.sleep(0.2)
+        time.sleep(0.5)  # (The picker's window going, UIKit's dismissal.)
+        self._views = None
+        return waiting
+
+    # What the app's windows other than Blender's present (their root controllers'), and the
+    # presentation containers left in them with no controller (-=S=- sculpt, 12-10).
+    _OVERLAY_PRESENTED = _OBJC + r"""
+_objc.object_getClassName.restype = ctypes.c_char_p
+_objc.object_getClassName.argtypes = [ctypes.c_void_p]
+def _cls(o):
+    return _objc.object_getClassName(o).decode() if o else ""
+def _list(arr):
+    return [_msg(arr, b'objectAtIndex:', i, argtypes=(ctypes.c_ulong,))
+            for i in range(_msg(arr, b'count', restype=ctypes.c_ulong))] if arr else []
+_found = []
+for _s in _list(_msg(_msg(_app, b'connectedScenes'), b'allObjects')):
+    if not _msg(_s, b'respondsToSelector:', _objc.sel_registerName(b'windows'),
+                restype=ctypes.c_bool, argtypes=(ctypes.c_void_p,)):
+        continue
+    for _w in _list(_msg(_s, b'windows')):
+        if _cls(_w) == 'GHOSTUIWindow':
+            continue
+        _root = _msg(_w, b'rootViewController')
+        _chain = []
+        _p = _msg(_root, b'presentedViewController') if _root else None
+        while _p and len(_chain) < 8:
+            _chain.append(_cls(_p))
+            _p = _msg(_p, b'presentedViewController')
+        _containers = sum(1 for _v in _list(_msg(_w, b'subviews'))
+                          if _cls(_v) == 'UITransitionView')
+        if _chain or _containers > 1:
+            _found.append([_cls(_w), _cls(_root), _chain, _containers])
+        if _chain and DISMISS:
+            _msg(_root, b'dismissViewControllerAnimated:completion:', False, None, restype=None,
+                 argtypes=(ctypes.c_bool, ctypes.c_void_p))
+result = _found
+"""
+
+    def _reset_overlay_presentations(self):
+        """What the app's own windows (the native overlay and the others, not Blender's) still
+        present, dismissed at once, its class logged first: a presentation a test left (or one
+        the app left half-done while out of sight, run 29: an empty container over the whole
+        window) takes every touch, and every later test would fail. Returns what was found:
+        [window, root, [presented, ...], containers]; also kept in `self.reset_presented`."""
+        found = self.py("DISMISS = True\n" + self._OVERLAY_PRESENTED, window=False) or []
+        self.reset_presented = found
+        for win, root, chain, containers in found:
+            print("       (reset: %s's %s presented %s, %d container(s): dismissed)" % (
+                win, root, " > ".join(chain) or "nothing", containers), flush=True)
+        if found:
+            time.sleep(0.3)
+            self._views = None
+            left = self.py("DISMISS = False\n" + self._OVERLAY_PRESENTED, window=False) or []
+            if any(chain for _, _, chain, _ in left):
+                raise BenchError("a presentation the reset dismissed is still there: %s" % left)
+        return found
+
+    def reset(self, style="TOUCH", pie=True, tools=True, kept=True):
         """Blender's factory startup file in the given interface style, popups closed, and (with
         `pie`) the pie system's pies as they come. A test that checks that a changed pie is kept
         across a relaunch passes `pie=False` on the reset after the relaunch. With `tools`, Touch's
         tool column open (it is kept across launches when folded into its Tools button: a test
         that left it folded would leave every later test without tools); a test of the folded
-        column kept across a relaunch passes `tools=False`."""
+        column kept across a relaunch passes `tools=False`. With `kept` False the bench's kept
+        preferences are left as they are (a test of the shipped defaults, interface 12-09)."""
+        # (editors, 12-09) Before anything that taps: a file selector a failed test left waiting
+        # (the system's document picker in its own window over every other, a Save or Import
+        # sheet, the library browser) takes every touch, and each later test failed "a touch
+        # cannot reach" (run 20: 54 in a row after header.import_opens_and_closes). Its Cancel.
+        self._reset_file_selector()
+        # (sculpt, 12-10) Then what the app's own windows present (an alert, a sheet): dismissed,
+        # and named in the log, so a presentation left behind names itself.
+        self._reset_overlay_presentations()
         # The pie first: a pie left open (a test that failed with it open) stands at the middle
         # of the screen, and a tap there (the popup taps below, the next test's) is a tap on its
         # centre, which steps to the next palette and saves it. Four such steps left bench copy
         # 1's pie on Cloth (12-03, 11:59), and every later test there that picks from the pie's
         # first palette failed.
         self._reset_pinch_scales()
-        self._reset_kept_preferences()
+        if kept:
+            self._reset_kept_preferences()
+            self.work_with(self.WORK_WITH)
         if pie:
             self.reset_pie()
         # A native menu or popup the test before left open (it failed with one open, or ended
@@ -1602,10 +1732,6 @@ if _ui:
             "import bpy\n"
             "if bpy.context.preferences.view.interface_style != %r:\n"
             "    bpy.context.preferences.view.interface_style = %r\n"
-            # (editors, 12-06) Touch's puck shown, as it comes (a test that hid it and failed
-            # before showing it again must not leave every later test without it).
-            "if not getattr(bpy.context.preferences.view, 'show_touch_puck', True):\n"
-            "    bpy.context.preferences.view.show_touch_puck = True\n"
             "bpy.ops.wm.read_homefile(use_factory_startup=True, use_empty=False)\n" % (style, style),
             timeout=60.0, window=False)
         # The dock closed, Blender's popups (the splash) closed and the frame's row of reports
@@ -1634,7 +1760,9 @@ if _ui:
             # (11-30: a script's switch back to Touch could be taken for a person's and put back:
             # fixed in the app, `preferences_follow_style`; no restart here any more, so the fault
             # shows if it ever comes back.)
-            self.wait_for(timeout=20.0, text="Undo", cls="SKButton")
+            # (interface 12-09: the Tools button, there in every mode; the Undo arrows waited for
+            # before are hidden by default now.)
+            self.wait_for(timeout=20.0, ident="tools-toggle")
             count, end = -1, time.time() + 10.0
             while time.time() < end:
                 now = len(self.views())

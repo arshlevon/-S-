@@ -58,7 +58,7 @@ def test_the_asset_browser_in_the_drawer_has_its_header(b):
                  timeout=5.0, what="Import Settings for All libraries")
 
     search = SPACE % "ASSETS" + "result = _s.params.filter_search"
-    b.tap(anim._in_bar(b, cls="UISearchTextField"))
+    b.tap(anim._in_bar(b, cls="SHHeaderSearchField"))  # (the header's field, 12-09)
     test_search.keys(b, "cube")
     b.wait_until(lambda: b.py(search) == "cube", timeout=5.0,
                  what="the Asset Browser's filter written as it is typed")

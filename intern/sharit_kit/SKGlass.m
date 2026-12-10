@@ -13,6 +13,24 @@
 #  error "sharit_kit must be compiled with -fobjc-arc"
 #endif
 
+const CGFloat SKSectionCornerRadius = 15.0;
+
+/** A shape's radius drawn as a layer's (before iPadOS 26, and the overlay's shadow). */
+static CGFloat sk_layer_radius(SKGlassShape shape, CGFloat minimum_corner_radius, CGRect bounds)
+{
+  switch (shape) {
+    case SKGlassShapeConcentric:
+    case SKGlassShapeFixed:
+      return minimum_corner_radius;
+    case SKGlassShapeSection:
+      return SKSectionCornerRadius;
+    case SKGlassShapeCapsule:
+    case SKGlassShapeCircle:
+      break;
+  }
+  return MIN(bounds.size.width, bounds.size.height) * 0.5;
+}
+
 void SKApplyShape(UIView *view, SKGlassShape shape, CGFloat minimum_corner_radius)
 {
   if (@available(iOS 26.0, *)) {
@@ -20,6 +38,14 @@ void SKApplyShape(UIView *view, SKGlassShape shape, CGFloat minimum_corner_radiu
       case SKGlassShapeCapsule:
       case SKGlassShapeCircle:
         view.cornerConfiguration = [UICornerConfiguration capsuleConfiguration];
+        break;
+      case SKGlassShapeSection:
+      case SKGlassShapeFixed:
+        view.cornerConfiguration = [UICornerConfiguration
+            configurationWithUniformRadius:[UICornerRadius
+                                               fixedRadius:shape == SKGlassShapeSection ?
+                                                               SKSectionCornerRadius :
+                                                               minimum_corner_radius]];
         break;
       case SKGlassShapeConcentric:
         view.cornerConfiguration = [UICornerConfiguration
@@ -30,8 +56,7 @@ void SKApplyShape(UIView *view, SKGlassShape shape, CGFloat minimum_corner_radiu
     }
     return;
   }
-  const CGFloat h = MIN(view.bounds.size.width, view.bounds.size.height);
-  view.layer.cornerRadius = (shape == SKGlassShapeConcentric) ? minimum_corner_radius : h * 0.5;
+  view.layer.cornerRadius = sk_layer_radius(shape, minimum_corner_radius, view.bounds);
   view.layer.cornerCurve = kCACornerCurveContinuous;
 }
 
@@ -226,12 +251,26 @@ void SKApplyShape(UIView *view, SKGlassShape shape, CGFloat minimum_corner_radiu
 
 - (void)setShape:(SKGlassShape)shape
 {
+  if (_shape == shape) {
+    return;
+  }
   _shape = shape;
   [self setNeedsLayout];
 }
 
+- (CGFloat)effectiveCornerRadius
+{
+  if (@available(iOS 26.0, *)) {
+    return [_effect_view effectiveRadiusForCorner:UIRectCornerTopLeft];
+  }
+  return _effect_view.layer.cornerRadius;
+}
+
 - (void)setMinimumCornerRadius:(CGFloat)minimumCornerRadius
 {
+  if (_minimumCornerRadius == minimumCornerRadius) {
+    return;
+  }
   _minimumCornerRadius = minimumCornerRadius;
   [self setNeedsLayout];
 }
@@ -259,16 +298,12 @@ void SKApplyShape(UIView *view, SKGlassShape shape, CGFloat minimum_corner_radiu
     /* Corner configuration handles it. */
   }
   else {
-    _effect_view.layer.cornerRadius = (_shape == SKGlassShapeConcentric) ?
-                                          _minimumCornerRadius :
-                                          MIN(self.bounds.size.width, self.bounds.size.height) *
-                                              0.5;
+    _effect_view.layer.cornerRadius = sk_layer_radius(_shape, _minimumCornerRadius,
+                                                      self.bounds);
     _opaque_view.layer.cornerRadius = _effect_view.layer.cornerRadius;
   }
   if (_style == SKGlassStyleOverlay) {
-    const CGFloat r = (_shape == SKGlassShapeConcentric) ?
-                          _minimumCornerRadius :
-                          MIN(self.bounds.size.width, self.bounds.size.height) * 0.5;
+    const CGFloat r = sk_layer_radius(_shape, _minimumCornerRadius, self.bounds);
     self.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:r]
                                 .CGPath;
   }

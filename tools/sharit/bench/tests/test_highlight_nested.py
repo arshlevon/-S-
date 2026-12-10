@@ -63,10 +63,10 @@ def test_the_docks_chosen_tab_and_a_popovers_chosen_segment_show_the_lit_blue(b)
         os.remove(FIGURES)
     b.reset()
     time.sleep(1.5)
-    if not b.find(cls="SKTabButton"):
+    if not b.dock_tabs():
         b.tap(b.one(text="Properties", cls="SKToggleButton"))
         time.sleep(1.2)
-    tabs = [v for v in b.find(cls="SKTabButton") if v.reachable]
+    tabs = [v for v in b.dock_tabs() if v.reachable]
     chosen = [v for v in tabs if v.get("sel")]
     assert chosen, "no chosen tab in the dock"
     other = min((v for v in tabs if not v.get("sel")),

@@ -51,6 +51,7 @@ static const CGFloat k_margin = 8.0;
 
   /* The editor's name: a label in the bar's glass, not a control. */
   _name = [SKButton buttonWithTitle:@"" icon:nil style:SKButtonStyleGlass];
+  _name.sectionShaped = YES; /* -=S=- (12-09) A group's corners, not a capsule. */
   _name.userInteractionEnabled = NO;
   _name.accessibilityTraits = UIAccessibilityTraitHeader;
   _name.accessibilityIdentifier = [identifier stringByAppendingString:@".name"];
@@ -90,6 +91,7 @@ static const CGFloat k_margin = 8.0;
 
   NSString *label = exits ? @"Exit Full Screen" : @"Fill Screen";
   _button = [SKButton buttonWithTitle:nil icon:nil style:SKButtonStyleGlass];
+  _button.sectionShaped = YES; /* -=S=- (12-09) */
   _button.symbol = exits ? @"arrow.down.right.and.arrow.up.left" :
                            @"arrow.up.left.and.arrow.down.right";
   _button.accessibilityLabel = label;
@@ -104,6 +106,7 @@ static const CGFloat k_margin = 8.0;
 
   /* (editors, 12-07) The editor's sidebar as native panels (#sidebarShown). */
   _sidebar = [SKButton buttonWithTitle:nil icon:nil style:SKButtonStyleGlass];
+  _sidebar.sectionShaped = YES; /* -=S=- (12-09) */
   _sidebar.symbol = @"sidebar.right";
   _sidebar.accessibilityLabel = @"Sidebar";
   _sidebar.tooltip = @"Sidebar";

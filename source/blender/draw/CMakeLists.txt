@@ -85,6 +85,7 @@ set(SRC
   intern/draw_resource.cc
   intern/draw_sculpt.cc
   intern/sharit_dense_lod.cc
+  intern/sharit_eevee_left_out.cc
   intern/sharit_grease_pencil_stroke.cc
   intern/sharit_view_motion.cc
   intern/draw_select_buffer.cc
@@ -190,6 +191,7 @@ set(SRC
   intern/draw_resource.hh
   intern/draw_sculpt.hh
   intern/sharit_dense_lod.hh
+  intern/sharit_eevee_left_out.hh
   intern/sharit_grease_pencil_stroke.hh
   intern/sharit_view_motion.hh
   intern/draw_shader.hh

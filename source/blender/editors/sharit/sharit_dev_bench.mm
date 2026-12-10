@@ -39,7 +39,9 @@
 #import <objc/runtime.h>
 
 #import "SKControl.h"
+#import "SKGlass.h"
 #import "SKOverlayList.h"
+#import "SKPullDown.h"
 #import "SKTheme.h"
 
 #include <dlfcn.h>
@@ -765,6 +767,25 @@ static void views_walk(UIView *view,
     if ([view isKindOfClass:UISlider.class]) {
       entry[@"num"] = @(((UISlider *)view).value);
     }
+  }
+  /* -=S=- (12-09) A glass view's corner radius as drawn (the kit's read, the system's own). */
+  if ([view isKindOfClass:SKGlassView.class]) {
+    entry[@"cr"] = @(std::round(((SKGlassView *)view).effectiveCornerRadius * 10.0) / 10.0);
+  }
+  /* And a control's own glass (a button's lit or pressed shape), which the list does not walk
+   * into. */
+  if ([view isKindOfClass:UIControl.class]) {
+    for (UIView *sub in view.subviews) {
+      if ([sub isKindOfClass:SKGlassView.class]) {
+        entry[@"gcr"] = @(std::round(((SKGlassView *)sub).effectiveCornerRadius * 10.0) / 10.0);
+        break;
+      }
+    }
+  }
+  /* -=S=- (interface, 12-10) A pull-down's menu open now, as UIKit tells the button: that a
+   * finger's tap opened it (UIKit shows the menu outside the app's views on the Mac). */
+  if ([view isKindOfClass:SKPullDownButton.class]) {
+    entry[@"mo"] = @(((SKPullDownButton *)view).isMenuOpen ? 1 : 0);
   }
   if ([view isKindOfClass:UIScrollView.class]) {
     UIScrollView *scroll = (UIScrollView *)view;

@@ -301,31 +301,22 @@ def _hold(b, p0, p1=None, held=900):
     time.sleep(0.6)
 
 
-def test_a_fingers_hold_paints_until_a_pencil_is_used_then_is_the_context_menu(b):
-    """Without an Apple Pencil a person paints with a finger: hold, then drag (the hold presses,
-    as everywhere in Touch). Once a Pencil has touched in this run of the app, a finger held on
-    the canvas is a resting hand: it presses nothing and draws nothing, and lifted without moving
-    it opens the context menu (the master, 12-08)."""
-    # A fresh run of the app: no Pencil seen yet.
+def test_in_pencil_mode_a_fingers_hold_is_a_resting_hand_from_the_start(b):
+    """Pencil mode is the person's choice (-=S=- decision 44, the user 12-09: no detection): in a
+    fresh run of the app, before any Apple Pencil has touched, a finger held on the canvas is a
+    resting hand: it presses nothing and draws nothing, and lifted without moving it opens the
+    context menu. (Until 12-09 the hold painted until a Pencil was used. In Touch mode a finger
+    draws with a drag at once, and its hold is the menu: `test_work_with.py`.)"""
+    # A fresh run of the app: no Pencil seen.
     b.quit()
     b.launch()
     b.reset()
+    b.work_with("PENCIL")
     def body(b):
         before = b.py(STROKES)
         h0, h1 = b.view3d_point(0.35, 0.6), b.view3d_point(0.6, 0.62)
         _hold(b, h0, h1)
-        strokes = _check(b, before, [[h0, h1]], "a finger's hold then drag, no Pencil used yet")
-        assert len(strokes) == 1, strokes
-        # The Pencil draws once.
-        before = b.py(STROKES)
-        p0, p1 = b.view3d_point(0.35, 0.35), b.view3d_point(0.6, 0.4)
-        b.pencil_path([p0, p1], ms=400, pressure=0.7)
-        _check(b, before, [[p0, p1]], "the Pencil's stroke")
-        time.sleep(2.0)  # (A hand resting right after a stroke is not even the menu, see below.)
-        # The same hold then drag draws nothing now.
-        before = b.py(STROKES)
-        _hold(b, h0, h1)
-        assert b.py(STROKES) == before, "a finger's hold then drag drew after the Pencil was used: %r" % (
+        assert b.py(STROKES) == before, "a finger's hold then drag drew, no Pencil used yet: %r" % (
             b.py(STROKES)[len(before):],)
         # (The hold opened Blender's context panel, which Blender draws itself: a tap beside it
         # closes it, as a person does.)

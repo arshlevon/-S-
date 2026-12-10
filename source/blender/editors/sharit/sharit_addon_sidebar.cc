@@ -21,6 +21,7 @@
 #include "DNA_screen_types.h"
 
 #include "ED_screen.hh"
+#include "ED_view3d.hh"
 
 #include "UI_interface_c.hh"
 
@@ -107,6 +108,18 @@ std::vector<std::string> addon_sidebar_categories(bContext *C, ScrArea *area)
     }
     if (workspace && !BKE_workspace_owner_id_check(workspace, pt->owner_id)) {
       continue;
+    }
+    /* -=S=- (interface, 12-09) Blender's rule for a panel tagged for a mode (`panel_add_check`
+     * with the 3D view sidebar's contexts): shown in that mode only. A category whose only
+     * panels are for another mode is no tab now (it opened empty in 1.03). */
+    if (pt->context[0] && area->spacetype == SPACE_VIEW3D) {
+      bool in_mode = false;
+      for (const char *c : ED_view3d_buttons_contexts(C)) {
+        in_mode = in_mode || (c && STREQ(c, pt->context));
+      }
+      if (!in_mode) {
+        continue;
+      }
     }
     if (pt->poll && !pt->poll(C, pt)) {
       continue;

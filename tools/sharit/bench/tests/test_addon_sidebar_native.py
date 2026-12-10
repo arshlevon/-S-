@@ -83,12 +83,13 @@ BUMPS = "result = bpy.context.scene.get('sharit_test_native_bump', 0)"
 
 
 def _tab(b):
-    b.wait_for(text=CATEGORY, cls="SKTabButton", timeout=6.0, shown=False)
-    tab = b.one(text=CATEGORY, cls="SKTabButton", shown=False)
+    b.wait_until(lambda: sidebar.rail_tabs(b, text=CATEGORY), timeout=6.0,
+                 what="%r in the rail" % CATEGORY)
+    tab = sidebar.rail_tabs(b, text=CATEGORY)[0]
     if not tab.reachable:
-        b.scroll_to(b.first(cls="UIScrollView", inside=b.one(cls=sidebar.RAIL)), text=CATEGORY,
+        b.scroll_to(b.first(cls="UIScrollView", inside=sidebar.rail(b)), text=CATEGORY,
                     cls="SKTabButton")
-        tab = b.one(text=CATEGORY, cls="SKTabButton")
+        tab = sidebar.rail_tabs(b, text=CATEGORY)[0]
     return tab
 
 
@@ -110,7 +111,7 @@ def test_an_add_ons_sidebar_category_read_whole_shows_natively_in_the_dock(b):
         b.wait_until(lambda: b.py("result = bpy.context.object.pass_index") == 4,
                      what="Pass Index 4 from the dock")
         # Another tab (Object): Properties' own again, the add-on's no longer selected.
-        b.tap(b.one(text="Object", cls="SKTabButton", shown=False), settle=0.8)
+        b.tap(sidebar.rail_tabs(b, text="Object")[0], settle=0.8)
         b.wait_until(lambda: not b.find(text="SHARiT Native Panel", cls="SKSectionHeader"),
                      timeout=6.0, what="Properties' own tab back")
         time.sleep(0.3)

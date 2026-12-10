@@ -771,6 +771,10 @@ static const CGFloat k_default_diameter = 170.0;
     if (t.part == k_part_center) {
       if (!t.moved && hypot(p.x - t.start.x, p.y - t.start.y) > k_drag_slop) {
         t.moved = YES;
+        /* -=S=- (interface, 12-09) From the drag's start: the host's placements stop now, not at
+         * the lift (a placement made during the drag pulled the puck back from under the
+         * finger). */
+        _movedByPerson = YES;
         [self sk_haptic:SKHapticEventPickUp at:[touch locationInView:self]];
       }
       if (t.moved) {

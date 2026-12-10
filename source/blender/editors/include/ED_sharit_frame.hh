@@ -44,6 +44,12 @@ void frame_area_rect(const bScreen *screen, ScrArea *area, const rcti *window_re
 /** `region_rect_recursive`: regions the frame replaces with native controls take no room (the
  * 3D view's header and toolbar, the dock editors' headers and Properties' tab bar). */
 bool frame_region_hidden(const ScrArea *area, const ARegion *region);
+/** -=S=- (interface, 12-09) The touch layout shows the main 3D view's sidebar natively (a glass
+ * panel; Blender keeps it open or closed): its region is hidden from Blender's layout. */
+void frame_view3d_sidebar_native_set(bool native);
+/** -=S=- (interface, 12-09) With the native panel, Blender's own sidebar draws (open by its own
+ * flag) while the panel's category holds an add-on's panel the reader doesn't read whole. */
+void frame_view3d_sidebar_blender_draws_set(bool blender_draws);
 
 /** `region_rect_recursive`, for an area's first region: the rectangle Blender lays the area's
  * overlapping regions out in. For the main 3D view it becomes the room the native controls
@@ -264,6 +270,8 @@ bool fileselect_native(bContext *C, wmOperator *op);
 /** True, once, for an operator whose selector was shown natively: it opened no File Browser for
  * Blender to leave when the operator runs or is cancelled. */
 bool fileselect_native_take(const wmOperator *op);
+/** -=S=- (editors, 12-09): `SHARIT_OT_import_any`, the top row's one Import (`sharit_files.mm`). */
+void files_operatortypes();
 /** Before Blender reads `filepath` (#WM_file_read): a file outside the app's folders that the
  * user picked before (it has or had a bookmark, or is in Recent Files) and that can't be read
  * now, where the native file selector is on: asked natively ("... can't be opened": Choose File
@@ -303,6 +311,19 @@ bool touch_quick_pie_open();
  * on-screen thumb, its click lights it). `connected` false: nothing lit. */
 void touch_pad_mirror(bool connected, uint32_t buttons, float left_x, float left_y,
                       float left_trigger);
+/** (editors, 12-10) Each turn: a transform that takes axis locks is running (`running`), so
+ * Touch's on-screen stick shows as the axis puck (up Z, right Y, down X, left Snap); `axis` the
+ * one axis locked (0..2, -1 none), `axes` the locked axes' bits, `orientation` the lock's
+ * orientation's name, `snap_invert` Snap held, `snap_active` snapping on now, `is_2d` no Z,
+ * `colors` the theme's X, Y and Z axis colors. Not running: the stick again. */
+void touch_transform_mirror(bool running,
+                            int axis,
+                            int axes,
+                            const char *orientation,
+                            bool snap_invert,
+                            bool snap_active,
+                            bool is_2d,
+                            const float colors[3][3]);
 /** The pie opened by #touch_quick_pie_open, pointed at from its middle by a stick (`x`, `y` in
  * -1..1, up positive) as a finger dragging from it; `ended`: let go there (the entry pointed at
  * runs; at the middle, none). */

@@ -33,6 +33,7 @@
 #include "BLT_translation.hh"
 
 #include "BKE_context.hh"
+#include "BLI_listbase.hh"
 #include "BKE_screen.hh"
 
 #include "DNA_ID.h"
@@ -386,13 +387,10 @@ static std::string icon_toggles_row(const ui::Block &block,
   return json + "]}";
 }
 
-ReadPanel layout_reader_read_panel(bContext *C, PanelType *pt, const int width_px)
+/** `pt` laid out `width_px` wide in the context `C` has now, as Blender lays it out (nothing is
+ * drawn); the caller frees it. */
+static ui::Block *panel_block_make(bContext *C, PanelType *pt, const int width_px)
 {
-  ReadPanel out;
-  if (C == nullptr || pt == nullptr || pt->draw == nullptr) {
-    out.whole = false;
-    return out;
-  }
   ui::Block *block = ui::block_begin(
       C, CTX_data_scene(C), CTX_wm_window(C), nullptr, "sharit_layout_reader", ui::EmbossType::Emboss);
   /* (A block made without a region is tagged as a menu; cleared, its buttons are made as in
@@ -411,12 +409,142 @@ ReadPanel layout_reader_read_panel(bContext *C, PanelType *pt, const int width_p
                                         style);
   ui::UI_paneltype_draw(C, pt, &layout);
   ui::block_layout_resolve(block);
+  return block;
+}
+
+std::string layout_reader_json_string(const std::string &s)
+{
+  return json_string(s);
+}
+
+ReadPanel layout_reader_read_panel(bContext *C, PanelType *pt, const int width_px)
+{
+  ReadPanel out;
+  if (C == nullptr || pt == nullptr || pt->draw == nullptr) {
+    out.whole = false;
+    return out;
+  }
+  ui::Block *block = panel_block_make(C, pt, width_px);
   out = layout_reader_read_block(*block,
                                  pt->idname,
                                  CTX_IFACE_(pt->translation_context, pt->label),
                                  pt->flag & PANEL_TYPE_DEFAULT_CLOSED);
   ui::block_free(C, block);
   return out;
+}
+
+bool layout_reader_with_panel_block(bContext *C,
+                                    PanelType *pt,
+                                    const int width_px,
+                                    const FunctionRef<void(ui::Block &block)> fn)
+{
+  if (C == nullptr || pt == nullptr || pt->draw == nullptr) {
+    return false;
+  }
+  ui::Block *block = panel_block_make(C, pt, width_px);
+  fn(*block);
+  ui::block_free(C, block);
+  return true;
+}
+
+/** `region`'s top-level panel type `idname` (null: none). */
+static PanelType *region_panel_type(ARegion *region, const std::string &idname)
+{
+  if (region == nullptr || region->runtime == nullptr || region->runtime->type == nullptr) {
+    return nullptr;
+  }
+  for (PanelType &pt : region->runtime->type->paneltypes) {
+    if (pt.parent == nullptr && idname == pt.idname) {
+      return &pt;
+    }
+  }
+  return nullptr;
+}
+
+/** The width the sidebar's panels are read at (`sidebar_category_read`'s). */
+static int region_read_width(const ARegion *region)
+{
+  return region->winx > 100 ? region->winx : 500;
+}
+
+static bool blender_button_is_number(const ui::Button &but)
+{
+  return ELEM(but.type, ui::ButtonType::Num, ui::ButtonType::NumSlider);
+}
+
+std::vector<BlenderButtonValue> layout_reader_button_values(bContext *C,
+                                                            ARegion *region,
+                                                            const std::string &panel_idname)
+{
+  std::vector<BlenderButtonValue> out;
+  PanelType *pt = region_panel_type(region, panel_idname);
+  layout_reader_with_panel_block(C, pt, pt ? region_read_width(region) : 0, [&](ui::Block &block) {
+    out.resize(size_t(block.buttons_ptrs.size()));
+    for (int64_t i = 0; i < block.buttons_ptrs.size(); i++) {
+      ui::Button *but = block.buttons_ptrs[i].get();
+      if (but->poin == nullptr || but->rnaprop != nullptr) {
+        continue;
+      }
+      BlenderButtonValue &v = out[size_t(i)];
+      v.found = true;
+      v.number = blender_button_is_number(*but);
+      v.value = v.number ? ui::button_value_get(but) : 0.0;
+      v.pushed = v.number ? false : ui::button_is_pushed(but) != 0;
+    }
+  });
+  return out;
+}
+
+bool layout_reader_button_apply(bContext *C,
+                                ARegion *region,
+                                const std::string &panel_idname,
+                                const int index,
+                                const bool number,
+                                const double value,
+                                const bool undo)
+{
+  PanelType *pt = region_panel_type(region, panel_idname);
+  bool ran = false;
+  /* (Blender's panels take their starting values from the evaluated data as they are drawn: the
+   * Transform panel's Dimensions keep the evaluated size and the scale as "before". Between two
+   * clicks Blender has redrawn, so evaluated again; two applies in a row here (a drag's moves, a
+   * typed value's change then its end) must see the first one's result the same way.) */
+  if (pt) {
+    CTX_data_ensure_evaluated_depsgraph(C);
+  }
+  layout_reader_with_panel_block(C, pt, pt ? region_read_width(region) : 0, [&](ui::Block &block) {
+    if (index < 0 || index >= block.buttons_ptrs.size()) {
+      return;
+    }
+    ui::Button *but = block.buttons_ptrs[index].get();
+    if (but->poin == nullptr || but->rnaprop != nullptr || (but->flag & ui::BUT_DISABLED) ||
+        blender_button_is_number(*but) != number)
+    {
+      return;
+    }
+    if (!number && (ui::button_is_pushed(but) != 0) == (value != 0.0)) {
+      ran = true; /* (Pressed as asked already.) */
+      return;
+    }
+    /* (Blender's execute wants the block in the region's list, for its time: as the Outliner's
+     * and the Action editor's native rows run Blender's buttons.) */
+    BLI_addtail(&region->runtime->uiblocks, &block);
+    if (number) {
+      ui::button_execute_value(C, region, but, value);
+    }
+    else {
+      ui::button_execute(C, region, but);
+    }
+    if (undo) {
+      ui::button_undo_queue(but);
+    }
+    BLI_remlink(&region->runtime->uiblocks, &block);
+    /* Its postponed functions now, as after an event: the button's function, the block's handle
+     * function (the Transform panel's `do_view3d_region_buttons`) and the undo push. */
+    ui::button_funcs_after_apply(C);
+    ran = true;
+  });
+  return ran;
 }
 
 ReadPanel layout_reader_read_block(const ui::Block &block_ref,
@@ -552,14 +680,24 @@ ReadPanel layout_reader_read_block(const ui::Block &block_ref,
         continue;
       }
       const bool array = RNA_property_array_check(but.rnaprop);
-      const int index = array ? but.rnaindex : -1;
+      /* (A row is one element only for a number or a toggle with its index (below); any other
+       * array button, Blender's icon-only lock toggles drawn one per element, is the whole array:
+       * its elements are one row.) -=S=- 12-09 */
+      const bool one_element = array && but.rnaindex >= 0 &&
+                               ELEM(but.type, ui::ButtonType::Num, ui::ButtonType::NumSlider,
+                                    ui::ButtonType::Toggle, ui::ButtonType::Checkbox);
+      const int index = one_element ? but.rnaindex : -1;
       const std::string key = data + "|" + *path + "|" + std::to_string(index);
       if (!rows.empty() && rows.back().key == key) {
         continue; /* (An expanded enum's other items, a vector's: one row.) */
       }
       /* (An expanded enum's button says its item, not the setting; Blender draws the row of items
        * with no name of its own, so the row has none: "-".) */
-      std::string text = but.type == ui::ButtonType::Row ? std::string("-") : but.str;
+      /* (An enum menu's button says its value; its name, when Blender draws one, is a label
+       * beside it: `prop(..., text="")` draws the value alone.) -=S=- 12-09 */
+      std::string text = ELEM(but.type, ui::ButtonType::Row, ui::ButtonType::Menu) ?
+                             std::string("-") :
+                             but.str;
       /* (A number button's text ends in Blender's separator, "Pass Index: ".) */
       while (!text.empty() && (text.back() == ' ' || text.back() == ':')) {
         text.pop_back();
@@ -580,9 +718,7 @@ ReadPanel layout_reader_read_block(const ui::Block &block_ref,
       {
         json += ", \"invert\": true";
       }
-      if (array && but.rnaindex >= 0 && ELEM(but.type, ui::ButtonType::Num, ui::ButtonType::NumSlider,
-                                              ui::ButtonType::Toggle, ui::ButtonType::Checkbox))
-      {
+      if (one_element) {
         json += ", \"index\": " + std::to_string(but.rnaindex);
       }
       json += "}";
@@ -614,10 +750,21 @@ ReadPanel layout_reader_read_block(const ui::Block &block_ref,
     if (ELEM(but.type, ui::ButtonType::Pulldown, ui::ButtonType::Menu)) {
       if (MenuType *mt = ui::button_menutype_get(&but)) {
         flush_label();
+        /* (`menu(..., text="", icon=...)` with a menu of no label: the icon alone, "-".)
+         * -=S=- 12-09 */
+        std::string text = but.str.empty() ? std::string(mt->label) : but.str;
+        const std::string icon = reader_icon_name(but.icon);
+        std::string extra;
+        if (text.empty() && !icon.empty()) {
+          text = "-";
+        }
+        if (!icon.empty()) {
+          extra = ", \"icon\": " + json_string(icon);
+        }
         rows.push_back({"",
                         "{\"operator\": \"wm.call_menu\", \"props\": {\"name\": " +
-                            json_string(mt->idname) + "}, \"text\": " +
-                            json_string(but.str.empty() ? mt->label : but.str) + "}",
+                            json_string(mt->idname) + "}, \"text\": " + json_string(text) +
+                            extra + "}",
                         "",
                         true,
                         but.rect.ymin,
@@ -627,6 +774,62 @@ ReadPanel layout_reader_read_block(const ui::Block &block_ref,
     }
     /* Not read. */
     flush_label();
+    /* -=S=- (interface, 12-09) Blender's own value button: a number or a toggle on a C pointer
+     * (`uiDefButF`, `uiDefButBit`), applied by its function and the block's handle function as
+     * Blender's click applies it (the 3D view's Transform: Dimensions, the edit modes' Median,
+     * Global / Local). Read as a row the host runs through Blender
+     * (`blender_button_apply`): the panel, the button's place in it, and how it shows. Its value
+     * isn't in the row: the host reads it live (`blender_button_values`). */
+    if (but.poin != nullptr && but.rnaprop == nullptr && but.optype == nullptr &&
+        !(but.flag & ui::BUT_DISABLED) &&
+        ELEM(but.type, ui::ButtonType::Num, ui::ButtonType::NumSlider, ui::ButtonType::Toggle,
+             ui::ButtonType::ToggleN, ui::ButtonType::Checkbox, ui::ButtonType::CheckboxN,
+             ui::ButtonType::ButToggle))
+    {
+      const bool number = ELEM(but.type, ui::ButtonType::Num, ui::ButtonType::NumSlider);
+      std::string text = but.str;
+      while (!text.empty() && (text.back() == ' ' || text.back() == ':')) {
+        text.pop_back();
+      }
+      if (number && label_but && same_line(*label_but, but)) {
+        text = label;
+        label.clear();
+        label_but = nullptr;
+      }
+      flush_label();
+      char buf[512];
+      if (number) {
+        const float step = but.type == ui::ButtonType::Num ?
+                               static_cast<const ui::ButtonNumber &>(but).step_size :
+                               static_cast<const ui::ButtonNumberSlider &>(but).step_size;
+        const float precision = but.type == ui::ButtonType::Num ?
+                                    static_cast<const ui::ButtonNumber &>(but).precision :
+                                    static_cast<const ui::ButtonNumberSlider &>(but).precision;
+        const int unit = int(but.unit_type) << 16;
+        snprintf(buf, sizeof(buf),
+                 ", \"number\": true, \"min\": %g, \"max\": %g, \"soft_min\": %g, "
+                 "\"soft_max\": %g, \"step\": %g, \"precision\": %d, \"integer\": %s, "
+                 "\"slider\": %s, \"unit\": \"%s\"",
+                 double(but.hardmin), double(but.hardmax), double(but.softmin),
+                 double(but.softmax), double(step), int(precision),
+                 ui::button_is_float(&but) ? "false" : "true",
+                 but.type == ui::ButtonType::NumSlider ? "true" : "false",
+                 unit == PROP_UNIT_LENGTH   ? "length" :
+                 unit == PROP_UNIT_ROTATION ? "rotation" :
+                                              "");
+      }
+      else {
+        snprintf(buf, sizeof(buf), ", \"toggle\": true");
+      }
+      rows.push_back({"",
+                      "{\"blender_button\": " + std::to_string(but_index) +
+                          ", \"panel\": " + json_string(id) + ", \"text\": " +
+                          json_string(text) + buf + "}",
+                      ""});
+      rows.back().ymin = but.rect.ymin;
+      rows.back().ymax = but.rect.ymax;
+      continue;
+    }
     if (ui::button_paneltype_get(const_cast<ui::Button *>(&but))) {
       unread("a popover");
     }

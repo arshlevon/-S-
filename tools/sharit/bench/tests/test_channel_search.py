@@ -23,10 +23,17 @@ import test_drawer_headers_anim as anim
 import test_search
 import workspace_steps as steps
 
-# The field's height: interface's `text` item asks 44 pt (`sharit_header.mm`), but its header
-# group holds 40 pt in the drawer's bar and 38 in the main row (the constraints conflict; told to
-# interface 12-09). The header's own least item height until that is fixed; then 43.5.
-LEAST_PT = 37.5
+# The field's height a touch reaches it by (interface, 12-09, the master's ruling): interface's
+# `text` item (`sharit_header.mm`, `SHHeaderSearchField`) is drawn 38 pt as the header's other
+# items and answers touches over 44 pt, up and down inside its group; the bench's hit size ("hs",
+# the field's own `pointInside`) is what is read, as the layout check's "small" rule reads it.
+LEAST_PT = 43.5
+FIELD = "SHHeaderSearchField"
+
+
+def _touch_height(v):
+    """(interface, 12-09) The height a touch reaches a field by: its hit size, else its frame."""
+    return v["hs"][1] if v.get("hs") else v.frame[3]
 
 FILL, MAIN_BAR, MAIN_EXIT = "drawer.bar.fill", "main.bar", "main.bar.exit"
 SPACE = ("_a = max((a for a in bpy.context.window.screen.areas if a.ui_type == %r),\n"
@@ -50,15 +57,15 @@ ROW = "SHAnimChannelRowView"
 def _field(b, inside):
     """The header's search field: 44 pt, a touch reaches it (measured once the header's glass has
     settled: its group grows in as it shows)."""
-    b.wait_for(cls="UISearchTextField", inside=b.one(ident=inside), timeout=5.0)
+    b.wait_for(cls=FIELD, inside=b.one(ident=inside), timeout=5.0)
     try:
-        b.wait_until(lambda: b.one(cls="UISearchTextField", inside=b.one(ident=inside)).frame[3] >= LEAST_PT,
+        b.wait_until(lambda: _touch_height(b.one(cls=FIELD, inside=b.one(ident=inside))) >= LEAST_PT,
                      timeout=3.0, what="the search field at its full height")
     except AssertionError:
         pass  # (Said below, with its frame.)
-    field = b.one(cls="UISearchTextField", inside=b.one(ident=inside))
+    field = b.one(cls=FIELD, inside=b.one(ident=inside))
     x, y, w, h = field.frame
-    assert h >= LEAST_PT and w >= 120.0, "the search field is %r" % (field,)
+    assert _touch_height(field) >= LEAST_PT and w >= 120.0, "the search field is %r" % (field,)
     assert field.reachable, "a touch cannot reach the search field: %r" % (field,)
     return field
 
@@ -67,8 +74,8 @@ def _no_small_fields(b):
     """The channel list's band holds no field of its own (the 32 pt one), and no field is smaller
     than the header's (`LEAST_PT`) once the header has settled."""
     def small():
-        return [v for v in b.views() if v.cls.endswith("TextField") and v.visible[2] > 0 and
-                v.frame[3] < LEAST_PT]
+        return [v for v in b.views() if v.cls.endswith(("TextField", FIELD)) and
+                v.visible[2] > 0 and _touch_height(v) < LEAST_PT]
     try:
         b.wait_until(lambda: not small(), timeout=3.0, what="no small field")
     except AssertionError:
@@ -173,7 +180,7 @@ def test_with_the_channel_list_hidden_there_is_no_search(b):
     anim._native(b, "Graph Editor")
     _field(b, headers.BAR)
     b.py(SPACE % "FCURVES" + "_s.show_region_channels = False\nresult = 1\n")
-    b.wait_until(lambda: not [v for v in b.find(cls="UISearchTextField", inside=b.one(ident=headers.BAR))
+    b.wait_until(lambda: not [v for v in b.find(cls=FIELD, inside=b.one(ident=headers.BAR))
                               if v.visible[2] > 0],
                  timeout=5.0, what="no search field with the channel list hidden")
     b.py(SPACE % "FCURVES" + "_s.show_region_channels = True\nresult = 1\n")

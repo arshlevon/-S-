@@ -184,6 +184,31 @@ struct SHHeaderItem {
 static constexpr CGFloat k_item = 38.0;
 static constexpr CGFloat k_id_max = 220.0;
 
+/** -=S=- (interface, 12-09) A group's row of items: it also answers the group's 3 pt padding
+ * above and below it, so a touch there reaches the item under it (an item answers 44 pt: the
+ * kit's controls by `SKTheme.minimumHitSize`, the search field below). Up and down only, inside
+ * its own group (38 + 3 + 3 = 44): never sideways into a neighbour. */
+@interface SHHeaderGroupRow : UIStackView
+@end
+@implementation SHHeaderGroupRow
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event
+{
+  return CGRectContainsPoint(CGRectInset(self.bounds, 0.0, -3.0), point);
+}
+@end
+
+/** -=S=- (interface, 12-09) The header's search field: drawn 38 pt as its neighbours, it answers
+ * touches over 44 pt (Apple's least touch area), up and down only. */
+@interface SHHeaderSearchField : UISearchTextField
+@end
+@implementation SHHeaderSearchField
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event
+{
+  const CGFloat dy = MAX(0.0, (44.0 - self.bounds.size.height) * 0.5);
+  return CGRectContainsPoint(CGRectInset(self.bounds, 0.0, -dy), point);
+}
+@end
+
 @implementation SHEditorHeader {
   std::shared_ptr<const PanelSetDesc> _desc;
   std::string _set;
@@ -950,11 +975,11 @@ static void image_layer_set(bContext *C, const int which, const int value)
   }
   if (kind == "text") {
     /* A text field for any string property: `prop` its path (from the section's data), `text`
-     * its placeholder and spoken name ("Search" without one). The system's search field, 44 pt
-     * tall (Apple's least touch target), written as it is typed, as Blender's filter fields are;
+     * its placeholder and spoken name ("Search" without one). The system's search field, drawn
+     * 38 pt and touched over 44 (Apple's least touch target), written as it is typed, as Blender's filter fields are;
      * one edit when typing ends. (The Asset Browser's `params.filter_search`; editors' channel
      * search.) */
-    UISearchTextField *field = [[UISearchTextField alloc] init];
+    UISearchTextField *field = [[SHHeaderSearchField alloc] init];
     field.placeholder = ns(rd.text.empty() ? "Search" : rd.text);
     field.accessibilityLabel = field.placeholder;
     field.returnKeyType = UIReturnKeySearch;
@@ -962,17 +987,38 @@ static void image_layer_set(bContext *C, const int which, const int value)
     field.autocapitalizationType = UITextAutocapitalizationTypeNone;
     field.spellCheckingType = UITextSpellCheckingTypeNo;
     __weak UISearchTextField *weak_field = field;
-    [field addAction:[UIAction actionWithHandler:^(UIAction *) {
-             [weak_self sk_setText:path section:s value:std::string(weak_field.text.UTF8String ?: "") finish:NO];
-           }]
-        forControlEvents:UIControlEventEditingChanged];
+    /* -=S=- (interface, 12-10) `"icon": "FILE_FOLDER"`: a folder's path (the File Browser's),
+     * not a search: a folder before it, Go, and Blender changes folder once, when typing ends
+     * (each letter would be a folder of its own). */
+    const bool folder = rd.icon == "FILE_FOLDER";
+    if (folder) {
+      UIImageView *glyph = [[UIImageView alloc]
+          initWithImage:[UIImage systemImageNamed:@"folder"]];
+      glyph.tintColor = UIColor.secondaryLabelColor;
+      field.leftView = glyph;
+      field.leftViewMode = UITextFieldViewModeAlways;
+      field.returnKeyType = UIReturnKeyGo;
+      field.clearButtonMode = UITextFieldViewModeNever;
+    }
+    if (!folder) {
+      [field addAction:[UIAction actionWithHandler:^(UIAction *) {
+               [weak_self sk_setText:path section:s value:std::string(weak_field.text.UTF8String ?: "") finish:NO];
+             }]
+          forControlEvents:UIControlEventEditingChanged];
+    }
     [field addAction:[UIAction actionWithHandler:^(UIAction *) {
              [weak_self sk_setText:path section:s value:std::string(weak_field.text.UTF8String ?: "") finish:YES];
            }]
         forControlEvents:UIControlEventEditingDidEnd];
     [field addAction:[UIAction actionWithHandler:^(UIAction *) { [weak_field resignFirstResponder]; }]
         forControlEvents:UIControlEventEditingDidEndOnExit];
-    fix_size(field, 160.0, 44.0);
+    /* -=S=- (12-09) Wide enough for its whole placeholder (it was cut at 160): the text, the
+     * magnifier before it (about 30 pt) and the clear button's room after it (about 30). */
+    const CGFloat words = ceil([field.placeholder
+                                   sizeWithAttributes:@{NSFontAttributeName : field.font}]
+                                   .width);
+    /* (Drawn 38 pt as the header's other items; it answers 44, #SHHeaderSearchField.) */
+    fix_size(field, MAX(160.0, words + 64.0), k_item);
     item.text = field;
     return field;
   }
@@ -1028,7 +1074,7 @@ static void image_layer_set(bContext *C, const int which, const int value)
   _desc = desc;
   for (int s = 0; s < int(desc->sections.size()); s++) {
     const SectionDesc &sd = desc->sections[s];
-    UIStackView *row = [[UIStackView alloc] init];
+    UIStackView *row = [[SHHeaderGroupRow alloc] init];
     row.axis = UILayoutConstraintAxisHorizontal;
     row.spacing = 0.0;
     row.alignment = UIStackViewAlignmentCenter;
@@ -1045,8 +1091,7 @@ static void image_layer_set(bContext *C, const int which, const int value)
     }
     /* A glass group as the 3D view's (15 pt outer radius, 3 pt padding, 44 pt). */
     SKGlassView *glass = [[SKGlassView alloc] initWithStyle:SKGlassStyleClear
-                                                      shape:SKGlassShapeCapsule];
-    glass.minimumCornerRadius = 15.0;
+                                                      shape:SKGlassShapeSection]; /* -=S=- 12-09 */
     row.translatesAutoresizingMaskIntoConstraints = NO;
     [glass.contentView addSubview:row];
     [NSLayoutConstraint activateConstraints:@[
@@ -1297,10 +1342,15 @@ static void refresh_toggle(bContext *C,
         return NO;
       }
       const std::string spec = text.substr(open + 1, close - open - 1);
-      const double v = get_number(b, rd.index);
+      /* -=S=- (interface, 12-10) A text property as it is (the Text Editor's file). */
+      const bool is_string = RNA_property_type(b.prop) == PROP_STRING;
+      const double v = is_string ? 0.0 : get_number(b, rd.index);
       std::string value;
       int decimals = -1;
-      if (sscanf(spec.c_str(), ":.%df", &decimals) == 1 && decimals >= 0 && decimals <= 9) {
+      if (is_string) {
+        value = get_string(b);
+      }
+      else if (sscanf(spec.c_str(), ":.%df", &decimals) == 1 && decimals >= 0 && decimals <= 9) {
         char buf[64];
         snprintf(buf, sizeof(buf), "%.*f", decimals, v);
         value = buf;

@@ -745,11 +745,20 @@ static bool addon_tabs_door_on()
  * host shows then (see "An Add-on's Sidebar Category in the Dock"). */
 static std::string g_sidebar_native;
 static constexpr const char *k_sidebar_set = "sharit_sidebar";
+/** -=S=- (interface, 12-09) The 3D view's own sidebar in Touch (#view3d_sidebar_view): its chosen
+ * category's panels, read in the main 3D view's sidebar region. */
+static constexpr const char *k_view3d_sidebar_set = "sharit_view3d_sidebar";
 static ARegion *main_sidebar(wmWindow *win, ScrArea **r_area);
+static bool region_exists(wmWindow *win_ptr, ScrArea *area_ptr, ARegion *region_ptr);
 static bool sidebar_category_read(bContext *C,
                                   wmWindow *win,
                                   const std::string &category,
-                                  std::string &r_sections);
+                                  std::string &r_sections,
+                                  bool partial,
+                                  bool *r_addon_not_whole = nullptr);
+/** -=S=- (interface, 12-09) The 3D view's sidebar category shown last holds an add-on's panel the
+ * reader doesn't read whole: Blender's own sidebar draws it (#view3d_sidebar_blender_draws). */
+static bool g_view3d_sidebar_blender_draws = false;
 
 /** The layout reader for add-ons' panels (`Documents/touch_layout_reader_off_`: every add-on
  * panel left to the "Show in Blender's Layout" row). */
@@ -2328,7 +2337,17 @@ static void host_msg_notify(bContext * /*C*/,
   host_schedule_message_refresh(host);
 }
 
+/** -=S=- (interface, 12-09) A row for one of Blender's own value buttons (#RowKind::BlenderButton):
+ * its control, set from Blender's value at each refresh. */
+struct BlenderButtonRow {
+  const RowDesc *desc = nullptr;
+  __weak UIControl *control = nil;
+};
+
 @implementation SHPanelHost {
+  std::vector<BlenderButtonRow> _blender_button_rows;
+  /** -=S=- (interface, 12-09) The 3D view's sidebar host: the category it shows. */
+  std::string _view3d_category;
   std::vector<LiveRow> _rows;
   /** The data-blocks the rows are bound to, as at their build (type, session uid, pointer):
    * a row's data deleted (its object, while a popover of its location is open) builds the rows
@@ -3255,6 +3274,7 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
   std::shared_ptr<PanelSetDesc> reader_before;
   std::string reader_sig;
   const bool sidebar_set = [_panelSetName isEqualToString:@(k_sidebar_set)];
+  const bool view3d_sidebar = [_panelSetName isEqualToString:@(k_view3d_sidebar_set)];
   if (!_rows_only && !sidebar_set && self.area && self.area->spacetype == SPACE_PROPERTIES &&
       addon_tabs_door_on())
   {
@@ -3325,11 +3345,37 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
       }
     }
   }
+  else if (!_rows_only && view3d_sidebar) {
+    /* -=S=- (interface, 12-09) The 3D view's own sidebar: the chosen category's panels read in
+     * the main 3D view's sidebar region; a panel not read whole yet is named, not drawn. */
+    std::string sections;
+    bool addon_not_whole = false;
+    if (!_view3d_category.empty()) {
+      sidebar_category_read(C, self.wmWin, _view3d_category, sections, true, &addon_not_whole);
+    }
+    g_view3d_sidebar_blender_draws = addon_not_whole;
+    if (sections != _reader_json) {
+      reader_before = _reader_desc;
+      _reader_json = sections;
+      _reader_desc = sections.empty() ?
+                         nullptr :
+                         panel_set_parse("sharit_view3d_sidebar_reader",
+                                         "{\"root\": \"scene\", \"needs\": \"\", \"sections\": [" +
+                                             sections + "]}");
+    }
+    if (_reader_desc) {
+      for (const SectionDesc &section : _reader_desc->sections) {
+        collect_visible(roots, section, root, visible);
+      }
+    }
+    reader_sig = "|view3d-sidebar:" + _view3d_category + ":" +
+                 std::to_string(std::hash<std::string>()(_reader_json));
+  }
   else if (!_rows_only && sidebar_set) {
     /* -=S=-: an add-on's sidebar category, read in the main editor's sidebar. No longer whole
      * (a poll, a mode): the dock goes back to Properties' own tab. */
     std::string sections;
-    if (!sidebar_category_read(C, self.wmWin, g_sidebar_native, sections)) {
+    if (!sidebar_category_read(C, self.wmWin, g_sidebar_native, sections, false)) {
       trace("panels: the sidebar's %s no longer read whole: Properties again",
             g_sidebar_native.c_str());
       g_sidebar_native.clear();
@@ -3388,6 +3434,7 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
   [self sk_updateValuesWithContext:C roots:roots];
   [self sk_refreshCurvesWithContext:C];
   [self sk_refreshRamps];
+  [self sk_refreshBlenderButtonsWithContext:C];
   trace("panels refresh: values updated");
   _refreshCount++;
   _lastRefreshMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
@@ -3408,6 +3455,7 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
   _section_modifiers.clear();
   _section_modifier_index.clear();
   _rows.clear();
+  _blender_button_rows.clear();
   _curve_rows.clear();
   _list_rows.clear();
   _ramp_rows.clear();
@@ -3915,6 +3963,8 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
       return [self sk_buildPaletteRow:rd data:data context:C roots:roots key:key];
     case RowKind::IconToggles: /* (editors, 12-09) */
       return [self sk_buildIconTogglesRow:rd data:data context:C roots:roots key:key];
+    case RowKind::BlenderButton: /* -=S=- (interface, 12-09) */
+      return [self sk_buildBlenderButtonRow:rd];
   }
 
   LiveRow live;
@@ -5536,6 +5586,21 @@ static NSString *icon_toggle_role(const TrailingDesc &td, const PropInfo &info)
     button.accessibilityLabel = op_name;
   }
   button.tooltip = ot->description ? ns(ot->description) : nil;
+  /* (An icon-only menu: what Blender's tooltip says of the menu, for VoiceOver and the pointer.)
+   * -=S=- 12-09 */
+  if (icon_only && rd.op == "wm.call_menu") {
+    for (const auto &prop : rd.op_props) {
+      std::string name = prop.second;
+      if (name.size() > 2 && (name.front() == '\'' || name.front() == '"')) {
+        name = name.substr(1, name.size() - 2);
+      }
+      MenuType *mt = prop.first == "name" ? WM_menutype_find(name, true) : nullptr;
+      if (mt && mt->description && mt->description[0]) {
+        button.tooltip = ns(mt->description);
+        button.accessibilityHint = ns(mt->description);
+      }
+    }
+  }
   /* (Its operator, for the checks' press: an operator row isn't one of the host's live rows.) */
   button.accessibilityIdentifier = ns("op:" + rd.op);
   const std::string idname = rd.op;
@@ -8140,6 +8205,168 @@ static UILabel *addon_value_label(NSString *text, UITraitCollection *traits)
   });
 }
 
+/* -------------------------------------------------------------------- */
+/* -=S=- (interface, 12-09) Blender's own value buttons (#RowKind::BlenderButton): the 3D view's
+ * Transform (Dimensions, the edit modes' Median, Global / Local), read by the layout reader. The
+ * value is Blender's, read at each refresh; a change runs the button through Blender as a click
+ * (`layout_reader_button_apply`): its function, the block's handle function, its undo step. */
+
+/** Where a Blender button row's panel is laid out and run: the region the host's set reads its
+ * panels in (an add-on's or the 3D view's sidebar category: the main editor's sidebar). */
+- (void)sk_setSidebarCategory:(const std::string &)category
+{
+  _view3d_category = category;
+}
+
+- (ARegion *)sk_blenderButtonRegion:(ScrArea **)r_area
+{
+  ScrArea *area = nullptr;
+  if ([_panelSetName isEqualToString:@(k_sidebar_set)] ||
+      [_panelSetName isEqualToString:@(k_view3d_sidebar_set)])
+  {
+    ARegion *sidebar = main_sidebar(self.wmWin, &area);
+    *r_area = area;
+    return sidebar;
+  }
+  *r_area = self.area;
+  return self.region;
+}
+
+- (UIView *)sk_buildBlenderButtonRow:(const RowDesc &)rd
+{
+  const BlenderButtonDesc &bd = rd.blender_button;
+  const RowDesc *desc = &rd;
+  __weak SHPanelHost *weak_self = self;
+  UIControl *control = nil;
+  NSString *ident = [NSString stringWithFormat:@"blender_button:%s:%d", rd.prop.c_str(), rd.index];
+  if (bd.number) {
+    SKNumberField *field = [[SKNumberField alloc] initWithFrame:CGRectZero];
+    field.integer = bd.integer;
+    field.hardMin = bd.min;
+    field.hardMax = bd.max;
+    field.softMin = bd.soft_min;
+    field.softMax = bd.soft_max;
+    field.step = bd.step;
+    field.precision = bd.precision;
+    field.showsSlider = bd.slider;
+    PropInfo info;
+    info.kind = bd.integer ? ValueKind::Int : ValueKind::Float;
+    info.precision = bd.precision;
+    info.unit_type = bd.unit == "length"   ? RNA_SUBTYPE_UNIT_VALUE(PROP_UNIT_LENGTH) :
+                     bd.unit == "rotation" ? RNA_SUBTYPE_UNIT_VALUE(PROP_UNIT_ROTATION) :
+                                             0;
+    field.formatter = ^NSString *(double value) {
+      if (door::context() == nullptr) {
+        return [NSString stringWithFormat:@"%.*f", int(info.precision), value];
+      }
+      return ns(format_number(door::context(), Binding(), info, value));
+    };
+    field.parser = ^BOOL(NSString *text, double *out_value) {
+      if (door::context() == nullptr) {
+        return [SKNumberField evaluateExpression:text unitSuffix:nil value:out_value];
+      }
+      return parse_number(door::context(), info, text.UTF8String, out_value);
+    };
+    __weak SKNumberField *weak_field = field;
+    /* (A drag applies as it goes, as Blender's does; its end, or a typed value, is one undo
+     * step. A cancel puts the first value back, with none.) */
+    [field addAction:[UIAction actionWithHandler:^(UIAction *) {
+             [weak_self sk_applyBlenderButton:desc value:weak_field.value undo:NO];
+           }]
+        forControlEvents:UIControlEventValueChanged];
+    [field addAction:[UIAction actionWithHandler:^(UIAction *) {
+             [weak_self sk_applyBlenderButton:desc value:weak_field.value undo:YES];
+           }]
+        forControlEvents:UIControlEventEditingDidEnd];
+    control = field;
+  }
+  else {
+    SKSwitch *sw = [SKSwitch switchWithLabel:ns(rd.text) style:SKCheckStyleSwitch];
+    __weak SKSwitch *weak_sw = sw;
+    [sw addAction:[UIAction actionWithHandler:^(UIAction *) {
+          [weak_self sk_applyBlenderButton:desc value:weak_sw.value ? 1.0 : 0.0 undo:YES];
+        }]
+        forControlEvents:UIControlEventValueChanged];
+    control = sw;
+  }
+  control.accessibilityIdentifier = ident;
+  control.accessibilityLabel = ns(rd.text);
+  _blender_button_rows.push_back({desc, control});
+  const BOOL label_beside = !bd.number;
+  SKPropertyRow *row = [[SKPropertyRow alloc] initWithLabel:label_beside ? nil : ns(rd.text)
+                                                    control:control
+                                                  decorator:nil];
+  if (label_beside) {
+    row.splitFraction = 0.0;
+  }
+  return row;
+}
+
+- (void)sk_applyBlenderButton:(const RowDesc *)desc value:(double)value undo:(BOOL)undo
+{
+  bContext *C = door::context();
+  if (C == nullptr || !region_exists(self.wmWin, self.area, self.region)) {
+    return;
+  }
+  ScrArea *area = nullptr;
+  ARegion *region = [self sk_blenderButtonRegion:&area];
+  if (region == nullptr) {
+    return;
+  }
+  const std::string panel = desc->prop;
+  const int index = desc->index;
+  const bool number = desc->blender_button.number;
+  bool ran = false;
+  with_region_context(C, self.wmWin, area, region, [&]() {
+    ran = layout_reader_button_apply(C, region, panel, index, number, value, undo);
+  });
+  trace("panels: Blender's button %s #%d %s %g%s", panel.c_str(), index,
+        ran ? "set to" : "not there now, not set to", value, undo ? " (undo step)" : "");
+}
+
+- (void)sk_refreshBlenderButtonsWithContext:(bContext *)C
+{
+  if (_blender_button_rows.empty() || C == nullptr) {
+    return;
+  }
+  ScrArea *area = nullptr;
+  ARegion *region = [self sk_blenderButtonRegion:&area];
+  if (region == nullptr) {
+    return;
+  }
+  /* (Each panel laid out once.) */
+  std::map<std::string, std::vector<BlenderButtonValue>> values;
+  with_region_context(C, self.wmWin, area, region, [&]() {
+    for (const BlenderButtonRow &r : _blender_button_rows) {
+      if (!values.count(r.desc->prop)) {
+        values[r.desc->prop] = layout_reader_button_values(C, region, r.desc->prop);
+      }
+    }
+  });
+  for (const BlenderButtonRow &r : _blender_button_rows) {
+    UIControl *control = r.control;
+    const std::vector<BlenderButtonValue> &v = values[r.desc->prop];
+    if (control == nil || r.desc->index < 0 || size_t(r.desc->index) >= v.size() ||
+        !v[size_t(r.desc->index)].found)
+    {
+      continue;
+    }
+    const BlenderButtonValue &bv = v[size_t(r.desc->index)];
+    if ([control isKindOfClass:SKNumberField.class]) {
+      SKNumberField *field = (SKNumberField *)control;
+      if (!field.dragging && !field.typedEditing && field.value != bv.value) {
+        field.value = bv.value;
+      }
+    }
+    else if ([control isKindOfClass:SKSwitch.class]) {
+      SKSwitch *sw = (SKSwitch *)control;
+      if (sw.value != bv.pushed) {
+        [sw setValue:bv.pushed animated:NO];
+      }
+    }
+  }
+}
+
 - (void)sk_editFinished:(size_t)row_index component:(int)component
 {
   const LiveRow *live = [self sk_row:row_index];
@@ -9954,14 +10181,37 @@ static ARegion *main_sidebar(wmWindow *win, ScrArea **r_area)
   return area ? BKE_area_find_region_type(area, RGN_TYPE_UI) : nullptr;
 }
 
+/** -=S=- (interface, 12-09) Blender's own rule for a sidebar panel tagged for a mode
+ * (`panel_add_check` with the 3D view sidebar's contexts, `ED_view3d_buttons_contexts`): a panel
+ * whose `bl_context` is set shows only in that mode. (The add-on read of 12-08 skipped it, and a
+ * panel an add-on tagged for one mode showed in the dock in every mode.) Other editors' sidebars
+ * pass no contexts to Blender's check: every panel is in. */
+static bool sidebar_panel_in_mode(const bContext *C, const ScrArea *area, const PanelType &pt)
+{
+  if (pt.context[0] == '\0' || area == nullptr || area->spacetype != SPACE_VIEW3D) {
+    return true;
+  }
+  for (const char *c : ED_view3d_buttons_contexts(C)) {
+    if (c && STREQ(c, pt.context)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** A sidebar category's panels Blender would draw now (`panel_add_check`'s rules, the category
  * as the sidebar's tabs filter), read: their sections; false when one isn't read whole or none
  * shows. */
 static bool sidebar_category_read(bContext *C,
                                   wmWindow *win,
                                   const std::string &category,
-                                  std::string &r_sections)
+                                  std::string &r_sections,
+                                  const bool partial,
+                                  bool *r_addon_not_whole)
 {
+  if (r_addon_not_whole) {
+    *r_addon_not_whole = false;
+  }
   ScrArea *area = nullptr;
   ARegion *region = main_sidebar(win, &area);
   if (region == nullptr || region->runtime->type == nullptr || category.empty()) {
@@ -9974,6 +10224,9 @@ static bool sidebar_category_read(bContext *C,
     const WorkSpace *workspace = CTX_wm_workspace(C);
     for (PanelType &pt : region->runtime->type->paneltypes) {
       if (pt.parent != nullptr || !STREQ(pt.category, category.c_str())) {
+        continue;
+      }
+      if (!sidebar_panel_in_mode(C, area, pt)) {
         continue;
       }
       if (pt.owner_id[0] && workspace && !BKE_workspace_owner_id_check(workspace, pt.owner_id)) {
@@ -10001,6 +10254,18 @@ static bool sidebar_category_read(bContext *C,
       }
       if (!read.whole) {
         whole = false; /* (Read on: the trace names every panel that isn't.) */
+        if (r_addon_not_whole && pt.owner_id[0]) {
+          *r_addon_not_whole = true;
+        }
+        if (partial) {
+          /* -=S=- (interface, 12-09) The 3D view's own sidebar shows what it reads whole, and
+           * names each panel it doesn't yet (#view3d_sidebar_view): nothing Blender-drawn. */
+          r_sections += std::string(r_sections.empty() ? "" : ", ") + "{\"id\": " +
+                        layout_reader_json_string(pt.idname) + ", \"title\": " +
+                        layout_reader_json_string(CTX_IFACE_(pt.translation_context, pt.label)) +
+                        ", \"rows\": [{\"label\": \"Not shown here yet\"}]}";
+          count++;
+        }
         continue;
       }
       if (!read.section_json.empty()) {
@@ -10020,7 +10285,7 @@ bool blender::ed::sharit::addon_sidebar_native_show(bContext *C,
     return false;
   }
   std::string sections;
-  if (!sidebar_category_read(C, CTX_wm_window(C), category, sections)) {
+  if (!sidebar_category_read(C, CTX_wm_window(C), category, sections, false)) {
     return false;
   }
   panel_set_register(k_sidebar_set, R"({"root": "scene", "needs": "", "sections": []})");
@@ -10044,6 +10309,138 @@ std::string blender::ed::sharit::addon_sidebar_native_shown()
 void blender::ed::sharit::addon_sidebar_native_clear()
 {
   g_sidebar_native.clear();
+}
+
+/* -------------------------------------------------------------------- */
+/** -=S=- (interface, 12-09) The 3D view's own sidebar in Touch: a Liquid Glass panel at the
+ * window's trailing edge (`sharit_touch_layout.mm`), its tabs Blender's categories, its panels
+ * read in the main 3D view's sidebar region. Open and closed, and the chosen tab, stay Blender's
+ * (the region's hidden flag; its active category). */
+
+std::vector<std::string> blender::ed::sharit::view3d_sidebar_categories(
+    bContext *C, wmWindow *win, std::vector<std::string> *r_addon_only)
+{
+  std::vector<std::string> out;
+  /* (Each category shown now, in Blender's order, and whether a panel of Blender's own is in it:
+   * an add-on's panel has its module as owner.) -=S=- (interface, 12-09) */
+  std::vector<std::pair<std::string, bool>> found;
+  ScrArea *area = nullptr;
+  ARegion *region = main_sidebar(win, &area);
+  if (C == nullptr || region == nullptr || area->spacetype != SPACE_VIEW3D ||
+      region->runtime->type == nullptr)
+  {
+    return out;
+  }
+  with_region_context(C, win, area, region, [&]() {
+    const WorkSpace *workspace = CTX_wm_workspace(C);
+    for (PanelType &pt : region->runtime->type->paneltypes) {
+      if (pt.parent != nullptr || pt.category[0] == '\0' || (pt.flag & PANEL_TYPE_INSTANCED)) {
+        continue;
+      }
+      if (!sidebar_panel_in_mode(C, area, pt)) {
+        continue;
+      }
+      if (pt.owner_id[0] && workspace && !BKE_workspace_owner_id_check(workspace, pt.owner_id)) {
+        continue;
+      }
+      if (pt.draw && pt.poll && !pt.poll(C, &pt)) {
+        continue;
+      }
+      auto it = std::find_if(found.begin(), found.end(), [&](const auto &f) {
+        return f.first == pt.category;
+      });
+      if (it == found.end()) {
+        found.emplace_back(pt.category, pt.owner_id[0] == '\0');
+      }
+      else if (pt.owner_id[0] == '\0') {
+        it->second = true;
+      }
+    }
+  });
+  for (const auto &[category, blender_own] : found) {
+    if (blender_own || r_addon_only == nullptr) {
+      out.push_back(category);
+    }
+    else {
+      r_addon_only->push_back(category);
+    }
+  }
+  return out;
+}
+
+std::string blender::ed::sharit::view3d_sidebar_category(wmWindow *win,
+                                                        const std::vector<std::string> &categories)
+{
+  ScrArea *area = nullptr;
+  ARegion *region = main_sidebar(win, &area);
+  if (region == nullptr || categories.empty()) {
+    return {};
+  }
+  /* (Blender's own record of the tabs chosen, latest first: the first that shows now. Blender's
+   * `panel_category_active_get` asks its last layout's tabs, which a hidden region hasn't.) */
+  for (PanelCategoryStack &pc : region->panels_category_active) {
+    if (std::find(categories.begin(), categories.end(), pc.idname) != categories.end()) {
+      return pc.idname;
+    }
+  }
+  return categories.front();
+}
+
+void blender::ed::sharit::view3d_sidebar_category_set(wmWindow *win, const std::string &category)
+{
+  ScrArea *area = nullptr;
+  if (ARegion *region = main_sidebar(win, &area)) {
+    ui::panel_category_active_set(region, category.c_str());
+  }
+}
+
+bool blender::ed::sharit::view3d_sidebar_open(wmWindow *win)
+{
+  ScrArea *area = nullptr;
+  const ARegion *region = main_sidebar(win, &area);
+  return region && area->spacetype == SPACE_VIEW3D && !(region->flag & RGN_FLAG_HIDDEN);
+}
+
+void *blender::ed::sharit::view3d_sidebar_view(wmWindow *win)
+{
+  ScrArea *area = nullptr;
+  ARegion *region = main_sidebar(win, &area);
+  if (region == nullptr) {
+    return nullptr;
+  }
+  panel_set_register(k_view3d_sidebar_set, R"({"root": "scene", "needs": "", "sections": []})");
+  SHPanelHost *host = [[SHPanelHost alloc] initWithFrame:CGRectMake(0, 0, 320, 600)];
+  host.panelSetName = @(k_view3d_sidebar_set);
+  host.accessibilityIdentifier = @"view3d-sidebar.panels";
+  [host sk_setWin:win area:area region:region];
+  return (__bridge_retained void *)host;
+}
+
+void blender::ed::sharit::view3d_sidebar_view_refresh(void *view,
+                                                     bContext *C,
+                                                     wmWindow *win,
+                                                     const std::string &category)
+{
+  SHPanelHost *host = (__bridge SHPanelHost *)view;
+  if (host == nil || C == nullptr) {
+    return;
+  }
+  ScrArea *area = nullptr;
+  ARegion *region = main_sidebar(win, &area);
+  if (region == nullptr) {
+    return;
+  }
+  /* (The main 3D view's sidebar region now: another workspace's, after a switch.) */
+  [host sk_setWin:win area:area region:region];
+  [host sk_setSidebarCategory:category];
+  with_region_context(C, win, area, region, [&]() {
+    [host refreshWithContext:C];
+  });
+}
+
+bool blender::ed::sharit::view3d_sidebar_blender_draws()
+{
+  return g_view3d_sidebar_blender_draws;
 }
 
 /** \} */
