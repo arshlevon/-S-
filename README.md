@@ -10,13 +10,20 @@
 </p>
 
 <p align="center">
-  <a href="https://testflight.apple.com/join/xrTsUMHr"><b>Join the beta on TestFlight</b></a> ·
+  <a href="https://testflight.apple.com/join/xrTsUMHr"><b>Join the beta on TestFlight</b></a> (down for now) ·
   <a href="doc/ipad/INSTALL.md"><b>How to install</b></a> ·
   <a href="doc/ipad/DIFFERENCES.md"><b>What's different from Blender</b></a> ·
   <a href="https://github.com/arshlevon/-S-/issues"><b>Report a bug</b></a> ·
   <a href="doc/ipad/BUILDING.md">Build from source</a> ·
   <a href="https://buy.stripe.com/28E4gz2j55w1cJS1kn8k800">Buy Me Coffee</a>
 </p>
+
+> [!WARNING]
+> **TestFlight is down for now.** The public TestFlight link has no build to install until a
+> problem with TestFlight is fixed. Until then, install -=S=- by **sideloading** the `.ipa` from the
+> [latest release](https://github.com/arshlevon/-S-/releases/latest)
+> ([how](doc/ipad/INSTALL.md#sideloading)), or **[build it from source](doc/ipad/BUILDING.md)**.
+> This note goes away when TestFlight works again.
 
 ---
 
@@ -52,8 +59,8 @@ This is an early public beta. Expect rough edges: some editors are only partly c
 and it can crash. **Save often**, and please [report what you find](https://github.com/arshlevon/-S-/issues/new):
 your iPad model, iPadOS version, what you did, and what happened.
 
-The current release is **beta 1.04**, on [TestFlight](https://testflight.apple.com/join/xrTsUMHr)
-(build 5.3.0 (6)) and as `S-beta-1.04.ipa`. What's new in it is in the
+The current release is **beta 1.04**, as `S-beta-1.04.ipa` to sideload. It isn't on TestFlight
+while TestFlight is down (see the note at the top). What's new in it is in the
 [release notes](https://github.com/arshlevon/-S-/releases/tag/beta-1.04).
 
 **New in this beta:** pull-down menus open with a tap again, a Startup Interface preference that
@@ -78,11 +85,14 @@ Known issues:
 
 ## Install
 
-**TestFlight (recommended).** On your iPad, install Apple's [TestFlight](https://apps.apple.com/app/testflight/id899247664)
+**TestFlight is down for now:** its public link has no build to install until a problem with
+TestFlight is fixed. Until then, sideload or build from source.
+
+**TestFlight (when it works again).** On your iPad, install Apple's [TestFlight](https://apps.apple.com/app/testflight/id899247664)
 app, then open **[https://testflight.apple.com/join/xrTsUMHr](https://testflight.apple.com/join/xrTsUMHr)** and tap **Accept** and **Install**. No computer and no
 Developer Mode are needed, and new builds arrive through TestFlight.
 
-**Sideloading (alternative).** Download `S-beta-1.04.ipa` from the
+**Sideloading (works now).** Download `S-beta-1.04.ipa` from the
 [latest release](https://github.com/arshlevon/-S-/releases/latest) and sideload it with your own
 Apple ID, using **AltStore**, **SideStore** or **Sideloadly**.
 

@@ -1,5 +1,10 @@
 # Installing -=S=- on your iPad (beta)
 
+> [!WARNING]
+> **TestFlight is down for now.** The public TestFlight link has no build to install until a
+> problem with TestFlight is fixed. Until then, use **[Sideloading](#sideloading)** below, or
+> **[build it yourself](BUILDING.md)**. This note goes away when TestFlight works again.
+
 There are two ways to install the beta:
 
 - **[TestFlight](#testflight-recommended)** (recommended): Apple's beta app installs -=S=- and
@@ -13,6 +18,8 @@ on iPads with an A14, A15 or A16 chip (iPad Air 4th generation, iPad mini 6th ge
 10th generation).
 
 ## TestFlight (recommended)
+
+**Down for now** (see the note at the top): sideload until TestFlight works again.
 
 1. On your iPad, install **TestFlight** from the App Store
    ([link](https://apps.apple.com/app/testflight/id899247664)).
