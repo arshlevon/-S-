@@ -196,6 +196,16 @@ extern "C" void GHOST_iosDocumentAccessTake(void *nsurl);
   ghost_ios_window_scene = [(UIWindowScene *)scene retain];
   session.userInfo = nil;
 
+  /* Ensure Cycles and other XDG-aware caches write inside the app sandbox's Caches directory
+   * instead of attempting to create `$HOME/.cache` in the read-only container root. */
+  if (getenv("XDG_CACHE_HOME") == nullptr) {
+    NSString *cachesDir = [NSSearchPathForDirectoriesInDomains(
+        NSCachesDirectory, NSUserDomainMask, YES) firstObject];
+    if (cachesDir.length > 0) {
+      setenv("XDG_CACHE_HOME", [cachesDir UTF8String], 0);
+    }
+  }
+
   main_ios_callback(argc, argv);
 
   /* Documents opened while the app was not running arrive with the connection options. */

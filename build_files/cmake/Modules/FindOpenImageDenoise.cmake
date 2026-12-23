@@ -70,6 +70,19 @@ foreach(COMPONENT ${_openimagedenoise_FIND_COMPONENTS})
   list(APPEND _openimagedenoise_LIBRARIES "${OPENIMAGEDENOISE_${UPPERCOMPONENT}_LIBRARY}")
 endforeach()
 
+# Search optional static helper libraries only alongside the matched OpenImageDenoise
+# library so cross-compilation or custom roots do not accidentally pick up host libraries
+# (e.g. Homebrew libdnnl) when using a shared-only OpenImageDenoise build.
+set(_openimagedenoise_STATIC_SEARCH_DIRS ${_openimagedenoise_SEARCH_DIRS})
+set(_openimagedenoise_STATIC_NO_DEFAULT_PATH "")
+if(OPENIMAGEDENOISE_OPENIMAGEDENOISE_LIBRARY)
+  get_filename_component(
+    _openimagedenoise_LIB_DIR "${OPENIMAGEDENOISE_OPENIMAGEDENOISE_LIBRARY}" DIRECTORY
+  )
+  set(_openimagedenoise_STATIC_SEARCH_DIRS "${_openimagedenoise_LIB_DIR}")
+  set(_openimagedenoise_STATIC_NO_DEFAULT_PATH NO_DEFAULT_PATH)
+endif()
+
 foreach(COMPONENT ${_openimagedenoise_FIND_STATIC_COMPONENTS})
   string(TOUPPER ${COMPONENT} UPPERCOMPONENT)
 
@@ -77,9 +90,10 @@ foreach(COMPONENT ${_openimagedenoise_FIND_STATIC_COMPONENTS})
     NAMES
       ${COMPONENT}
     HINTS
-      ${_openimagedenoise_SEARCH_DIRS}
+      ${_openimagedenoise_STATIC_SEARCH_DIRS}
     PATH_SUFFIXES
       lib64 lib
+    ${_openimagedenoise_STATIC_NO_DEFAULT_PATH}
   )
   mark_as_advanced(OPENIMAGEDENOISE_${UPPERCOMPONENT}_LIBRARY)
   if(OPENIMAGEDENOISE_${UPPERCOMPONENT}_LIBRARY)
@@ -126,3 +140,6 @@ unset(_openimagedenoise_FIND_COMPONENTS)
 unset(_openimagedenoise_FIND_STATIC_COMPONENTS)
 unset(_openimagedenoise_LIBRARIES)
 unset(_openimagedenoise_SEARCH_DIRS)
+unset(_openimagedenoise_LIB_DIR)
+unset(_openimagedenoise_STATIC_SEARCH_DIRS)
+unset(_openimagedenoise_STATIC_NO_DEFAULT_PATH)

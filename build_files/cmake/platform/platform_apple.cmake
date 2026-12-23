@@ -752,6 +752,30 @@ if(WITH_APPLE_CROSSPLATFORM)
 
     # Entitlements file reference
     # `release/ios` is hardcoded since we want to use the same entitlements for both iOS-Simulator and normal iOS builds.
-    set(CMAKE_XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS "${CMAKE_SOURCE_DIR}/release/ios/entitlements.plist")
+    option(
+      WITH_IOS_EXTENDED_VIRTUAL_ADDRESSING
+      "Enable com.apple.developer.kernel.extended-virtual-addressing entitlement (requires paid Apple Developer signing)"
+      OFF
+    )
+    if(WITH_IOS_EXTENDED_VIRTUAL_ADDRESSING)
+      set(_ios_entitlements "${CMAKE_BINARY_DIR}/release/ios/entitlements.plist")
+      file(READ "${CMAKE_SOURCE_DIR}/release/ios/entitlements.plist" _ios_entitlements_content)
+      string(REPLACE
+        "<!-- <key>com.apple.developer.kernel.extended-virtual-addressing</key> -->"
+        "<key>com.apple.developer.kernel.extended-virtual-addressing</key>"
+        _ios_entitlements_content "${_ios_entitlements_content}"
+      )
+      string(REPLACE
+        "<!-- <true/> -->"
+        "<true/>"
+        _ios_entitlements_content "${_ios_entitlements_content}"
+      )
+      file(WRITE "${_ios_entitlements}" "${_ios_entitlements_content}")
+      set(CMAKE_XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS "${_ios_entitlements}")
+      unset(_ios_entitlements)
+      unset(_ios_entitlements_content)
+    else()
+      set(CMAKE_XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS "${CMAKE_SOURCE_DIR}/release/ios/entitlements.plist")
+    endif()
   endif()
 endif()
