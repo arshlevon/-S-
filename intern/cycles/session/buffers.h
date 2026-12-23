@@ -161,6 +161,10 @@ class RenderBuffers {
   ~RenderBuffers();
 
   void reset(const BufferParams &params);
+  /* Allocate the buffer directly as device-backed shared memory on unified memory devices
+   * (avoiding duplicate host/device copies). Returns false if the device does not provide
+   * host-accessible shared memory. */
+  bool reset_shared(const BufferParams &params);
   void zero();
 
   bool copy_from_device();

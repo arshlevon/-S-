@@ -27,6 +27,8 @@ class OIDNDenoiser : public Denoiser {
                       bool allow_inplace_modification,
                       float2 pixel_jitter) override;
 
+  void release_resources() override;
+
 #ifdef WITH_OPENIMAGEDENOISE
   OIDNDenoiserBase base_;
 

@@ -6,6 +6,7 @@
 
 #include <atomic>
 
+#include "device/device.h"
 #include "graph/node.h"
 #include "scene/background.h"
 #include "scene/bake.h"
@@ -641,7 +642,14 @@ bool TileManager::read_full_buffer_from_disk(const string_view filename,
   if (!buffer_params_from_image_spec_atttributes(&buffer_params, image_spec)) {
     return false;
   }
-  buffers->reset(buffer_params);
+  if (buffers->buffer.device->info.type == DEVICE_METAL) {
+    if (!buffers->reset_shared(buffer_params)) {
+      buffers->reset(buffer_params);
+    }
+  }
+  else {
+    buffers->reset(buffer_params);
+  }
 
   if (!node_from_image_spec_atttributes(denoise_params, image_spec, ATTR_DENOISE_SOCKET_PREFIX)) {
     return false;

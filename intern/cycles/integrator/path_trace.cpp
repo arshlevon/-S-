@@ -1145,7 +1145,17 @@ void PathTrace::process_full_buffer_from_disk(string_view filename)
 
   progress_set_status("Reading full buffer from disk");
 
-  RenderBuffers full_frame_buffers(cpu_device_.get());
+  /* On Apple Silicon unified memory, allocate full_frame_buffers directly on the Metal denoiser
+   * device so GPU OIDN denoises in-place without triplicating multi-GB buffers across CPU/GPU. */
+  Device *full_frame_device = cpu_device_.get();
+  if (denoiser_ && render_scheduler_.is_denoiser_gpu_used()) {
+    if (Device *denoise_dev = denoiser_->get_denoiser_device()) {
+      if (denoise_dev->info.type == DEVICE_METAL) {
+        full_frame_device = denoise_dev;
+      }
+    }
+  }
+  RenderBuffers full_frame_buffers(full_frame_device);
 
   DenoiseParams denoise_params;
   if (!tile_manager_.read_full_buffer_from_disk(filename, &full_frame_buffers, &denoise_params)) {
@@ -1181,6 +1191,10 @@ void PathTrace::process_full_buffer_from_disk(string_view filename)
     /* Number of samples doesn't matter too much, since the samples count pass will be used. */
     denoiser_->denoise_buffer(
         full_frame_buffers.params, full_frame_buffers.params, &full_frame_buffers, 0, false);
+
+    /* Release temporary denoiser scratch & weights before tile_buffer_write() allocates the
+     * host full-frame RenderResult and image encoder buffers. */
+    denoiser_->release_resources();
 
     render_state_.has_denoised_result = true;
   }

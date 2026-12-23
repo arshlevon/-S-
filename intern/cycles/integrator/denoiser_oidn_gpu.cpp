@@ -377,6 +377,14 @@ bool OIDNDenoiserGPU::denoise_run(const DenoiseContext &context, const DenoisePa
   return commit_and_execute_filter(base_.oidn_filter_);
 }
 
+void OIDNDenoiserGPU::release_resources()
+{
+  if (denoiser_queue_) {
+    denoiser_queue_->synchronize();
+  }
+  base_.release_all_resources();
+}
+
 void OIDNDenoiserGPU::set_filter_pass(OIDNFilter filter,
                                       const char *name,
                                       device_ptr ptr,

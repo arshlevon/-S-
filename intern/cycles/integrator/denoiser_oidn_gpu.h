@@ -21,6 +21,8 @@ class OIDNDenoiserGPU : public DenoiserGPU {
 
   static bool is_device_supported(const DeviceInfo &device);
 
+  void release_resources() override;
+
  protected:
   enum class ExecMode {
     SYNC,

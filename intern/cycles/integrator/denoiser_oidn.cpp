@@ -741,4 +741,12 @@ bool OIDNDenoiser::denoise_buffer(const BufferParams &buffer_params,
   return true;
 }
 
+void OIDNDenoiser::release_resources()
+{
+#ifdef WITH_OPENIMAGEDENOISE
+  thread_scoped_lock lock(mutex_);
+  base_.release_all_resources();
+#endif
+}
+
 CCL_NAMESPACE_END
