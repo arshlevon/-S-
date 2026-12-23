@@ -21,6 +21,9 @@
 
 #  include <TargetConditionals.h>
 #  include <crt_externs.h>
+#  ifdef WITH_APPLE_CROSSPLATFORM
+#    include <os/proc.h>
+#  endif
 
 CCL_NAMESPACE_BEGIN
 
@@ -675,13 +678,11 @@ bool MetalDevice::max_working_set_exceeded(const size_t safety_margin) const
    * resident we will get command buffer failures at render time. */
 #  ifndef WITH_APPLE_CROSSPLATFORM
   size_t available = [mtlDevice recommendedMaxWorkingSetSize] - safety_margin;
-#  else
-  /* TEMP: iOS Working set in Bytes. Default to 6 GB.
-   * TODO: Do properly. */
-  size_t available = 6LL * 1024LL * 1024LL * 1024LL;
-  (void)safety_margin;
-#  endif
   return (stats.mem_used > available);
+#  else
+  const size_t proc_avail = os_proc_available_memory();
+  return (proc_avail > 0 && proc_avail < safety_margin);
+#  endif
 }
 
 MetalDevice::MetalMem *MetalDevice::generic_alloc(device_memory &mem)

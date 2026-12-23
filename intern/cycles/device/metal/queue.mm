@@ -6,6 +6,9 @@
 
 #  include <algorithm>
 #  include <mutex>
+#  ifdef WITH_APPLE_CROSSPLATFORM
+#    include <os/proc.h>
+#  endif
 
 #  include "device/metal/queue.h"
 
@@ -269,10 +272,13 @@ ConcurrentStatesParams MetalDeviceQueue::concurrent_states_params() const
   params.baseline = 4194304;
 
 #  ifdef WITH_APPLE_CROSSPLATFORM
-  /* Return minimal default working set (no growth beyond the baseline).
-   * TODO: Tune based on device and runtime status on iOS. */
-  params.min = params.baseline;
-  params.max = params.baseline;
+  /* On iPadOS, 2M concurrent states (~750 MB) fits better in Apple Silicon SLC cache, renders
+   * slightly faster than 4M+ at typical resolutions, and preserves ~750 MB+ extra Jetsam headroom.
+   * Automatically scales down to 512K (~190 MB) on tighter-RAM iPads via get_memory_info(). */
+  params.baseline = 2097152;
+  params.min = 524288;
+  params.max = 2097152;
+  params.reserve_percent = 15;
   return params;
 #  endif
 
@@ -291,8 +297,16 @@ ConcurrentStatesParams MetalDeviceQueue::concurrent_states_params() const
 
 void MetalDeviceQueue::get_memory_info(size_t &total, size_t &free) const
 {
+#  ifdef WITH_APPLE_CROSSPLATFORM
+  const size_t proc_free = os_proc_available_memory();
+  const size_t rec_total = [metal_device_->mtlDevice recommendedMaxWorkingSetSize];
+  const size_t proc_total = stats_.mem_used + proc_free;
+  total = std::max(rec_total, proc_total);
+  free = proc_free;
+#  else
   total = [metal_device_->mtlDevice recommendedMaxWorkingSetSize];
   free = total - std::min(stats_.mem_used, total);
+#  endif
 }
 
 int MetalDeviceQueue::num_sort_partitions(int max_num_paths, uint max_scene_shaders) const

@@ -311,8 +311,13 @@ void ShaderCache::load_kernel(DeviceKernel device_kernel,
     thread_scoped_lock lock(cache_mutex);
     if (compile_threads.empty()) {
       /* Limit to 2 MTLCompiler instances by default. In macOS >= 13.3 we can query the upper
-       * limit. */
+       * limit. On iOS, serialize PSO compilation to 1 thread so concurrent large Cycles shade
+       * kernels do not exceed MTLCompilerService's XPC memory limit. */
+#  ifdef WITH_APPLE_CROSSPLATFORM
+      int max_mtlcompiler_threads = 1;
+#  else
       int max_mtlcompiler_threads = 2;
+#  endif
 
 #  ifndef WITH_APPLE_CROSSPLATFORM
 #    if defined(MAC_OS_VERSION_13_3)
