@@ -412,7 +412,7 @@ def _a_tool_picked_in_edit_modes_pie_is_the_tool_and_the_squeeze_goes_back(b, st
         b.gamepad(buttons=("l1",))
         b.wait_until(lambda: "Move" in pie._names(b), what="the Transform palette")
         b.gamepad_off()
-        b.tap(pie._entry(b, "Move"))
+        pie._tap(b, "Move")
         b.wait_gone(cls=pie.PIE)
         b.wait_until(lambda: b.py(TOOL) == "builtin.move", what="the Move tool (it is %r)" % (b.py(TOOL),))
         b.pencil_squeeze(where, phases=(0, 2))

@@ -6,7 +6,8 @@ from mdhtml import convert
 
 G = sys.argv[1]
 ORDER = ['01-whats-different.md', '02-icon-map.md', '03-touch-gestures.md',
-         '04-pencil-and-controller.md', '05-keyboard-and-mouse.md']
+         '04-pencil-and-controller.md', '05-keyboard-and-mouse.md',
+         '06-show-input.md']
 # A link to a heading in another chapter goes straight to that heading (one page, one '#'):
 # those come first, before a chapter's own link.
 LINKS = {f + '#': '#' for f in ORDER}

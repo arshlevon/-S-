@@ -47,6 +47,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)selectNext;
 - (void)selectPrevious;
 
+/** -=S=- (sculpt, 12-23, UX rule 32) A rail with more tabs than room is scrolled by a finger: YES as
+ * the scroll begins, NO when it has come to rest. */
+@property(nonatomic, copy, nullable) void (^onScroll)(BOOL moving);
+
 @end
 
 NS_ASSUME_NONNULL_END

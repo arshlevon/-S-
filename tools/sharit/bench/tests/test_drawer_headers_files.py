@@ -26,15 +26,8 @@ def _ids(b, label):
     return {g.get("id") for g in anim._native(b, label)}
 
 
-def test_the_shading_workspaces_file_browser_has_its_header_in_the_bar(b):
-    """Shading's drawer, the File Browser: its Menus (View, Select) in the bar, Blender's header
-    gone."""
-    steps.switch_workspace(b, "Shading")
-    headers._pick_for_drawer(b, "File Browser")
-    ids = _ids(b, "File Browser")
-    assert "header:menus" in ids, sorted(ids)
-    assert "header:asset_view" not in ids, sorted(ids)
-    assert text_headers._menus(b) == ["View", "Select"]
+# (-=S=- usd 12-22, rule 19: Shading's File Browser in the drawer is iPadOS's own browser in Touch;
+# Blender's File Browser header is shown nowhere there: its test went with it.)
 
 
 def test_the_asset_browser_in_the_drawer_has_its_header(b):

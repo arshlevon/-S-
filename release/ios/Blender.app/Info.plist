@@ -79,7 +79,7 @@
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>Used to connect Nintendo Switch 2 controllers, so you can navigate the 3D Viewport with them.</string>
+	<string>Reads your Apple Pencil's battery level to show it at the top of the screen, and connects Nintendo Switch 2 controllers so you can navigate the 3D Viewport with them.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Lets you save your renders to your photo library.</string>
 	<key>NSHighResolutionCapable</key>
@@ -105,14 +105,12 @@
 			</array>
 		</dict>
 	</dict>
-	<!-- -=S=- (editors, 12-09, GitHub issue 3): a mouse or trackpad click as a touch of type
-	     UITouchTypeDirect, a tap, so Blender's window takes it. Without this key iOS 17 and later
-	     act as if it were YES: a click is a UITouchTypeIndirectPointer touch, which no recognizer of
-	     Blender's window allows, and clicks did nothing (the pointer only hovered). A compatibility
-	     setting (Apple: "a compatibility affordance"): the pointer patch (mouse buttons from
-	     UIEvent.buttonMask, scrolling by allowedScrollTypesMask) replaces it with YES. -->
+	<!-- -=S=- (editors, 12-20, 1.06 M1): a mouse's or trackpad's click is a pointer's touch
+	     (UITouchTypeIndirectPointer) with its buttons (UIEvent.buttonMask): Blender's window gives
+	     them to Blender as its mouse buttons (GHOSTUIPointerGestureRecognizer), native controls
+	     take them as clicks. Was NO from 12-09 (GitHub issue 3: a click was then a finger's tap). -->
 	<key>UIApplicationSupportsIndirectInputEvents</key>
-	<false/>
+	<true/>
 	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>

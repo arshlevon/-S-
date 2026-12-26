@@ -96,6 +96,7 @@
 #import "SKItems.h"
 #import "SKMisc.h"
 #import "SKModifiers.h"
+#import "SKTextField.h"
 #import "SKTheme.h"
 
 #include "sharit_internal.hh"
@@ -348,6 +349,12 @@ static NSString *ns(const std::string &s)
 
 /* (`SHOutlinerRowView`'s interface: `sharit_outliner_row.hh`; the sculpt rail's Objects panel
  * lists its rows with it too.) */
+/** -=S=- (interface, 12-23, H1: the user, with a mouse over the Outliner's rows, "it doesn't
+ * highlight when I move") A row answers the pointer as a list's cell does: UIKit's hover effect,
+ * a tint over the row's rounded rect, with no lift, shadow or scale. */
+@interface SHOutlinerRowView () <UIPointerInteractionDelegate>
+@end
+
 
 @implementation SHOutlinerRowView
 
@@ -455,7 +462,8 @@ static NSString *ns(const std::string &s)
   warn.image = [SKIcons icon:@"STATUS_WARNING" size:18.0];
   warn.baseForegroundColor = UIColor.systemYellowColor;
   warn.contentInsets = NSDirectionalEdgeInsetsZero;
-  _warn = [UIButton buttonWithConfiguration:warn primaryAction:nil];
+  _warn = [SKPointerButton buttonWithConfiguration:warn primaryAction:nil];
+  _warn.pointerInteractionEnabled = YES; /* -=S=- (usd, 12-24, A47) */
   _warn.showsMenuAsPrimaryAction = YES;
   _warn.hidden = YES;
   [self addSubview:_warn];
@@ -467,7 +475,29 @@ static NSString *ns(const std::string &s)
   self.isAccessibilityElement = YES;
   self.layer.cornerRadius = SKTheme.fieldCornerRadius;
   self.layer.cornerCurve = kCACornerCurveContinuous;
+  [self addInteraction:[[UIPointerInteraction alloc] initWithDelegate:self]]; /* (H1, 12-23) */
   return self;
+}
+
+/** (H1, 12-23) The row's hover. Nil, the system's plain pointer, while the row is in no window
+ * (UIKit raises on a preview of such a view, UITargetedPreview.m:47; the 12-22 guard) or hidden
+ * (a row back in the pool). The row's own buttons (the eye, the mode column) answer with their
+ * own, SKControl's. */
+- (UIPointerStyle *)pointerInteraction:(UIPointerInteraction *)interaction
+                        styleForRegion:(UIPointerRegion *)region
+{
+  if (self.window == nil || self.hidden) {
+    return nil;
+  }
+  UIPreviewParameters *params = [[UIPreviewParameters alloc] init];
+  params.visiblePath = [UIBezierPath bezierPathWithRoundedRect:self.bounds
+                                                  cornerRadius:SKTheme.fieldCornerRadius];
+  UITargetedPreview *preview = [[UITargetedPreview alloc] initWithView:self parameters:params];
+  UIPointerHoverEffect *hover = [UIPointerHoverEffect effectWithPreview:preview];
+  hover.preferredTintMode = UIPointerEffectTintModeOverlay;
+  hover.prefersShadow = NO;
+  hover.prefersScaledContent = NO;
+  return [UIPointerStyle styleWithEffect:hover shape:nil];
 }
 
 + (CGFloat)nameStartForDepth:(int)depth modeColumn:(BOOL)mode traits:(UITraitCollection *)traits
@@ -559,6 +589,73 @@ static NSString *ns(const std::string &s)
 
 static NSString *const k_outliner_scale_key = @"sharit.outliner.scale";
 
+/**
+ * -=S=- (editors, 12-23, A40) Tells when a touch lands anywhere but on `field`, while this object
+ * lives. A name being typed kept the keyboard after a tap or a click in the 3D view, so Blender's
+ * shortcuts did nothing and an open menu's Esc never came. The touch goes on to what is under it:
+ * the recognizers only look (asked whether they take the touch, they always say no).
+ */
+@interface SHTouchOutside : NSObject <UIGestureRecognizerDelegate>
+- (instancetype)initWithField:(UIView *)field onTouch:(void (^)(void))on_touch;
+@end
+
+@implementation SHTouchOutside {
+  __weak UIView *_field;
+  void (^_on_touch)(void);
+  NSMutableArray<UIGestureRecognizer *> *_looking;
+}
+
+- (instancetype)initWithField:(UIView *)field onTouch:(void (^)(void))on_touch
+{
+  if (self = [super init]) {
+    _field = field;
+    _on_touch = [on_touch copy];
+    _looking = [NSMutableArray array];
+    for (UIWindow *window in field.window.windowScene.windows) {
+      if ([NSStringFromClass(window.class) hasPrefix:@"UI"]) {
+        continue; /* (UIKit's own: the keyboard, and the Paste menu of the field itself.) */
+      }
+      UITapGestureRecognizer *look = [[UITapGestureRecognizer alloc] init];
+      look.cancelsTouchesInView = NO;
+      look.delaysTouchesEnded = NO;
+      look.delegate = self;
+      [window addGestureRecognizer:look];
+      [_looking addObject:look];
+    }
+  }
+  return self;
+}
+
+- (void)dealloc
+{
+  for (UIGestureRecognizer *look in _looking) {
+    [look.view removeGestureRecognizer:look];
+  }
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch
+{
+  if (_field != nil && ![touch.view isDescendantOfView:_field]) {
+    /* After the touch has been handed on: ending the entry changes the views it goes to. */
+    dispatch_async(dispatch_get_main_queue(), _on_touch);
+  }
+  return NO;
+}
+
+@end
+
+/** -=S=- (interface, 12-25, A82) The header's search field: drawn 36 pt tall, it answers touches
+ * over the header's 44 pt (Apple's least touch area), up and down only. */
+@interface SHOutlinerSearchField : UISearchTextField
+@end
+@implementation SHOutlinerSearchField
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event
+{
+  const CGFloat dy = MAX(0.0, (SKTheme.minimumHitSize - self.bounds.size.height) * 0.5);
+  return CGRectContainsPoint(CGRectInset(self.bounds, 0.0, -dy), point);
+}
+@end
+
 @implementation SHOutlinerHost {
   std::vector<OutRow> _rows;
   NSMutableArray<SHOutlinerRowView *> *_pool;
@@ -567,7 +664,14 @@ static NSString *const k_outliner_scale_key = @"sharit.outliner.scale";
   CGFloat _pinch_start;
   NSInteger _range_anchor;
   NSInteger _drop_target;
-  UITextField *_rename;
+  /** -=S=- (interface, 12-24, rule 46) The menu a hold opened, by its popup's serial (0: none), and
+   * whether the held row is being dragged: the drag closes the menu, or keeps it from opening. */
+  uint32_t _hold_menu;
+  bool _row_dragged;
+  /** Where the held row was picked up (the window's points). */
+  CGPoint _drag_from;
+  SKKitTextField *_rename;
+  SHTouchOutside *_rename_outside;
   NSInteger _rename_row;
   /** The data-block whose name is being typed, by name: the entry is its own, not the row
    * number's (another row takes that number when a row above goes). */
@@ -593,7 +697,7 @@ static NSString *const k_outliner_scale_key = @"sharit.outliner.scale";
   CGFloat _content_width;
 }
 
-static constexpr CGFloat k_outliner_header = 44.0;
+static constexpr CGFloat k_outliner_header = k_dock_pane_header; /* (The dock's panes share it.) */
 /** The Outliner icon's box: Blender draws the glyph inside about 70% of it, so 26 pt makes it as
  * wide as the search magnifier (a 15 pt symbol, about 19 pt across) on the device. */
 static constexpr CGFloat k_header_glyph = 26.0;
@@ -615,11 +719,9 @@ static constexpr CGFloat k_header_glyph = 26.0;
   _scroll.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
   _scroll.delegate = self;
   _scroll.alwaysBounceVertical = YES;
-  _scroll.showsVerticalScrollIndicator = YES;
   /* -=S=- (editors, 12-15, issue 11) Sideways too, when a row needs more than the list is wide:
    * one way at a time, so a scroll down a long list does not drift sideways. */
   _scroll.directionalLockEnabled = YES;
-  _scroll.showsHorizontalScrollIndicator = YES;
   _scroll.accessibilityLabel = @"Outliner";
   [self addSubview:_scroll];
   sharit_host_clip(self, _scroll);
@@ -676,24 +778,28 @@ static constexpr CGFloat k_header_glyph = 26.0;
                                                                    weight:UIImageSymbolWeightMedium]];
   config.baseForegroundColor = UIColor.labelColor;
   __weak SHOutlinerHost *weak_self = self;
-  _search_button = [UIButton buttonWithConfiguration:config
-                                       primaryAction:[UIAction actionWithHandler:^(UIAction *) {
-                                         [weak_self sk_openSearch];
-                                       }]];
+  _search_button = [SKPointerButton
+      buttonWithConfiguration:config
+                primaryAction:[UIAction actionWithHandler:^(UIAction *) {
+                  [weak_self sk_openSearch];
+                }]];
+  _search_button.pointerInteractionEnabled = YES; /* -=S=- (usd, 12-24, A47) */
   _search_button.accessibilityLabel = @"Search Outliner";
   _search_button.accessibilityIdentifier = @"SHARiTOutlinerSearch";
   [_header addSubview:_search_button];
 
   UIButtonConfiguration *mode = [UIButtonConfiguration plainButtonConfiguration];
   mode.baseForegroundColor = UIColor.labelColor;
-  _mode_button = [UIButton buttonWithConfiguration:mode primaryAction:nil];
+  _mode_button = [SKPointerButton buttonWithConfiguration:mode primaryAction:nil];
+  _mode_button.pointerInteractionEnabled = YES; /* -=S=- (usd, 12-24, A47) */
   _mode_button.showsMenuAsPrimaryAction = YES;
   _mode_button.accessibilityLabel = @"Display Mode";
   _mode_button.accessibilityIdentifier = @"SHARiTOutlinerMode";
   [_header addSubview:_mode_button];
   UIButtonConfiguration *filter = [UIButtonConfiguration plainButtonConfiguration];
   filter.baseForegroundColor = UIColor.labelColor;
-  _filter_button = [UIButton buttonWithConfiguration:filter primaryAction:nil];
+  _filter_button = [SKPointerButton buttonWithConfiguration:filter primaryAction:nil];
+  _filter_button.pointerInteractionEnabled = YES; /* -=S=- (usd, 12-24, A47) */
   _filter_button.accessibilityLabel = @"Filter";
   _filter_button.accessibilityIdentifier = @"SHARiTOutlinerFilter";
   [_filter_button addAction:[UIAction actionWithHandler:^(UIAction *) {
@@ -703,12 +809,13 @@ static constexpr CGFloat k_header_glyph = 26.0;
   [_header addSubview:_filter_button];
   _shown_mode = -1;
 
-  _search_field = [[UISearchTextField alloc] init];
+  _search_field = [[SHOutlinerSearchField alloc] init]; /* (A82) */
   _search_field.placeholder = @"Search";
   _search_field.returnKeyType = UIReturnKeySearch;
   _search_field.autocorrectionType = UITextAutocorrectionTypeNo;
   _search_field.autocapitalizationType = UITextAutocapitalizationTypeNone;
   _search_field.delegate = self;
+  [SKMovedTouchWatch attachTo:_search_field]; /* -=S=- (interface, 12-24, A79) */
   _search_field.accessibilityIdentifier = @"SHARiTOutlinerSearchField";
   _search_field.hidden = YES;
   [_search_field addAction:[UIAction actionWithHandler:^(UIAction *) {
@@ -719,10 +826,12 @@ static constexpr CGFloat k_header_glyph = 26.0;
 
   UIButtonConfiguration *cancel = [UIButtonConfiguration plainButtonConfiguration];
   cancel.title = @"Cancel";
-  _search_cancel = [UIButton buttonWithConfiguration:cancel
-                                       primaryAction:[UIAction actionWithHandler:^(UIAction *) {
-                                         [weak_self sk_closeSearch];
-                                       }]];
+  _search_cancel = [SKPointerButton
+      buttonWithConfiguration:cancel
+                primaryAction:[UIAction actionWithHandler:^(UIAction *) {
+                  [weak_self sk_closeSearch];
+                }]];
+  _search_cancel.pointerInteractionEnabled = YES; /* -=S=- (usd, 12-24, A47) */
   _search_cancel.hidden = YES;
   [_header addSubview:_search_cancel];
 }
@@ -1099,10 +1208,7 @@ static std::vector<EnumPropertyItem> space_enum_items(SpaceOutliner *so, const c
   if ((generation != _rowsGeneration || rename_row_gone) && _rename != nil) {
     /* A name being typed belongs to the rows it was opened on: it ends with them, unapplied.
      * So it does when its own row is gone or is another's now (its object deleted). */
-    _rename_row = -1;
-    [_rename resignFirstResponder];
-    [_rename removeFromSuperview];
-    _rename = nil;
+    [self sk_dropRename];
   }
   _rowsGeneration = generation;
   _rows = std::move(rows);
@@ -1445,7 +1551,7 @@ static std::vector<EnumPropertyItem> space_enum_items(SpaceOutliner *so, const c
     return;
   }
   /* Rename in place. */
-  [_rename removeFromSuperview];
+  [self sk_dropRename];
   SHOutlinerRowView *v = _visible[@(i)];
   if (v == nil) {
     return;
@@ -1455,7 +1561,7 @@ static std::vector<EnumPropertyItem> space_enum_items(SpaceOutliner *so, const c
   /* (The name's part that is in sight: it is in the row's tree holder, which cuts it.) */
   const CGRect name_shown = CGRectIntersection([_scroll convertRect:v.name.frame fromView:v.tree],
                                                [_scroll convertRect:v.tree.bounds fromView:v.tree]);
-  _rename = [[UITextField alloc] initWithFrame:name_shown];
+  _rename = [[SKKitTextField alloc] initWithFrame:name_shown];
   _rename.text = ns(_rows[size_t(i)].name);
   _rename.font = v.name.font;
   _rename.textColor = UIColor.whiteColor;
@@ -1467,6 +1573,33 @@ static std::vector<EnumPropertyItem> space_enum_items(SpaceOutliner *so, const c
   [_scroll addSubview:_rename];
   [_rename becomeFirstResponder];
   [_rename selectAll:nil];
+  /* Esc cancels, a touch anywhere else keeps the name, as in Blender's own text entry. */
+  __weak SHOutlinerHost *weak_self = self;
+  __weak UITextField *weak_field = _rename;
+  _rename.escapeHandler = ^{
+    [weak_self sk_dropRename];
+  };
+  _rename_outside = [[SHTouchOutside alloc] initWithField:_rename
+                                                  onTouch:^{
+                                                    [weak_field resignFirstResponder];
+                                                  }];
+}
+
+/** The name being typed is put away and renames nothing. */
+- (void)sk_dropRename
+{
+  _rename_row = -1; /* (What `textFieldDidEndEditing:` goes by.) */
+  _rename_outside = nil;
+  SKKitTextField *field = _rename;
+  [field resignFirstResponder];
+  [field removeFromSuperview];
+  _rename = nil;
+}
+
+/* -=S=- (interface, 12-24, A79) A swipe over the field is no tap. */
+- (BOOL)textFieldShouldBeginEditing:(UITextField *)field
+{
+  return ![SKMovedTouchWatch justMovedOn:field];
 }
 
 - (BOOL)textFieldShouldReturn:(UITextField *)field
@@ -1488,6 +1621,7 @@ static std::vector<EnumPropertyItem> space_enum_items(SpaceOutliner *so, const c
   NSString *text = field.text;
   [field removeFromSuperview];
   _rename = nil;
+  _rename_outside = nil;
   _rename_row = -1;
   if (i < 0 || size_t(i) >= _rows.size() || text.length == 0) {
     return;
@@ -1552,7 +1686,9 @@ static std::vector<EnumPropertyItem> space_enum_items(SpaceOutliner *so, const c
   __weak SHOutlinerHost *weak_self = self;
   enqueue_edit(nullptr, [weak_self, path, extend, range_elems, already](bContext *C) {
     SHOutlinerHost *host = weak_self;
-    if (host == nil) {
+    /* -=S=- (interface, 12-25) Not under a tool that is changing data: another object's row may
+     * end Edit Mode, a shape key's row makes the edit mesh again. */
+    if (host == nil || door::tool_is_changing_data(C)) {
       return;
     }
     [host sk_inRegion:C
@@ -1700,7 +1836,9 @@ static std::vector<EnumPropertyItem> space_enum_items(SpaceOutliner *so, const c
   __weak SHOutlinerHost *weak_self = self;
   enqueue_edit(nullptr, [weak_self, path, slot, pushed, mods](bContext *C) {
     SHOutlinerHost *host = weak_self;
-    if (host == nil) {
+    /* -=S=- (interface, 12-25) The mode column (slot 0) not under a tool that is changing data:
+     * it leaves Edit Mode. */
+    if (host == nil || (slot == 0 && door::tool_is_changing_data(C))) {
       return;
     }
     [host sk_inRegion:C
@@ -1860,6 +1998,10 @@ static std::vector<EnumPropertyItem> space_enum_items(SpaceOutliner *so, const c
     }
     [host sk_inRegion:C
                   run:[&](SpaceOutliner *so) {
+                    if (host->_row_dragged) {
+                      return; /* (Rule 46: the finger has moved on already.) */
+                    }
+                    const uint32_t before = popups_newest_serial();
                     [host sk_pointerAt:at in:C];
                     TreeElement *te = path.empty() ? nullptr : row_element(C, so, path);
                     if (te == nullptr ||
@@ -1868,6 +2010,8 @@ static std::vector<EnumPropertyItem> space_enum_items(SpaceOutliner *so, const c
                     {
                       WM_menu_name_call(C, "OUTLINER_MT_context_menu", wm::OpCallContext::InvokeRegionWin);
                     }
+                    const uint32_t opened = popups_newest_serial();
+                    host->_hold_menu = opened != before ? opened : 0;
                   }];
   });
   [SKHaptics play:SKHapticEventSelection inView:_scroll at:point_in_scroll];
@@ -1887,6 +2031,8 @@ static std::vector<EnumPropertyItem> space_enum_items(SpaceOutliner *so, const c
   NSItemProvider *provider = [[NSItemProvider alloc] initWithObject:ns(_rows[size_t(i)].name)];
   UIDragItem *item = [[UIDragItem alloc] initWithItemProvider:provider];
   item.localObject = @(i);
+  _row_dragged = false;
+  _drag_from = [session locationInView:self.window];
   [SKHaptics play:SKHapticEventPickUp inView:_scroll at:[session locationInView:_scroll]];
   return @[ item ];
 }
@@ -1896,13 +2042,37 @@ static std::vector<EnumPropertyItem> space_enum_items(SpaceOutliner *so, const c
                                    session:(id<UIDragSession>)session
 {
   SHOutlinerRowView *v = _visible[item.localObject];
-  if (v == nil) {
+  /* -=S=- (interface, 12-22) UIKit raises on a preview of a view in no window
+   * (UITargetedPreview.m:47), which ends the app: no lift preview then. */
+  if (v == nil || v.window == nil) {
     return nil;
   }
   UIPreviewParameters *params = [[UIPreviewParameters alloc] init];
   params.visiblePath = [UIBezierPath bezierPathWithRoundedRect:v.bounds
                                                   cornerRadius:SKTheme.fieldCornerRadius];
   return [[UITargetedDragPreview alloc] initWithView:v parameters:params];
+}
+
+/** -=S=- (interface, 12-24, rule 46) Once the finger is 10 pt from where it picked the row up (a
+ * hold's own slop), the menu that the same hold opened closes without a pick, so the rows to drop
+ * on are in view. (By the distance: a drag that has begun need not have moved.) */
+- (void)dragInteraction:(UIDragInteraction *)interaction
+         sessionDidMove:(id<UIDragSession>)session
+{
+  const CGPoint at = [session locationInView:self.window];
+  if (_row_dragged || hypot(at.x - _drag_from.x, at.y - _drag_from.y) <= 10.0) {
+    return;
+  }
+  _row_dragged = true;
+  popups_cancel(_hold_menu);
+  _hold_menu = 0;
+}
+
+- (void)dragInteraction:(UIDragInteraction *)interaction
+                session:(id<UIDragSession>)session
+    didEndWithOperation:(UIDropOperation)operation
+{
+  _row_dragged = false;
 }
 
 - (BOOL)dropInteraction:(UIDropInteraction *)interaction canHandleSession:(id<UIDropSession>)session
@@ -2265,23 +2435,11 @@ bool outliner_region_draw(const bContext *C_const, ARegion *region)
     return skip(1, "no Outliner space in the context");
   }
   if (!mode_native(*space_outliner)) {
-    /* A mode not native yet (A10: one mode at a time; View Layer with a column the native list
-     * lacks): Blender's own, and this region's native
-     * list put away (a file saved in that mode, or a mode picked in Blender's header). */
-    if (SHOutlinerHost *host = outliner_host_at(
-            keys::Place::of(CTX_wm_window(C), CTX_wm_area(C), region)))
-    {
-      outliner_host_forget(host);
-      dispatch_async(dispatch_get_main_queue(), ^{
-        [host removeFromSuperview];
-      });
-      frame_region_native_set(region, false);
-      /* Blender's header comes back for this mode (`frame_region_hidden`): the area's layout again. */
-      if (bScreen *screen = CTX_wm_screen(C)) {
-        screen->do_refresh = true;
-      }
-    }
-    return skip(2, "display mode not native yet");
+    /* -=S=- (editors, 12-25, A86) A mode Touch does not offer, from a file saved on a desktop or
+     * from a script: View Layer instead, never Blender's own list. (The space's own mode, so the
+     * file's next save has View Layer too.) */
+    space_outliner->outlinevis = SO_VIEW_LAYER;
+    region->runtime->do_draw &= ~RGN_DRAW_NO_REBUILD; /* (The tree there is the other mode's.) */
   }
   UIWindow *window = outliner_key_window();
   if (window == nil) {
@@ -2395,8 +2553,9 @@ bool outliner_area_mode_native(const ScrArea *area)
   if (area == nullptr || area->spacetype != SPACE_OUTLINER || !outliner_switch_on()) {
     return false;
   }
-  const SpaceOutliner *so = reinterpret_cast<const SpaceOutliner *>(area->spacedata.first());
-  return so && mode_native(*so);
+  /* -=S=- (editors, 12-25, A86) Whatever the mode says now: the first draw makes it a native one
+   * (#outliner_region_draw), and Blender's header is not laid out before that. */
+  return area->spacedata.first() != nullptr;
 }
 
 void outliner_search_rects(wmWindow *win, std::vector<std::pair<std::string, rcti>> &r_rects)
@@ -2435,6 +2594,25 @@ void outliner_search_set_open(const bool open)
     }
     else {
       [host sk_closeSearch];
+    }
+  }
+}
+
+/* -=S=- (sculpt, 12-23, UX rule 27) The Outliners at their regions' places, now (#dock_moved). */
+void outliner_hosts_follow()
+{
+  UIWindow *window = outliner_switch_on() ? outliner_key_window() : nil;
+  if (window == nil) {
+    return;
+  }
+  for (SHOutlinerHost *host : outliner_hosts()) {
+    const std::optional<keys::PlaceFound> found = outliner_place_shown(host.place);
+    if (!found || !found->region->runtime->visible) {
+      continue; /* (Taken away at the next tick.) */
+    }
+    const CGRect frame = outliner_region_frame(found->win, found->region, window);
+    if (!CGRectEqualToRect(frame, host.frame)) {
+      host.frame = frame;
     }
   }
 }

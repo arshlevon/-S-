@@ -22,6 +22,8 @@
 
 #import <UIKit/UIKit.h>
 
+#import "SKMisc.h" /* -=S=- (sculpt, 12-24) SKScrollCue. */
+
 #include <atomic>
 #include <functional>
 #include <memory>
@@ -354,6 +356,7 @@ static void draw_cell(const SpreadsheetCell &cell, CGRect r, UIColor *color)
     self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     _resizing_column = -1;
     _scroll = [[UIScrollView alloc] initWithFrame:self.bounds];
+    [SKScrollCue attachTo:_scroll]; /* -=S=- (sculpt, 12-24) Rules 35, 35c. */
     _scroll.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     _scroll.delegate = self;
     _scroll.alwaysBounceVertical = YES;
@@ -1194,6 +1197,7 @@ class DatasetDrawer final : public canvas::ContentDrawer {
       keep->sel_back = sel;
       if (keep->table == nil) {
         UITableView *table = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
+        [SKScrollCue attachTo:table]; /* -=S=- (sculpt, 12-24) Rules 35, 35c. */
         table.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         table.rowHeight = 44.0;
         table.accessibilityLabel = @"Data Sets";

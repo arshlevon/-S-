@@ -140,3 +140,30 @@ def test_the_sequencers_snapping_is_native_by_touch(b):
     # its own, so the arrow is named after the switch.
     b.tap(_drawer_button(b, "Use Snapping Options"), settle=0.5)
     _native(b, "SEQUENCER_PT_snapping", ["Sequencer Snapping", "Snap to"])
+
+
+# -=S=- (interface, 12-25) By name, as a script, an add-on or a person's own shortcut opens them.
+BY_NAME = """
+_w = bpy.context.window_manager.windows[0]
+_a = max((a for a in _w.screen.areas if a.ui_type == %r), key=lambda a: a.width * a.height)
+_r = next(r for r in _a.regions if r.type == 'WINDOW')
+with bpy.context.temp_override(window=_w, screen=_w.screen, area=_a, region=_r):
+    result = list(bpy.ops.wm.call_panel('INVOKE_DEFAULT', name=%r))"""
+
+
+def test_shading_parts_by_name_are_native(b):
+    b.reset()
+    b.py(SHADING % "SOLID")
+    for name, texts in (("VIEW3D_PT_shading_lighting", ["Lighting", "Studio"]),
+                        ("VIEW3D_PT_shading_options", ["Options", "Shadow"])):
+        b.py(BY_NAME % ("VIEW_3D", name))
+        time.sleep(1.0)
+        _native(b, name, texts)
+
+
+def test_the_shader_editors_slots_by_name_are_native(b):
+    b.reset()
+    dr._drawer(b, "ShaderNodeTree")
+    b.py(BY_NAME % ("ShaderNodeTree", "NODE_PT_material_slots"))
+    time.sleep(1.0)
+    _native(b, "NODE_PT_material_slots", ["Material"])

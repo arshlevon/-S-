@@ -54,6 +54,9 @@ enum eWM_IOSRegionKind {
    * finger's touch area of a handle (#WM_ios_navigate_gizmo_near): a finger does what a click
    * does there, in both modes and both interfaces. */
   WM_IOS_REGION_VIEW3D_NAVIGATE,
+  /** -=S=- (sculpt, 12-23, A36) An Asset Browser's grid in Touch, on an asset or beside one: one
+   * finger scrolls it. */
+  WM_IOS_REGION_ASSET_GRID,
 
   WM_IOS_REGION_ANY = -1,
 };
@@ -119,6 +122,10 @@ int WM_ios_input_action(int pointer,
 /** -=S=- (editors, 12-09; decision 44) One finger works (Preferences > Input > Work with, the way
  * in force in the Touch interface). */
 bool WM_ios_fingers_work();
+
+/** -=S=- (render, 12-25, UX rule 49) A finger that lands now begins nothing on content: Touch mode,
+ * and the Pencil hovers, about to draw (which switches to Pencil mode). */
+bool WM_ios_hand_begins_nothing();
 
 /**
  * -=S=- (editors, 12-09) A finger's touch area for a handle of a 3D View's navigation gizmo: at

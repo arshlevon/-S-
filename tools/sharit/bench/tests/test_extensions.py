@@ -24,6 +24,7 @@ test and put back after).
 import os
 import zipfile
 
+import test_reports as reports  # noqa: E402  (the session's reports, read)
 import test_usd as usd
 
 EXT_ID = "sharit_bench_ext"
@@ -101,8 +102,33 @@ def _zip_other(b, ext_id):
     return name
 
 
+def _leftovers(b):
+    """-=S=- (usd, 12-24) What a run cut short left in the saved preferences: the second local
+    repository and the add-ons of test_addons_one_list. "Bench Two" comes before "User Default" in
+    Install from Disk's repositories, so with it left, an install that names none goes there (the
+    whole-set run of 12-23, bench copy 4). Removed, and saved, only when there is any: the bench
+    ends the app without its quit, so a removal not saved is back at the next launch."""
+    left = b.py(
+        "import os, shutil\n"
+        "_p = bpy.context.preferences\n"
+        "result = [m for m in _p.addons.keys()\n"
+        "          if m.startswith(('sharit_bench_addon_', 'bl_ext.%s.'))]\n"
+        "for m in result:\n"
+        "    bpy.ops.preferences.addon_disable(module=m)\n"
+        "for _r in [r for r in _p.extensions.repos if r.module == '%s']:\n"
+        "    result.append(_r.name)\n"
+        "    for _id in ('%s', '%s'):\n"
+        "        shutil.rmtree(os.path.join(_r.directory, _id), ignore_errors=True)\n"
+        "    _p.extensions.repos.remove(_r)\n"
+        "if result:\n"
+        "    bpy.ops.wm.save_userpref()\n" % (TWO, TWO, EXT_ID, EXT_TWO))
+    if left:
+        print("bench: left by an earlier run, removed and saved: %s" % ", ".join(left), flush=True)
+
+
 def _clean(b):
     """No bench extension or legacy add-on left from an earlier run, the repository unlocked."""
+    _leftovers(b)
     b.py(REPO +
          "import os, shutil\n"
          "for m in ('%s', 'sharit_bench_legacy'):\n"
@@ -148,6 +174,48 @@ def test_install_from_disk_through_the_file_sheet_installs_and_enables_it(b):
         state = b.py(STATE)
         assert state == {"enabled": True, "operator": True, "files": True, "lock": False}, state
     finally:
+        _clean(b)
+
+
+def test_install_from_disk_asks_for_one_file_so_a_tap_picks_it(b):
+    """GitHub issue 47: Install from Disk's picker showed "1 item selected" and an Open button that
+    did nothing (a .zip in iCloud Drive). Its operator takes a list of files, so the picker came
+    in multiple selection, the only common one that did; every other file picker in -=S=- picks
+    at the tap. Install from Disk asks for one file, and that one file still fills its list."""
+    usd._selector_closed(b)
+    _clean(b)
+    name = _zip(b)
+    try:
+        b.py("bpy.ops.extensions.package_install_files('INVOKE_DEFAULT')\nresult = None")
+        answer = usd.picker.wait_selector(b, "open")
+        assert "; one file at a time" in answer, (
+            "Install from Disk's picker is not a one-file picker: %r" % answer)
+        assert usd.picker.files(b, "pickread:ext_bench/" + name).startswith("picked")
+        b.wait_until(lambda: b.py(STATE)["enabled"], timeout=20.0,
+                     what="the extension installed and enabled (%r)" % b.py(STATE))
+    finally:
+        _clean(b)
+
+
+def test_install_from_disk_of_a_file_that_cannot_be_read_says_why(b):
+    """A picked file the app can't read (here: its permissions taken away; on the iPad also a file
+    its place in Files could not bring down) ends the install with one plain sentence that names
+    it, not with nothing at all or the installer's own trace."""
+    usd._selector_closed(b)
+    _clean(b)
+    name = _zip(b)
+    path = os.path.join(_dir(b), name)
+    os.chmod(path, 0)
+    try:
+        b.py("bpy.ops.extensions.package_install_files('INVOKE_DEFAULT')\nresult = None")
+        usd.picker.wait_selector(b, "open")
+        assert usd.picker.files(b, "pickread:ext_bench/" + name).startswith("picked")
+        b.wait_until(lambda: "\u201c%s\u201d could not be read" % name in reports._session_reports(b),
+                     timeout=10.0, what="the report that the file could not be read")
+        assert usd.picker.files(b, "read").startswith("none"), "the selector is still up"
+        assert not b.py(STATE)["files"], "something was installed from an unreadable file"
+    finally:
+        os.chmod(path, 0o644)
         _clean(b)
 
 

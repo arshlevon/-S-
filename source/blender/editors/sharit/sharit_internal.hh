@@ -120,8 +120,9 @@ bool dialog_dev_cancel_stranded();
 /** Blender's redo panel ("Adjust Last Operation") would show now: there is a last operator that
  * can be repeated, has settings to show and passes its poll where it ran, and the user hasn't
  * turned the panel off in that editor (View > Adjust Last Operation). `r_name`: the operator's
- * name, the panel's title. The touch layout shows its capsule by this. */
-bool redo_panel_wanted(bContext *C, std::string *r_name);
+ * name, the panel's title. The touch layout shows its capsule by this. `r_why_not`: when false,
+ * the reason, for a person who asked for it (#touch_redo_show). */
+bool redo_panel_wanted(bContext *C, std::string *r_name, const char **r_why_not = nullptr);
 /** Told natively (`sharit_dialogs.mm`): `owner` may not use `value` (Blender's
  * `BKE_id_can_use_id`: data linked from a library can't point at data stored in this file), so a
  * native ID row's choice was not set. An alert with the reason; for the paint mode's own brush
@@ -277,6 +278,10 @@ void settings_sheet_set_rows(void *retained_view, float width);
 void settings_sheet_set_confirm_enabled(bool enabled);
 void settings_sheet_rows_clear();
 void settings_sheet_reload(const std::string &title, const std::string &described);
+/** -=S=- (interface, 12-25) The rows asked for again (a change made others), the shown ones kept
+ * until they come; and typing in one of the rows ended (true: there was some). */
+void settings_sheet_rows_again(const std::string &described);
+bool settings_sheet_end_editing();
 bool settings_sheet_showing();
 /** Touch's native Preferences (`sharit_preferences.mm`, -=S=- 12-06): false when it can't show
  * now (then Blender's own opens). */
@@ -322,6 +327,18 @@ bool view3d_sidebar_open(wmWindow *win);
 /** A view of the chosen category's panels (retained; null: no main 3D view). */
 void *view3d_sidebar_view(wmWindow *win);
 void view3d_sidebar_view_refresh(void *view, bContext *C, wmWindow *win, const std::string &category);
+/** -=S=- (interface, 12-20) The 3D view sidebar's Add-ons list: the category
+ * #view3d_sidebar_view_refresh takes for it (no category of Blender's), and how many add-ons have
+ * panels in the main 3D view's sidebar now. */
+const std::string &view3d_addons_category();
+int view3d_addons_count(bContext *C, wmWindow *win, ScrArea *in_area = nullptr);
+/** -=S=- (interface, 12-20) Another editor's Add-ons list, as an area sidebar set (the popover
+ * the Editors list's Add-ons row opens), while an add-on has panels in its sidebar; else null. */
+const char *area_addons_set_if_any(bContext *C, wmWindow *win, ScrArea *area);
+/** -=S=- (interface, 12-20) The 3D view's sidebar at an add-on's category, out of the Add-ons
+ * list (`sharit_touch_layout.mm`): where a panel the reader doesn't read whole is drawn by
+ * Blender. */
+void view3d_sidebar_show_category(bContext *C, const std::string &category);
 /** The category the native sidebar refreshed on last holds an add-on's panel the layout reader
  * doesn't read whole: Blender's own sidebar draws that category in the native panel's place (its
  * tabs lead back), so nothing an add-on draws is out of reach. -=S=- (interface, 12-09) */
@@ -401,6 +418,12 @@ void seq_preview_tools_update(const bContext &C, const ARegion &region);
  * a button that can't be edited now): the caller does its own (the node inspector). */
 bool panel_row_open_alone(bContext *C, ARegion *region, const int xy_region[2]);
 
+/** -=S=- (editors, 12-24, rule 42) The property of `area`'s editor that is its mode switch in
+ * Blender's header ("" for an editor without one). */
+const char *editor_mode_prop(const ScrArea *area);
+/** The second one beside it: the Movie Clip Editor's view while tracking ("" otherwise). */
+const char *editor_view_prop(const ScrArea *area);
+
 #ifdef __OBJC__
 /** Touch's window bar: the game controller icon, shown while one is connected; a tap shows its
  * battery (`sharit_gamepad_status.mm`). */
@@ -412,6 +435,11 @@ UIView *gamepad_status_live_view();
 UIView *audio_output_live_view();
 /** Blender's own window (GHOST's), even while SHARiT's overlay window is key. */
 UIWindow *blender_window();
+/** -=S=- (usd, 12-25, rule 50) The bench: a hover (`move`, `pencil`), a `wheel` or a `scroll` for
+ * Show Input, which UIKit's events bring on the iPad and the bench cannot make; any other `kind`, or
+ * none, does nothing. Returns what shows. */
+std::string show_input_dev(
+    const std::string &kind, float x, float y, float a, float b, long flags);
 /**
  * The pass-through container native editors put their views in: the root view of SHARiT's own
  * overlay window just above Blender's (the arrangement GHOST's native interface uses). Views
@@ -439,6 +467,9 @@ void sharit_host_clip(UIView *host, UIView *content);
  * (`sk_column:`), one of its toggles (`sk_dockToggle:`: bare icon, 38 pt, name and tooltip), and
  * its top under the safe area's top. */
 SKGlassView *touch_column_glass(UIStackView *stack);
+/** -=S=- (interface, 12-21, the user's rule 16) The top row of a pane in the dock's column: the
+ * Outliner's header row, from the card's top (every pane's title or tabs take it). */
+inline constexpr CGFloat k_dock_pane_header = 44.0;
 SKToggleButton *touch_column_toggle(NSString *icon, NSString *name);
 CGFloat touch_right_column_top();
 /** The native control whose action opens one of Blender's menus next: the native menu hangs
@@ -492,6 +523,12 @@ void render_movie_path(const Scene *scene, char *r_filepath);
 void write_screenshot_png(const char *path);
 /** Classic Touch's top row and floating header groups over the 3D view (shown with the frame). */
 void touch_layout_tick(bContext *C);
+/** -=S=- (sculpt, 12-23, UX rule 27) The frame has just given the dock's panes new places: every
+ * native view on them is placed together, once Blender's layout is done and before the screen is
+ * next shown. The hosts of Blender's own regions there (Properties, the Outliner): their part. */
+void dock_moved();
+void panel_hosts_follow();
+void outliner_hosts_follow();
 /** The SHARiT style's sculpting rail (`sharit_sculpt_rail.mm`). */
 void sculpt_rail_tick(bContext *C);
 /** Touch: Sculpt Mode's matcap follows the mode's state (`sharit_sculpt_matcap.cc`). */
@@ -519,8 +556,16 @@ int popups_text_entry(bContext *C, bool end, rcti *r_field);
 void popups_skip_report(int *r_reason, int *r_asked);
 /** Closes Blender's popups through its own path. */
 void popups_close_blender(bContext *C);
+/** -=S=- (interface, 12-24, rule 46) The newest of Blender's popups shown natively, by its serial
+ * (0: none), and that one closed without a pick, as a tap outside it does. */
+uint32_t popups_newest_serial();
+void popups_cancel(uint32_t serial);
 /** Development: how many of Blender's popups are shown as native menus now. */
 int popups_native_count();
+/** -=S=- (interface, 12-25, A92) Whether what is being opened now was begun by a hardware key or a
+ * mouse's button in Blender's window (not a finger, the Pencil or a native control): it then
+ * opens at the pointer, as on a desktop. */
+bool popups_begun_by_pointer(bContext *C);
 /** Development: picks the item whose label starts with `label` in the native menu shown now. */
 bool popups_dev_pick(const char *label);
 /** The next pie opens here (the window's points: the finger that held the puck), not at
@@ -554,6 +599,12 @@ bool drawer_drag_probe(std::string *r_text);
 /** Development (workspaces check): the Editors list's Full Screen entries all have different
  * names (`r_text`: them, in order). */
 bool editors_list_names_unique(bContext *C, std::string *r_text);
+/** -=S=- (sculpt, 12-22, UX rule 17) Development: opens the Editors list, which Touch has no way
+ * to now (the bench's tests set editors up through it), from the Drawer icon. Main thread. */
+void editors_list_bench_open();
+/** -=S=- (sculpt, 12-22, UX rule 17) Development: a tap on the Drawer icon would make a drawer (no
+ * editor for it, and the asset shelf not picked for its slot: #touch_drawer_open's rule). */
+bool drawer_tap_makes_one();
 /** Development: a pick in the Editors list ("m:home", "m:now", "m:<i>", ...), as a tap does. */
 void editors_list_pick(bContext *C, const std::string &id);
 /** Development: how many Full Screen entries' names start with `prefix`. */

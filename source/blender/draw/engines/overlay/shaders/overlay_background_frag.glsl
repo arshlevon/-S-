@@ -89,6 +89,16 @@ void main()
       bg_col += dither();
       break;
     }
+    case BG_GRADIENT_FINE:
+    case BG_RADIAL_FINE: {
+      col_high = pow(theme.colors.background.rgb, float3(1.0f / 2.2f));
+      col_low = pow(theme.colors.background_gradient.rgb, float3(1.0f / 2.2f));
+      const float low_factor = (type == BG_GRADIENT_FINE) ? 1.0f - screen_uv.y :
+                                                            length(screen_uv - 0.5f) * M_SQRT2;
+      bg_col = mix(col_high, col_low, low_factor) + dither();
+      bg_col = pow(max(bg_col, float3(0.0f)), float3(2.2f));
+      break;
+    }
     case BG_CHECKER: {
       float size = theme.sizes.checker * theme.sizes.pixel;
       int2 p = int2(floor(gl_FragCoord.xy / size));

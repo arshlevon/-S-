@@ -206,12 +206,19 @@ static double expr_sum(SKExpr *e)
  * movement so an enclosing scroll view can scroll.
  * \{ */
 
+const NSTimeInterval SKNumberFieldRestSeconds = 0.25;
+
 @interface SKScrubGestureRecognizer : UIGestureRecognizer
 @end
 
 @implementation SKScrubGestureRecognizer {
   UITouch *_touch;
   CGPoint _start;
+  /* -=S=- (interface, 12-24, A71) The finger has not rested long enough yet (#SKSwipedRow), when
+   * it came down, and where it was last. */
+  BOOL _must_rest;
+  NSTimeInterval _down;
+  CGPoint _last;
 }
 
 - (void)reset
@@ -234,7 +241,15 @@ static double expr_sum(SKExpr *e)
     return;
   }
   _touch = touches.anyObject;
-  _start = [_touch locationInView:nil];
+  _start = _last = [_touch locationInView:nil];
+  _down = _touch.timestamp;
+  _must_rest = NO;
+  if (_touch.type == UITouchTypeDirect) {
+    for (UIView *v = self.view.superview; v && !_must_rest; v = v.superview) {
+      _must_rest = [v conformsToProtocol:@protocol(SKSwipedRow)] &&
+                   [(id<SKSwipedRow>)v sk_swipeScrolls];
+    }
+  }
   [(SKNumberField *)self.view
       sk_trace:[NSString stringWithFormat:@"touch down (type %ld) at x %.0f",
                                           (long)_touch.type, [_touch locationInView:self.view].x]];
@@ -247,6 +262,13 @@ static double expr_sum(SKExpr *e)
   }
   if (self.state == UIGestureRecognizerStatePossible) {
     const CGPoint p = [_touch locationInView:nil];
+    if (_must_rest && _touch.timestamp - _down >= SKNumberFieldRestSeconds) {
+      /* It rested (by the touch's own times: a busy moment of ours makes no rest). The drag
+       * counts from where it rested. */
+      _must_rest = NO;
+      _start = _last;
+    }
+    _last = p;
     const CGFloat dx = fabs(p.x - _start.x);
     const CGFloat dy = fabs(p.y - _start.y);
     /* Pointer drags (trackpad) need less travel than a finger. */
@@ -254,6 +276,11 @@ static double expr_sum(SKExpr *e)
     const CGFloat h_threshold = pointer ? 3.0 : 6.0;
     const CGFloat v_threshold = pointer ? 6.0 : 8.0;
     if (dx >= h_threshold && dx > dy) {
+      if (_must_rest) {
+        [(SKNumberField *)self.view sk_trace:@"scrub refused: a swipe, the row's"];
+        self.state = UIGestureRecognizerStateFailed;
+        return;
+      }
       self.state = UIGestureRecognizerStateBegan;
     }
     else if (dy >= v_threshold && dy >= dx) {
@@ -1597,6 +1624,12 @@ static double snap_int(double temp, double softmin, double softmax, SKSnap snap)
     *out_value = v;
   }
   return ok;
+}
+
+/* -=S=- (usd, 12-24, A47) The pointer's effect (#SKControl.sk_pointerEffect). */
+- (SKPointerEffect)sk_pointerEffect
+{
+  return SKPointerEffectHover;
 }
 
 @end

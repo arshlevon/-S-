@@ -18,6 +18,8 @@
 
 #import <UIKit/UIKit.h>
 
+#import "SKMisc.h" /* -=S=- (sculpt, 12-24) SKScrollCue. */
+
 #include <functional>
 #include <map>
 #include <memory>
@@ -358,6 +360,7 @@ static SHAddSheet *g_sheet = nil;
 - (void)viewDidLoad
 {
   [super viewDidLoad];
+  [SKScrollCue attachTo:self.tableView]; /* -=S=- (sculpt, 12-24) Rules 35, 35c. */
   const AddMenu &m = data->menus[menu];
   self.title = blender::ed::sharit::ns(m.title);
   std::string header;

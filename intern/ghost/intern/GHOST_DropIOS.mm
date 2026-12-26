@@ -110,6 +110,19 @@ static void ghost_drop_open(NSString *path)
   });
 }
 
+/* -=S=- (usd, 12-22): a document chosen in the app's own system file browser (the drawer's File
+ * Browser, `sharit_files_system.mm`), handed to Blender as a drop or the Files app hands one: its
+ * access taken, then the open-document request (`wm_sharit_open_document.cc`). */
+extern "C" void GHOST_iosOpenDocument(void *nsurl)
+{
+  NSURL *url = (__bridge NSURL *)nsurl;
+  if (url == nil) {
+    return;
+  }
+  GHOST_iosDocumentAccessTake(nsurl);
+  ghost_drop_open(url.path);
+}
+
 @interface GHOSTDropDelegate : NSObject <UIDropInteractionDelegate>
 @end
 

@@ -24,6 +24,7 @@
  */
 
 #include <algorithm>
+#include <cmath>
 #include <dlfcn.h>
 #include <cstdio>
 #include <cstring>
@@ -36,10 +37,12 @@
 
 #include "BKE_context.hh"
 #include "BKE_lib_id.hh" /* -=S=- (interface, 12-15) #BKE_id_owner_get */
+#include "BKE_node_runtime.hh" /* -=S=- (editors, 12-25, A90) #bNode::is_type */
 #include "BLI_listbase.hh"
 #include "BKE_screen.hh"
 
 #include "DNA_ID.h"
+#include "DNA_node_types.h"
 #include "DNA_screen_types.h"
 
 #include "RNA_access.hh"
@@ -56,6 +59,7 @@
 
 #include "interface_intern.hh"
 
+#include "sharit_door.hh"
 #include "sharit_internal.hh"
 #include "sharit_layout_reader.hh"
 #include "sharit_panel_bind.hh"
@@ -196,7 +200,91 @@ struct ReadRow {
   bool placed = false;
   std::string text, path;
   bool is_label = false, is_bool = false;
+  /** -=S=- (interface, 12-22) A number button for one component of an array property: its
+   * component, the array's length and the property's own name (#fold_vector_rows). */
+  int component = -1, array_length = 0;
+  std::string prop_name;
 };
+
+/** -=S=- (interface, 12-22, the user's "Properties-like grouped X/Y/Z rows") Blender draws an
+ * array property in a column (`col.prop(ob, "location")`) as one number button per component,
+ * with the property's label on the line above when it has one ("Location:"). Read one row per
+ * component, the N Panel showed a label row and three rows named X, Y and Z, where Properties
+ * shows one grouped field of X, Y and Z under one name. Here such a run becomes one row of the
+ * whole array, which the host draws as Properties' grouped fields (`SKFieldStack`, 44 pt an axis).
+ * Only a run that is every component of one array property, in order, with nothing between, is
+ * folded, with the label right before it when that label names the property: its RNA name, or
+ * Blender's own array label (the line right above the first component; in a split layout its
+ * column of labels, "Location X", "Y", "Z"). Anything else stays as read. */
+static void fold_vector_rows(std::vector<ReadRow> &rows)
+{
+  /* -=S=- (interface, 12-23) A component the panel names itself is no axis: the Graph Editor's
+   * Active Keyframe draws `co_ui` as "Key Frame" and "Value" (`text=`), which folded into one
+   * "X / Y" field. Only a run whose components carry Blender's own axis letter ("X", "R", "W"),
+   * or no text, is folded; the first may be a split layout's "<name> <letter>" ("Location X",
+   * `template_matrix`, the Empty's "Offset X"), which names the row. */
+  const auto axis_text = [](const std::string &t) { return t.size() <= 1 || t == "-"; };
+  const auto named_axis = [](const std::string &t) {
+    return t.size() > 2 && t[t.size() - 2] == ' ' && t[t.size() - 1] != ' ';
+  };
+  std::vector<ReadRow> out;
+  out.reserve(rows.size());
+  for (size_t i = 0; i < rows.size(); i++) {
+    const ReadRow &first = rows[i];
+    const int n = first.array_length;
+    bool run = first.component == 0 && n >= 2 && i + size_t(n) <= rows.size() &&
+               (axis_text(first.text) || named_axis(first.text));
+    for (int k = 1; run && k < n; k++) {
+      const ReadRow &r = rows[i + size_t(k)];
+      run = r.component == k && r.array_length == n && r.data == first.data &&
+            r.path == first.path && axis_text(r.text);
+    }
+    if (!run) {
+      out.push_back(rows[i]);
+      continue;
+    }
+    std::string text = named_axis(first.text) ? first.text.substr(0, first.text.size() - 2) :
+                                                "-";
+    /* (A split layout, `use_property_split`: Blender adds the labels' column first, one label a
+     * component, "Location X", "Y", "Z" (`Layout::prop`), then the fields. Those labels are the
+     * run's name: the first's, without its axis.) */
+    bool split = out.size() >= size_t(n);
+    for (int k = 0; split && k < n; k++) {
+      const ReadRow &l = out[out.size() - size_t(n) + size_t(k)];
+      split = l.is_label && (k == 0 ? (l.text.size() == 1 ||
+                                       (l.text.size() > 2 && l.text[l.text.size() - 2] == ' ')) :
+                                      l.text.size() == 1);
+    }
+    if (split) {
+      const std::string &l0 = out[out.size() - size_t(n)].text;
+      text = l0.size() > 2 ? l0.substr(0, l0.size() - 2) : "-";
+      out.resize(out.size() - size_t(n));
+    }
+    else if (!out.empty() && out.back().is_label) {
+      std::string named = out.back().text;
+      while (!named.empty() && (named.back() == ':' || named.back() == ' ')) {
+        named.pop_back();
+      }
+      /* (Blender's array label: a line right above the first component, rects in pixels.) */
+      const bool above = out.back().placed && first.placed &&
+                         std::abs(out.back().ymin - first.ymax) <= 4.0f;
+      if (!named.empty() && (named == first.prop_name || above)) {
+        text = named;
+        out.pop_back();
+      }
+    }
+    ReadRow whole = first;
+    whole.json = "{\"prop\": " + json_string(first.path) + ", \"text\": " + json_string(text) +
+                 "}";
+    whole.key = first.data + "|" + first.path + "|-1";
+    whole.text = text;
+    whole.component = -1;
+    whole.ymin = rows[i + size_t(n) - 1].ymin;
+    out.push_back(std::move(whole));
+    i += size_t(n) - 1;
+  }
+  rows = std::move(out);
+}
 
 /** `template_ID`'s browse button (its menu Blender's `id_search_menu`, a static function: known
  * by its name the first time, by its address after). */
@@ -888,7 +976,8 @@ bool layout_reader_button_apply(bContext *C,
     /* -=S=- (interface, 12-16) A push button with a function of its own: pressed as it is. */
     const bool press = but->type == ui::ButtonType::But && but->poin == nullptr;
     if ((but->poin == nullptr && !press) || but->rnaprop != nullptr ||
-        (but->flag & ui::BUT_DISABLED) || blender_button_is_number(*but) != number)
+        (but->flag & ui::BUT_DISABLED) || blender_button_is_number(*but) != number ||
+        door::held_by_a_tool(C, but->optype)) /* (-=S=- interface, 12-25) */
     {
       return;
     }
@@ -1044,6 +1133,14 @@ ReadPanel layout_reader_read_block(const ui::Block &block_ref,
     out.buttons++;
     but_index++;
     if (but_index <= skip_through) {
+      continue;
+    }
+    if (but.type == ui::ButtonType::TextBox && but.rnaprop && but.rnapoin.data &&
+        RNA_struct_is_a(but.rnapoin.type, RNA_Node) &&
+        but.rnapoin.data_as<bNode>()->is_type("NodeComment"_ustr))
+    {
+      /* -=S=- (editors, 12-25, A90) A comment's text: a row of one line loses its line breaks. It
+       * is typed in the node's own settings (`sharit_node_inspector.mm`), which keep them. */
       continue;
     }
     {
@@ -1362,6 +1459,14 @@ ReadPanel layout_reader_read_block(const ui::Block &block_ref,
       rows.back().text = text;
       rows.back().path = *path;
       rows.back().is_bool = type == PROP_BOOLEAN && !array;
+      if (one_element && ELEM(but.type, ui::ButtonType::Num, ui::ButtonType::NumSlider) &&
+          !(but.drawflag & ui::BUT_CHECKBOX_INVERT))
+      {
+        rows.back().component = but.rnaindex;
+        rows.back().array_length = RNA_property_array_length(
+            const_cast<PointerRNA *>(&but.rnapoin), but.rnaprop);
+        rows.back().prop_name = RNA_property_ui_name(but.rnaprop);
+      }
       continue;
     }
     /* An operator. */
@@ -1567,6 +1672,8 @@ ReadPanel layout_reader_read_block(const ui::Block &block_ref,
       unread("a color wheel without its color's field");
     }
   }
+
+  fold_vector_rows(rows);
 
   /* Operators on one line, one row of buttons (Blender's `row.operator(...)` calls: a preset's
    * menu with its + and -). */

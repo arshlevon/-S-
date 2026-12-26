@@ -26,6 +26,19 @@ import sculpt_steps as s  # noqa: E402
 import test_light_canvas as lc  # noqa: E402
 
 GLOW = "tools.scroll.glow"
+# -=S=- (sculpt, 12-24, A37) UIKit's indicator, by part of its class's name: `_UIScrollView-
+# ScrollIndicator` on the iPad, `_UIScrollerImpContainerView` on the Mac, where the check for the
+# iPad's name alone could not fail (`test_the_check_for_a_bar_sees_one` holds it to that).
+BARS = ("ScrollIndicator", "ScrollerImp")
+
+
+def _bars(frames, inside):
+    """The indicators drawn within the frame `inside` (x, y, w, h), with their times."""
+    x, y, w, h = inside
+    return [(ms, v["c"], v["f"]) for ms, views in frames for v in views
+            if any(k in v["c"] for k in BARS) and v["f"][2] > 0 and v["f"][3] > 0 and
+            x - 2 <= v["f"][0] + v["f"][2] / 2.0 <= x + w + 2 and
+            y - 2 <= v["f"][1] + v["f"][3] / 2.0 <= y + h + 2]
 
 
 def _column(b):
@@ -70,7 +83,7 @@ def _drag_and_look(b, name, warm):
     # the view list share the app's request loop, so the views come after the lift; the picture
     # is served from Blender's loop and comes while the finger rests, and the frame recorder
     # samples every frame of the drag: neither depends on how long the column coasts.)
-    b.record_start([GLOW, "_UIScrollViewScrollIndicator"], ms=4200)
+    b.record_start([GLOW] + ["~" + k for k in BARS], ms=4200)
     done = []
     finger = threading.Thread(target=lambda: done.append(
         b.drag(p0, p1, ms=500, end_hold_ms=3400, settle=0.0)))
@@ -82,8 +95,7 @@ def _drag_and_look(b, name, warm):
     frames = b.record_result()
     rim_drag = _rim(b, pic, _column(b), at)
     lit = [ms for ms, views in frames if any(v.get("id") == GLOW for v in views)]
-    bars = [(ms, v["c"]) for ms, views in frames for v in views
-            if "ScrollIndicator" in v["c"] and v["f"][2] > 0 and v["f"][3] > 0]
+    bars = _bars(frames, column.frame)
     assert not bars, "an indicator shows during the drag: %r" % (bars[:5],)
     assert lit and min(lit) < 1000, "no glow shows during the drag (frames: %r)" % (
         [(ms, [v.get("id") or v["c"] for v in views]) for ms, views in frames][:12],)
@@ -133,3 +145,13 @@ def test_the_columns_drag_shows_the_glow_over_the_light_canvas(b):
     time.sleep(1.5)
     b.wait_until(lambda: any(lc._state(b).values()), timeout=8.0, what="the light canvas on")
     _drag_and_look(b, "light_canvas_sculpt", _warmer_over_white)
+
+
+def test_the_check_for_a_bar_sees_one(b):
+    """No scroll view of ours shows iPadOS's indicator (rule 35), so the bench turns the
+    Outliner's on for this one drag: the check finds it (else the tests that look for none could
+    not fail)."""
+    import test_no_scroll_indicators as none
+    bars, moved = none.drag_and_look(b, "Outliner", bar="SHOutlinerHost")
+    assert moved > 100, "the Outliner did not scroll: %r" % moved
+    assert bars, "the check does not see an indicator that shows"

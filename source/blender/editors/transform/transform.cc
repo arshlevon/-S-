@@ -1719,7 +1719,7 @@ static void drawTransformView(const bContext * /*C*/, ARegion *region, void *arg
  * Just draw a little warning message in the top-right corner of the viewport
  * to warn that auto-keying is enabled.
  */
-static void drawAutoKeyWarning(TransInfo *t, ARegion *region)
+static void drawAutoKeyWarning(const bContext *C, TransInfo *t, ARegion *region)
 {
   const char *printable = IFACE_("Auto Keying On");
   float printable_size[2];
@@ -1771,7 +1771,8 @@ static void drawAutoKeyWarning(TransInfo *t, ARegion *region)
 
   float text_color[4], shadow_color[4];
   if (v3d && scene) {
-    ED_view3d_text_colors_get(scene, v3d, text_color, shadow_color);
+    ED_view3d_text_colors_get(
+        scene, v3d, ED_view3d_background_mode(C), text_color, shadow_color);
   }
   else {
     ui::theme::get_color_4fv(TH_TEXT_HI, text_color);
@@ -1792,7 +1793,7 @@ static void drawAutoKeyWarning(TransInfo *t, ARegion *region)
   GPU_blend(GPU_BLEND_NONE);
 }
 
-static void drawTransformPixel(const bContext * /*C*/, ARegion *region, void *arg)
+static void drawTransformPixel(const bContext *C, ARegion *region, void *arg)
 {
   TransInfo *t = static_cast<TransInfo *>(arg);
 
@@ -1817,7 +1818,7 @@ static void drawTransformPixel(const bContext * /*C*/, ARegion *region, void *ar
       Object *ob = BKE_view_layer_active_object_get(view_layer);
 
       if (ob && animrig::autokeyframe_cfra_can_key(scene, &ob->id)) {
-        drawAutoKeyWarning(t, region);
+        drawAutoKeyWarning(C, t, region);
       }
     }
   }

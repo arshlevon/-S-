@@ -85,6 +85,7 @@
 #include "wm_event_system.hh"
 
 #ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_frame.hh" /* -=S=- (sculpt, 12-24, A36) frame_active. */
 #  include "ED_sharit_panels.hh"
 #  include "ED_sharit_popups.hh"
 #endif
@@ -9161,6 +9162,14 @@ static bool button_ios_finger_drag_passes(const Block *block,
     return false;
   }
   if (but->active == nullptr || but->active->state != BUTTON_STATE_HIGHLIGHT) {
+    return false;
+  }
+  /* -=S=- (sculpt, 12-23, A36) In Touch a finger held first, then dragged, takes hold of what is
+   * under it (the user's G1, 11-18): an asset or a data-block to drag is picked up, as with a
+   * mouse. (Desktop style: a held drag picks the editor up, `actionzone_invoke`.) */
+  if ((touch & WM_IOS_TOUCH_HELD) && ed::sharit::frame_active() &&
+      button_drag_is_draggable(but) && ELEM(but->dragtype, WM_DRAG_ASSET, WM_DRAG_ID))
+  {
     return false;
   }
   if (block_is_menu(block) || (block->flag & (BLOCK_POPUP | BLOCK_POPOVER))) {

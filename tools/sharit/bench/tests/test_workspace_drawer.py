@@ -39,8 +39,8 @@ def _on_screen(area, window):
 def _drawer_shows(b, name):
     steps.switch_workspace(b, name)
     button = b.one(text="Drawer", cls="SKToggleButton")
-    if not button.get("en", 1):
-        return None
+    if steps.drawer_made_on_tap(b):
+        return None  # (Nothing for a drawer: a tap would make one, UX rule 17.)
     if button.get("v") == "1":
         # Open already (the drawer's state is kept per workspace for the session): closed first,
         # so that what the button brings up is seen.

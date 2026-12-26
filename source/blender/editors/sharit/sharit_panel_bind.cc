@@ -1368,6 +1368,13 @@ void set_bool(bContext *C, const Binding &b, const int index, const bool value)
     RNA_property_boolean_set(&ptr, b.prop, value);
   }
   after_set(C, b);
+  /* -=S=- (usd, 12-23, issue 46) Kept for new files. (Touch's own controls set it here, scripts
+   * and add-ons do not.) */
+  if (ptr.type == RNA_SpaceView3D &&
+      STREQ(RNA_property_identifier(b.prop), "show_gizmo_navigate"))
+  {
+    WM_ios_touch_navigate_gizmo_note(value);
+  }
 }
 
 bool set_enum_identifier(bContext *C, PointerRNA ptr, const char *prop, const char *identifier)
@@ -1506,7 +1513,9 @@ void finish_edit(bContext *C, const Binding &b, const int index)
    * panel does; that replaces its undo step, so no undo push or report of our own. */
   if (RNA_struct_is_a(b.ptr.type, RNA_OperatorProperties)) {
     wmOperator *op = WM_operator_last_redo(C);
-    if (op && op->ptr && op->ptr->data == b.ptr.data) {
+    /* -=S=- (interface, 12-25) Not under a tool that is changing data: the repeat undoes the
+     * operator first, which takes the mesh away from the tool. */
+    if (op && op->ptr && op->ptr->data == b.ptr.data && !door::tool_is_changing_data(C, true)) {
       /* Where the operator ran, as Blender's redo panel repeats it from its HUD region's area:
        * from SHARiT's queue the context has a window but no area and no region, and the repeat
        * read the region (`ED_undo_operator_repeat`, a crash on any change in the panel). */

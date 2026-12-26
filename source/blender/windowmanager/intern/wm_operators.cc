@@ -1614,7 +1614,14 @@ static ui::Block *wm_block_dialog_create(bContext *C, ARegion *region, void *use
 
   if (data->include_properties) {
     layout.separator(0.5f);
-    uiTemplateOperatorPropertyButs(C, &layout, op, ui::BUT_LABEL_ALIGN_SPLIT_COLUMN, 0);
+    /* -=S=- (interface, 12-25) In Touch without the row of presets (Convert to Mesh Plane): no
+     * native row shows it, and Blender would draw the whole dialog for it. */
+    const bool touch = U.interface_style.style == USER_INTERFACE_STYLE_TOUCH;
+    uiTemplateOperatorPropertyButs(C,
+                                   &layout,
+                                   op,
+                                   ui::BUT_LABEL_ALIGN_SPLIT_COLUMN,
+                                   touch ? ui::TEMPLATE_OP_PROPS_HIDE_PRESETS : 0);
   }
 
   layout.separator(small ? 0.1f : 1.8f);
@@ -1865,7 +1872,14 @@ static wmOperatorStatus wm_operator_props_popup_ex(
 
   /* If we don't have global undo, we can't do undo push for automatic redo,
    * so we require manual OK clicking in this popup. */
-  if (!do_redo || !(U.uiflag & USER_GLOBALUNDO)) {
+  bool use_dialog = !do_redo || !(U.uiflag & USER_GLOBALUNDO);
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* -=S=- (usd, 12-25; the user's rule that nothing in Touch looks like Blender) In Touch always
+   * the dialog: the native settings sheet takes it, with OK and Cancel. It can't take the popup
+   * that redoes the operator (#wm_block_create_redo: no OK, closes as the pointer leaves it). */
+  use_dialog |= ed::sharit::frame_active();
+#endif
+  if (use_dialog) {
     return WM_operator_props_dialog_popup(
         C, op, 300, title, confirm_text, cancel_default, message);
   }

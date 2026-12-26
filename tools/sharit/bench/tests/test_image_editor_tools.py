@@ -13,6 +13,8 @@ Checked by touch on the column's buttons, and Blender's own regions by the bench
 
 import time
 
+import workspace_steps
+
 import test_canvas_touches as tc
 import test_channel_search as search
 
@@ -159,7 +161,7 @@ def _settings(b, header):
                  what="%s in the popover (%r)" % (header, [v.text for v in b.find(
                      cls="SKSectionHeader", shown=False)]))
     assert not [r for r in b.blender_drawn() if r.get("popup")], b.blender_drawn()
-    b.tap(b.one(text="Editors", cls="SKButton").center)
+    b.tap(workspace_steps.outside_point(b))
     time.sleep(0.6)
 
 

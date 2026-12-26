@@ -31,9 +31,12 @@ def dat_svg(name):
     out.append('</svg>')
     return ''.join(out)
 
-def svg_tile(name):
-    s = open(B + 'icons_svg/' + name).read()
+def svg_tile(name, folder=B + 'icons_svg/'):
+    s = open(folder + name).read()
     s = re.sub(r'<\?xml[^>]*>', '', s); s = re.sub(r'<!--.*?-->', '', s, flags=re.S).strip()
+    # Inkscape's own notes: their namespaces go with the <svg> tag, and no browser draws the icon.
+    s = re.sub(r'<sodipodi:namedview[^>]*/>|<sodipodi:namedview.*?</sodipodi:namedview>', '', s, flags=re.S)
+    s = re.sub(r'\s(?:inkscape|sodipodi):[\w-]+="[^"]*"', '', s)
     m = re.search(r'viewBox="([^"]+)"', s)
     x, y, w, h = [float(v) for v in m.group(1).split()] if m else (0, 0, 1600, 1600)
     inner = re.sub(r'^<svg[^>]*>', '', s, count=1); inner = re.sub(r'</svg>\s*$', '', inner)
@@ -55,6 +58,11 @@ def icon_file(image):
         n = image.split()[1]; fn = 'svg-' + n
         open(OUT + '/icons/' + fn, 'w').write(svg_tile(n))
         return fn, 'Blender icon' if not n.startswith('sharit') else '-=S=- icon'
+    if image.startswith('OWN'):
+        # Drawn by the app's code, not a file of its own: a copy in own_icons/.
+        n = image.split()[1]; fn = 'own-' + n
+        open(OUT + '/icons/' + fn, 'w').write(svg_tile(n, os.path.join(HERE, 'own_icons', '')))
+        return fn, '-=S=- icon'
     return None, 'words, no icon'
 
 PART = [
@@ -79,7 +87,8 @@ for _title in ['Sculpt pie', 'Modeling pie', 'Grease Pencil Draw pie', 'Grease P
                'Grease Pencil Edit pie']:
     PART.append((_title, [g for g in _groups if g.startswith(_title + ': ')]))
 PART += [
- ('Top row', ['Top row']), ('Mode row', ['Mode row', 'Mode row (Sculpt)']),
+ ('Top row', ['Top row']), ('Mode row', ['Mode row']),
+ ('The toolbar on the right', ['The toolbar on the right (Sculpt)', 'The toolbar on the right']),
 ]
 md = []
 missing = set()
@@ -98,7 +107,7 @@ for title, groups in PART:
             name = re.sub(r' \((hold menu|alternate)\)', '', tool)
             if ':' in g and ('pie' in g):
                 notes.insert(0, g.split(': ', 1)[1])
-            if g == 'Mode row (Sculpt)': notes.insert(0, 'Sculpt Mode only')
+            if g == 'The toolbar on the right (Sculpt)': notes.insert(0, 'Sculpt Mode only')
             if g.startswith('Image Editor'): notes.insert(0, g.split(': ')[1])
             if g.startswith('Video Sequencer: '): notes.insert(0, g.split(': ')[1] + ' view')
             fn, kind = icon_file(r['image'])

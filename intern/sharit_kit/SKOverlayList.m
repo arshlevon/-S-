@@ -9,6 +9,7 @@
 #import <GameController/GameController.h>
 
 #import "SKItems.h"
+#import "SKMisc.h" /* -=S=- (sculpt, 12-24) SKScrollCue. */
 #import "SKGlass.h"
 #import "SKOverlayList.h"
 #import "SKTheme.h"
@@ -265,6 +266,21 @@ NSInteger SKFuzzyMatch(NSString *query, NSString *text, NSArray<NSValue *> **r_r
     _title.attributedText = nil;
     _title.text = row.title;
     _title.textColor = text_color;
+    /* -=S=- (interface, 12-25, A92) The letter that picks the row, underlined as Blender does. */
+    const NSRange letter = row.underlinedLetter.length ?
+                               [row.title rangeOfString:row.underlinedLetter
+                                                options:NSCaseInsensitiveSearch] :
+                               NSMakeRange(NSNotFound, 0);
+    if (letter.location != NSNotFound) {
+      NSMutableAttributedString *s = [[NSMutableAttributedString alloc]
+          initWithString:row.title
+              attributes:@{
+                NSFontAttributeName : _title.font,
+                NSForegroundColorAttributeName : text_color,
+              }];
+      [s addAttribute:NSUnderlineStyleAttributeName value:@(NSUnderlineStyleSingle) range:letter];
+      _title.attributedText = s;
+    }
   }
 
   _detail.hidden = separator || heading || row.detail.length == 0;
@@ -404,6 +420,9 @@ NSInteger SKFuzzyMatch(NSString *query, NSString *text, NSArray<NSValue *> **r_r
   BOOL _icon_column;
   NSInteger _hover_index;
   NSTimer *_dwell;
+  /** -=S=- (interface, 12-25, A92) #holdHighlight: and where the pointer hovers (in self). */
+  BOOL _holds, _hold_known, _hover_known;
+  CGPoint _hold_point, _hover_point;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame
@@ -416,6 +435,7 @@ NSInteger SKFuzzyMatch(NSString *query, NSString *text, NSArray<NSValue *> **r_r
   _hover_index = -1;
   _rows = @[];
   _table = [[UITableView alloc] initWithFrame:self.bounds style:UITableViewStylePlain];
+  [SKScrollCue attachTo:_table]; /* -=S=- (sculpt, 12-24) Rules 35, 35c. */
   _table.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
   _table.backgroundColor = UIColor.clearColor;
   _table.separatorStyle = UITableViewCellSeparatorStyleNone;
@@ -440,6 +460,10 @@ NSInteger SKFuzzyMatch(NSString *query, NSString *text, NSArray<NSValue *> **r_r
   _highlight.hidden = YES;
   [_highlight setMaterialized:NO animated:NO];
   [_table insertSubview:_highlight atIndex:0];
+  /* -=S=- (interface, 12-25, A92) Under the rows whatever the order the table adds them in: lit
+   * before the list is on the screen (a menu begun by a key), the rows it builds again there came
+   * under the glass, and the lit row's name could not be read. */
+  _highlight.layer.zPosition = -1.0;
 
   /* Press-drag-release picking. Immediate when the list fits; after a short hold when it
    * scrolls, so a plain drag still scrolls. */
@@ -680,6 +704,28 @@ NSInteger SKFuzzyMatch(NSString *query, NSString *text, NSArray<NSValue *> **r_r
       return;
     }
   }
+}
+
+- (void)holdHighlight:(NSInteger)index
+{
+  self.highlightedIndex = index;
+  _holds = YES;
+  _hold_known = NO;
+  if (_highlightedIndex >= 0) {
+    [_table layoutIfNeeded];
+    [_table scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:_highlightedIndex inSection:0]
+                  atScrollPosition:UITableViewScrollPositionNone
+                          animated:NO];
+  }
+}
+
+- (BOOL)hoverPointInWindow:(CGPoint *)r_point
+{
+  if (!_hover_known || self.window == nil) {
+    return NO;
+  }
+  *r_point = [self convertPoint:_hover_point toView:nil];
+  return YES;
 }
 
 - (BOOL)pickHighlighted
@@ -923,6 +969,24 @@ static const CGFloat k_context_slop = 10.0;
 {
   if (_dragging) {
     return;
+  }
+  if (active) {
+    _hover_point = point;
+    _hover_known = YES;
+  }
+  if (_holds) {
+    /* (#holdHighlight:) */
+    if (!active) {
+      return;
+    }
+    if (!_hold_known) {
+      _hold_known = YES;
+      _hold_point = point;
+    }
+    if (hypot(point.x - _hold_point.x, point.y - _hold_point.y) < 4.0) {
+      return;
+    }
+    _holds = NO;
   }
   const NSInteger index = active ? [self sk_indexAtPoint:point] : -1;
   self.highlightedIndex = index;

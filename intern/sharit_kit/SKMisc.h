@@ -67,6 +67,39 @@ void SKDismissContextMenus(UIView *view);
 @interface SKScrollView : UIScrollView
 @end
 
+/**
+ * -=S=- (sculpt, 12-24, the user's rules 35 to 35c) How a scroll view says that it goes on: no
+ * scroll indicator, but a faint light along each edge with something hidden beyond it, stronger
+ * the more is hidden, none when nothing is. #SKScrollView does this for itself; any other scroll
+ * view, table, collection or text view gets it with `[SKScrollCue attachTo:view]`
+ * (`tools/sharit/checks/check_scroll_indicators.py` names one that does not turn its indicators
+ * off). It only reads the scroll position; #SKScrollLight draws.
+ */
+@interface SKScrollCue : NSObject
+/** Turns both indicators off and shows the light from now on, following the view. */
++ (void)attachTo:(UIScrollView *)scroll;
+/** What is hidden beyond each edge now, in points (0: nothing). */
++ (UIEdgeInsets)hiddenBeyond:(UIScrollView *)scroll;
+/** The light's opacity at each edge now, 0 to 1 (zero without a light). */
++ (UIEdgeInsets)lightOf:(UIScrollView *)scroll;
+/** The scroll moved or changed size (#SKScrollView's own layout). */
++ (void)update:(UIScrollView *)scroll;
+@end
+
+/** The light's look, and nothing else: a trial (the user, 12-24), so it can be changed for
+ * another in this one place. */
+@interface SKScrollLight : NSObject
+/** Opacity for `hidden` points beyond an edge of a view `length` long that way: 0 at 0, rising
+ * to its full, still faint, strength at a view's length or more. */
++ (CGFloat)strengthForHidden:(CGFloat)hidden length:(CGFloat)length;
+/** How far the light reaches in from the edge of a view `length` long that way, in points. */
++ (CGFloat)depthForLength:(CGFloat)length;
+/** The falloff: (part of the depth, part of the strength), from the edge inwards. */
++ (NSArray<NSArray<NSNumber *> *> *)falloff;
+/** #SKTheme.scrollLight. */
++ (UIColor *)color;
+@end
+
 /** \} */
 
 /* -------------------------------------------------------------------- */

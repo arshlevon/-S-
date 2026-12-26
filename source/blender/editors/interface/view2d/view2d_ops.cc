@@ -238,8 +238,17 @@ static wmOperatorStatus view_pan_invoke(bContext *C, wmOperator *op, const wmEve
   ARegion *region = CTX_wm_region(C);
   /* Only scroll the File/Asset Browser and Asset Shelf views with multiple finger on iOS. */
   /* -=S=- (12-16, decision 48): Blender's middle button pans them too. */
-  if ((area->spacetype == SPACE_FILE || region->regiontype == RGN_TYPE_ASSET_SHELF) &&
-      !(event->flag & WM_EVENT_MULTITOUCH_TWO_FINGERS) && event->type != MIDDLEMOUSE)
+  /* -=S=- (sculpt, 12-23, A36): in Touch one finger scrolls the Asset Browser's grid
+   * (`WM_IOS_REGION_ASSET_GRID` in the input table: there it presses no button as well). */
+  const SpaceFile *sfile = (area->spacetype == SPACE_FILE) ?
+                               area->spacedata.first_as<SpaceFile>() :
+                               nullptr;
+  const bool asset_grid = sfile && sfile->browse_mode == FILE_BROWSE_MODE_ASSETS &&
+                          region->regiontype == RGN_TYPE_WINDOW &&
+                          U.interface_style.style == USER_INTERFACE_STYLE_TOUCH;
+  if (!asset_grid && (area->spacetype == SPACE_FILE || region->regiontype == RGN_TYPE_ASSET_SHELF) &&
+      !(event->flag & (WM_EVENT_MULTITOUCH_TWO_FINGERS | WM_EVENT_TRACKPAD)) && /* (M5) */
+      event->type != MIDDLEMOUSE)
   {
     return OPERATOR_FINISHED;
   }

@@ -33,6 +33,16 @@ bool AUD_coreaudio_ios_session_acquire();
  */
 void AUD_coreaudio_ios_session_release(double seconds);
 
+/**
+ * (usd, 12-25, rule 50) For a sound that is not Blender's (`sharit_show_input.mm`): the category
+ * Ambient (beside other apps' audio, silent with the iPad's silent mode), unless the output unit
+ * holds the session or it is still active: then it stays as it is. On the session's own queue, so
+ * never while the unit starts, which takes Playback back first
+ * (see #AUD_coreaudio_ios_session_acquire).
+ * \return Whether the category is Ambient.
+ */
+extern "C" bool AUD_coreaudio_ios_session_ambient();
+
 /** How many times the session was activated (bench tests). */
 extern "C" int AUD_coreaudio_ios_session_activations();
 

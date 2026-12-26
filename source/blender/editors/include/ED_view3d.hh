@@ -104,9 +104,35 @@ enum eV3DCursorOrient {
   V3D_CURSOR_ORIENT_GEOM,
 };
 
-void ED_view3d_background_color_get(const Scene *scene, const View3D *v3d, float r_color[3]);
+/**
+ * -=S=- What a view shows where the theme's background would be: the theme's, or the background
+ * of the active object's mode (`UserDef_ModeBackground`: Sculpt Mode's). The one answer for
+ * everything that draws the background or has to be readable over it.
+ */
+struct View3DBackground {
+  /** #eBackgroundGradientTypes. */
+  int type = 0;
+  /** The mode's own, not the theme's. */
+  bool from_mode = false;
+  /** sRGB, as the theme's (and drawn as the theme's). For a gradient: the center or top, and the
+   * edge or bottom. */
+  float color[3] = {0.0f, 0.0f, 0.0f};
+  float gradient[3] = {0.0f, 0.0f, 0.0f};
+};
+/** \a object_mode: the active object's (#eObjectMode). */
+View3DBackground ED_view3d_background_get(const Scene *scene, const View3D *v3d, int object_mode);
+/** The active object's mode, for the functions above and below. */
+int ED_view3d_background_mode(const bContext *C);
+/** The color at the middle of the view's border, for what continues the view beyond it. */
+void ED_view3d_background_border_color(const View3DBackground &background, float r_color[3]);
+
+void ED_view3d_background_color_get(const Scene *scene,
+                                    const View3D *v3d,
+                                    int object_mode,
+                                    float r_color[3]);
 void ED_view3d_text_colors_get(const Scene *scene,
                                const View3D *v3d,
+                               int object_mode,
                                float r_text_color[4],
                                float r_shadow_color[4]);
 bool ED_view3d_has_workbench_in_texture_color(const Scene *scene,
@@ -1495,6 +1521,9 @@ void ED_view3d_local_collections_reset(const bContext *C, bool reset_all);
  * it then and redraws once at full quality.
  */
 void ED_view3d_ios_navigation_hold(ARegion *region);
+/** -=S=- (sculpt, 12-24, A69) As #ED_view3d_ios_navigation_hold, for a gesture that turned the
+ * camera (Lock Camera to View): its end is an undo step. */
+void ED_view3d_ios_navigation_moved_camera(ARegion *region);
 void ED_view3d_ios_navigation_settle(bContext *C);
 /**
  * -=S=- (editors, 12-10): Frame Selected with room around it (the axis puck's Frame key): the

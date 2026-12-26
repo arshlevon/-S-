@@ -12,6 +12,7 @@
 #import "SKItems.h"
 #import "SKNumberPad.h"
 #import "SKPopover.h"
+#import "SKTextField.h" /* -=S=- (interface, 12-24, A79) SKMovedTouchWatch. */
 #import "SKTheme.h"
 
 #if __has_include("SKColorViews.h")
@@ -286,7 +287,7 @@ static NSString *describe_color(UIColor *c)
     [weak_self sk_revert];
   };
   [top addArrangedSubview:_compare];
-  _eyedropper = [UIButton buttonWithType:UIButtonTypeSystem];
+  _eyedropper = [SKPointerButton buttonWithType:UIButtonTypeSystem];
   [_eyedropper addTarget:self
                   action:@selector(sk_eyedropper)
         forControlEvents:UIControlEventPrimaryActionTriggered];
@@ -364,6 +365,7 @@ static NSString *describe_color(UIColor *c)
 
   _hex = [[UITextField alloc] init];
   _hex.delegate = self;
+  [SKMovedTouchWatch attachTo:_hex]; /* -=S=- (interface, 12-24, A79) */
   _hex.backgroundColor = SKTheme.fieldFill;
   _hex.layer.cornerRadius = SKTheme.fieldCornerRadius;
   _hex.layer.cornerCurve = kCACornerCurveContinuous;
@@ -712,6 +714,12 @@ static NSString *hex_string(CGFloat r, CGFloat g, CGFloat b)
 - (void)textFieldDidBeginEditing:(UITextField *)field
 {
   [self sk_beginEdit];
+}
+
+/* -=S=- (interface, 12-24, A79) A swipe over the field is no tap. */
+- (BOOL)textFieldShouldBeginEditing:(UITextField *)field
+{
+  return ![SKMovedTouchWatch justMovedOn:field];
 }
 
 - (BOOL)textFieldShouldReturn:(UITextField *)field

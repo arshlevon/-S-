@@ -156,7 +156,10 @@ void ShaderNode::attributes(Shader *shader, AttributeRequestSet *attributes)
         if (shader->has_surface_link()) {
           attributes->add(ATTR_STD_GENERATED);
         }
-        if (shader->has_volume) {
+        /* -=S=- (render, 12-25): Blender's own fix, upstream e67883b4 (#166666):
+         * asked before the graph is finalized, so what is connected counts. The same in
+         * `shader_nodes.cpp`. */
+        if (shader->has_volume_connected) {
           attributes->add(ATTR_STD_GENERATED_TRANSFORM);
         }
       }
@@ -734,9 +737,11 @@ void ShaderGraph::optimize_volume_output()
   }
 
   if (!has_valid_volume) {
-    /* We can remove the entire volume shader. */
+    /* -=S=- (render, 12-25): Blender's own fix, upstream dbdad68c (#166043): only the link to Volume
+     * goes, as the same shader may be linked to Surface.
+     * We can remove the entire volume shader. */
     LOG_TRACE << "Disconnect meaningless volume output.";
-    disconnect(volume_in->link);
+    disconnect(volume_in);
   }
 }
 

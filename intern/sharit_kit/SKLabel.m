@@ -440,6 +440,8 @@ static NSParagraphStyle *indent_style(CGFloat indent, CGFloat spacing)
     /* Links need a text view to be tappable (and read as links by VoiceOver). */
     if (_text_view == nil) {
       _text_view = [[UITextView alloc] init];
+      _text_view.showsVerticalScrollIndicator = NO;
+      _text_view.showsHorizontalScrollIndicator = NO; /* -=S=- (sculpt, 12-24) Rule 35. */
       _text_view.editable = NO;
       _text_view.scrollEnabled = NO;
       _text_view.selectable = YES;
@@ -530,6 +532,12 @@ static NSParagraphStyle *indent_style(CGFloat indent, CGFloat spacing)
       [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
     }
   }];
+}
+
+/* -=S=- (usd, 12-24, A47) The pointer's effect: none, a text (#SKControl.sk_pointerEffect). */
+- (SKPointerEffect)sk_pointerEffect
+{
+  return SKPointerEffectNone;
 }
 
 @end

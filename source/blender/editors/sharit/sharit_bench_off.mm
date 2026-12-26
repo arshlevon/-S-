@@ -32,6 +32,7 @@ bool dev_bench_tick()
 }
 void dev_bench_stick_lift() {}
 void dev_bench_orbit(bool /*stepped*/) {}
+void dev_bench_popup_refused(const ui::Block & /*block*/) {}
 
 /* `sharit_bench.mm`. */
 void bench_tick(bContext * /*C*/) {}

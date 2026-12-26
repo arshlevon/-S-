@@ -1080,4 +1080,11 @@ static const CGFloat k_stop_pick = 22.0;
   return _ax_stops;
 }
 
+/* -=S=- (usd, 12-24, A47) The pointer's effect: none, the pointer works on what is
+ * drawn here (#SKControl.sk_pointerEffect). */
+- (SKPointerEffect)sk_pointerEffect
+{
+  return SKPointerEffectNone;
+}
+
 @end

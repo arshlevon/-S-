@@ -70,6 +70,24 @@ typedef void (^SKMenuHandler)(SKEnumItem *item);
                       inView:(UIView *)view
                      handler:(SKMenuHandler)handler;
 
+/** -=S=- (interface, 12-25, A92) A menu begun by a key or the mouse, as Blender opens it: over
+ * `point` of `view`, the row of `lit` lit and under the pointer (`below_title`: the pointer just
+ * above it, Blender's place for a menu with no row used yet). Its keys are its owner's: no
+ * search field, and the owner lights the rows (#lightItem:). */
++ (instancetype)presentItems:(NSArray<SKEnumItem *> *)items
+                       title:(nullable NSString *)title
+                     atPoint:(CGPoint)point
+                      inView:(UIView *)view
+                     litItem:(nullable SKEnumItem *)lit
+                  belowTitle:(BOOL)below_title
+                     handler:(SKMenuHandler)handler;
+/** Lights `item`'s row (nil: none), in view (the arrow keys, run by the menu's owner). */
+- (void)lightItem:(nullable SKEnumItem *)item;
+/** The owner opened `item`'s submenu itself (a key): its row keeps the light. */
+- (void)submenuOpenedForItem:(SKEnumItem *)item;
+/** Where the pointer last hovered in the menu, in the window's coordinates; NO when none has. */
+- (BOOL)hoverPointInWindow:(CGPoint *)r_point;
+
 /** A submenu of `owner`, beside it and level with `item`'s row (#SKPopover's submenu: toward
  * the side with room, the owner still shown). For an item with `opensSubmenu`, when the owner's
  * `onSubmenu` asked for it. A pick in it closes the owner too; closing the owner closes it. */

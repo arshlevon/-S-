@@ -110,7 +110,8 @@ def test_a_selection_shows_in_the_outliner(b):
 def _renaming(b):
     """The row's name is open for typing (the Outliner's own text field over the row)."""
     outliner = b.one(text="Outliner", cls="SKScrollView", shown=False)
-    return bool(b.find(cls="UITextField", inside=outliner, shown=False))
+    return any(b.find(cls=cls, inside=outliner, shown=False)
+               for cls in ("SKKitTextField", "UITextField"))
 
 
 def test_a_rows_switch_takes_taps_in_quick_succession(b):

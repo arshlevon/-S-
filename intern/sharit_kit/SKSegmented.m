@@ -526,6 +526,10 @@
   }
   else {
     if (self.selectedIndex == i && !(self.propertyState & SKPropertyStateIndeterminate)) {
+      /* -=S=- (interface, 12-24, rule 37) Not at the end of a drag back over it. */
+      if (_chosenTapped && !_dragged) {
+        _chosenTapped(_segments[u]);
+      }
       return;
     }
     [_selection removeAllIndexes];
@@ -635,6 +639,34 @@
                                   (unsigned long)(i + 1),
                                   (unsigned long)n];
   }
+}
+
+/* -=S=- (usd, 12-24, A47) The pointer's effect: one for each segment
+ * (#SKControl.sk_pointerEffect). */
+- (SKPointerEffect)sk_pointerEffect
+{
+  return SKPointerEffectHighlight;
+}
+
+- (UIView *)sk_pointerPartAt:(CGPoint)point
+{
+  for (SKSegmentView *seg in _segments) {
+    if (!seg.hidden && point.x >= CGRectGetMinX(seg.frame) && point.x < CGRectGetMaxX(seg.frame)) {
+      return seg;
+    }
+  }
+  return self;
+}
+
+- (CGRect)sk_pointerRectOf:(UIView *)part
+{
+  return [part isKindOfClass:SKSegmentView.class] ? ((SKSegmentView *)part).highlightView.frame :
+                                                    part.bounds;
+}
+
+- (CGFloat)sk_pointerCornerRadiusOf:(UIView *)part
+{
+  return MAX(2.0, [self sk_cornerRadius] - 2.0);
 }
 
 @end

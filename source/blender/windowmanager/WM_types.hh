@@ -763,6 +763,11 @@ enum eWM_EventFlag {
    * Mouse-move on trackpad/touch screen where three fingers triggered the event.
    */
   WM_EVENT_MULTITOUCH_THREE_FINGERS = (1 << 4),
+  /**
+   * -=S=- (sculpt, 12-24, M5) A trackpad's own scroll, pinch or rotation (iPadOS), not fingers on
+   * the glass: navigation reads it as Blender does on a computer, not as touch navigation.
+   */
+  WM_EVENT_TRACKPAD = (1 << 5),
 };
 ENUM_OPERATORS(eWM_EventFlag);
 

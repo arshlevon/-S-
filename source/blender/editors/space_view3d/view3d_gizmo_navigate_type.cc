@@ -84,7 +84,8 @@ static void gizmo_axis_draw(const bContext *C, wmGizmo *gz)
 
   /* Background color of the View3D, used to mix colors. */
   float view_color[4];
-  ED_view3d_background_color_get(CTX_data_scene(C), CTX_wm_view3d(C), view_color);
+  ED_view3d_background_color_get(
+      CTX_data_scene(C), CTX_wm_view3d(C), ED_view3d_background_mode(C), view_color);
   view_color[3] = 1.0f;
 
   float matrix_screen[4][4];

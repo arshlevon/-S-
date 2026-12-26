@@ -57,6 +57,9 @@
 #include "ED_node.hh" /* own include */
 #include "ED_render.hh"
 #include "ED_screen.hh"
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_node.hh" /* -=S=- (editors, 12-25, A90) node_comment_edit. */
+#endif
 #include "ED_viewer_path.hh"
 
 #include "RNA_access.hh"
@@ -1702,6 +1705,13 @@ static wmOperatorStatus node_comment_edit_invoke(bContext *C, wmOperator *op, co
   if (bool(storage.flag & NodeCommentFlag::Edit)) {
     return OPERATOR_PASS_THROUGH;
   }
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* -=S=- (editors, 12-25, A90) In Touch, its native settings with the text. */
+  if (ed::sharit::node_comment_edit(C, region, *snode.edittree, *node)) {
+    return OPERATOR_INTERFACE;
+  }
+#endif
 
   storage.flag |= NodeCommentFlag::Edit;
   WM_event_add_notifier(C, NC_NODE | NA_EDITED, nullptr);

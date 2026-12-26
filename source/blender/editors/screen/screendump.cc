@@ -123,9 +123,20 @@ static wmOperatorStatus screenshot_exec(bContext *C, wmOperator *op)
 
       /* crop to show only single editor */
       if (use_crop) {
+        /* -=S=- (interface, 12-25) Only what lies in the picture: SHARiT's frame makes the main
+         * editor one pixel larger than the window (the row past the picture was read, a crash on
+         * the iPad) and puts an editor that is not shown outside of it. */
+        rcti picture, crop;
+        BLI_rcti_init(&picture, 0, scd->dumpsx - 1, 0, scd->dumpsy - 1);
+        if (!BLI_rcti_isect(&scd->crop, &picture, &crop)) {
+          BKE_report(op->reports, RPT_ERROR, "This editor is not on the screen");
+          IMB_freeImBuf(ibuf);
+          screenshot_data_free(op);
+          return OPERATOR_CANCELLED;
+        }
         IMB_crop(ibuf,
-                 int2(scd->crop.xmin, scd->crop.ymin),
-                 int2(BLI_rcti_size_x(&scd->crop) + 1, BLI_rcti_size_y(&scd->crop) + 1));
+                 int2(crop.xmin, crop.ymin),
+                 int2(BLI_rcti_size_x(&crop) + 1, BLI_rcti_size_y(&crop) + 1));
       }
 
       if ((scd->im_format.color_mode == ImColorMode::BW) &&

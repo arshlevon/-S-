@@ -21,6 +21,7 @@
 #include "BLI_listbase_iterator.hh"
 #include "BLI_map.hh"
 #include "BLI_rect.hh"
+#include "BLI_sharit_dev_switch.hh"
 #include "BLI_string.hh"
 #include "BLI_string_ref.hh"
 
@@ -44,6 +45,7 @@
 #include "UI_resources.hh"
 
 #include "WM_api.hh"
+#include "WM_ios_input_table.hh"
 #include "WM_keymap.hh"
 #include "WM_types.hh"
 #include "wm_event_system.hh"
@@ -53,7 +55,14 @@
 #include "ED_sharit_running_tool.hh"
 #include "ED_transform.hh"
 
+/* What the person used last, and where a pointer last pressed (GHOST_WindowIOS.mm). */
+extern "C" int GHOST_iosLastInput();
+extern "C" bool GHOST_iosLastPointerPlace(int *r_x, int *r_y);
+
 namespace blender::ed::sharit::running_tool {
+
+/** #GHOST_iosLastInput's answers. */
+enum { INPUT_FINGER = 1, INPUT_PENCIL = 2, INPUT_POINTER = 3, INPUT_KEY = 4 };
 
 /** The key an event icon stands for (the reverse of #ui::icon_from_event_type). */
 static short type_from_icon(const int icon)
@@ -117,21 +126,43 @@ static const wmOperator *modal_operator(const wmWindow *win)
   return first;
 }
 
+/** How the tool that runs was begun. */
+enum class Begun {
+  /** By a finger or the Pencil, from a menu or a button: the bar serves it. */
+  Touch,
+  /** By a drag that is still held (a gizmo's handle, a tool's drag in the view): it ends when the
+   * drag is let go, and gets no bar and no rows of its own. */
+  HeldDrag,
+  /** By a hardware key or with a mouse or trackpad (rule 47): Blender's own way. */
+  KeyOrMouse,
+};
+
 /**
- * A tool begun by a drag that is still held (a gizmo's handle, a tool's drag in the view) ends
- * when the drag is let go: it gets no bar and no rows of its own. Asked once, when the tool is
- * first seen. The tool is known by "one is running" and its type's name, not by its address,
- * which the next tool may get again.
+ * Asked once, when the tool is first seen. The tool is known by "one is running" and its type's
+ * name, not by its address, which the next tool may get again. A step that follows on another with
+ * nothing between (Loop Cut's slide after its ring, Vertex Slide after Move) was begun as that one
+ * was. A finger that lands during a tool begun by a key brings the bar, for the rest of that tool;
+ * not in Pencil mode (render, rule 49): a hand rests on the glass there.
  */
-static bool begun_by_a_held_drag(const wmWindow *win, const wmOperator *op)
+static Begun begun(const wmWindow *win, const wmOperator *op)
 {
   static bool running = false;
   static bool held = false;
+  static bool key_or_mouse = false;
   static char name[OP_MAX_TYPENAME] = "";
   if (op == nullptr) {
     running = false;
     held = false;
-    return false;
+    key_or_mouse = false;
+    return Begun::Touch;
+  }
+  /* (Development: `tool_bar_always_` "on" is the rule before 12-25, for the tests' fail-first.) */
+  if (!running) {
+    key_or_mouse = ELEM(GHOST_iosLastInput(), INPUT_POINTER, INPUT_KEY) &&
+                   !SHARIT_DEV_SWITCH("tool_bar_always_");
+  }
+  else if (GHOST_iosLastInput() == INPUT_FINGER && WM_ios_fingers_work()) {
+    key_or_mouse = false;
   }
   const char *idname = op->type ? op->type->idname : "";
   if (!running || !STREQ(name, idname)) {
@@ -140,7 +171,7 @@ static bool begun_by_a_held_drag(const wmWindow *win, const wmOperator *op)
     const wmEvent *state = win->runtime ? win->runtime->eventstate : nullptr;
     held = state && state->type == LEFTMOUSE && state->val == KM_PRESS;
   }
-  return op != nullptr && held;
+  return held ? Begun::HeldDrag : key_or_mouse ? Begun::KeyOrMouse : Begun::Touch;
 }
 
 /** One line of the status bar: the icons before a name, and the name. */
@@ -309,7 +340,7 @@ Kind kind(const wmWindow *win)
     return Kind::None;
   }
   const wmOperator *op = modal_operator(win);
-  if (begun_by_a_held_drag(win, op) || op == nullptr) {
+  if (begun(win, op) != Begun::Touch || op == nullptr) {
     return Kind::None;
   }
   return kind_of(win, op, tool_lines(win, op));
@@ -390,17 +421,40 @@ static void steppers_from_modal_keymap(const wmOperator *op, Tool &tool)
   }
 }
 
+/** A tool the bar never served that takes the pointer while it runs: one of Blender's own with a
+ * modal key map (Knife, Box and Circle Select, the gestures), and F's radial control. Not the
+ * eyedroppers (they are asked for from Touch's own fields and pick there). */
+static bool has_the_pointer(const wmOperator *op)
+{
+  const StringRef idname = op->type->idname;
+  return op->type->rna_ext.srna == nullptr && !idname.startswith("UI_OT_") &&
+         (op->type->modalkeymap != nullptr || idname == "WM_OT_radial_control");
+}
+
+static bool g_blenders_way = false;
+
+bool blenders_way()
+{
+  return g_blenders_way;
+}
+
 Tool read(const bContext *C, const wmWindow *win)
 {
   Tool tool;
+  g_blenders_way = false;
   if (!bar_is_there()) {
     return tool;
   }
   const wmOperator *op = modal_operator(win);
-  if (begun_by_a_held_drag(win, op) || op == nullptr) {
+  const Begun how = begun(win, op);
+  if (how == Begun::HeldDrag || op == nullptr) {
     return tool;
   }
   const Vector<Line> lines = tool_lines(win, op);
+  if (how == Begun::KeyOrMouse) {
+    g_blenders_way = kind_of(win, op, lines) != Kind::None || has_the_pointer(op);
+    return tool;
+  }
   tool.kind = kind_of(win, op, lines);
   if (tool.kind == Kind::None) {
     return tool;
@@ -498,6 +552,18 @@ void start_cursor_place(bContext *C)
   {
     return;
   }
+  /* -=S=- (sculpt, 12-25, rule 47) Begun by a key or a mouse, a tool starts from where the pointer
+   * stands, as in Blender. (A mouse's click on a native menu moved no cursor of Blender's: it is
+   * put there, or the first move would be a jump.) */
+  if (const int input = GHOST_iosLastInput(); ELEM(input, INPUT_POINTER, INPUT_KEY)) {
+    wmEvent *state = win->runtime->eventstate;
+    int xy[2];
+    if (input == INPUT_POINTER && GHOST_iosLastPointerPlace(&xy[0], &xy[1])) {
+      state->xy[0] = state->prev_xy[0] = xy[0];
+      state->xy[1] = state->prev_xy[1] = xy[1];
+    }
+    return;
+  }
   const float width = float(BLI_rcti_size_x(&region->winrct));
   const float height = float(BLI_rcti_size_y(&region->winrct));
   /* A touch's width clear of the region's edge, so a drag has room both ways. */
@@ -589,3 +655,49 @@ int ED_sharit_running_tool_two_fingers(const wmWindow *win)
 }
 
 }  // namespace blender
+
+/** -=S=- (sculpt, 12-25, rule 47) For the bench: where the tool that runs was begun (its handler's
+ * area and region, not what lies under the pointer now), Blender's cursor, and what the person used
+ * last. "" with no tool. */
+extern "C" __attribute__((used, visibility("default"))) const char *SHARIT_benchToolPlace()
+{
+  using namespace blender;
+  static std::string text;
+  text.clear();
+  const wmWindowManager *wm = G_MAIN ? static_cast<const wmWindowManager *>(G_MAIN->wm.first()) :
+                                       nullptr;
+  const wmWindow *win = wm ? static_cast<const wmWindow *>(wm->windows.first()) : nullptr;
+  if (win == nullptr || win->runtime == nullptr || win->runtime->eventstate == nullptr) {
+    return text.c_str();
+  }
+  for (const wmEventHandler &handler : win->runtime->modalhandlers) {
+    if (handler.type != WM_HANDLER_TYPE_OP) {
+      continue;
+    }
+    const wmEventHandler_Op &h = reinterpret_cast<const wmEventHandler_Op &>(handler);
+    if (h.op == nullptr || h.op->type == nullptr || h.op->type->rna_ext.srna != nullptr) {
+      continue;
+    }
+    const ScrArea *area = h.context.area;
+    const ARegion *region = h.context.region;
+    const rcti rect = region ? region->winrct : rcti{0, 0, 0, 0};
+    const wmEvent *state = win->runtime->eventstate;
+    char buf[256];
+    SNPRINTF(buf,
+             "%s area %d region %d (%d..%d, %d..%d) cursor %d,%d last input %d blender's way %d",
+             h.op->type->idname,
+             area ? int(area->spacetype) : -1,
+             region ? int(region->regiontype) : -1,
+             rect.xmin,
+             rect.xmax,
+             rect.ymin,
+             rect.ymax,
+             state->xy[0],
+             state->xy[1],
+             GHOST_iosLastInput(),
+             int(ed::sharit::running_tool::blenders_way()));
+    text = buf;
+    break;
+  }
+  return text.c_str();
+}

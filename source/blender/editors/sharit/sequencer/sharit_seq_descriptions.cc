@@ -140,7 +140,6 @@ const char *const k_popover_seq_gizmo_display = R"JSON(
       "rows": [
         {"label": "Viewport Gizmos", "active": "show_gizmo"},
         {"separator": true},
-        {"prop": "show_gizmo_navigate", "text": "Navigate", "active": "show_gizmo"},
         {"prop": "show_gizmo_tool", "text": "Active Tools", "active": "show_gizmo"}
       ]
     }

@@ -210,6 +210,67 @@ static constexpr CGFloat k_id_max = 220.0;
 }
 @end
 
+/** -=S=- (interface, 12-24, A79) The header's text field in its place. Until it is typed in, a
+ * finger on it is this view's: a tap begins typing, and a drag is the row's, which scrolls (as
+ * `SKTextField` has it). The system field's own text gestures took both: they held the row, and a
+ * swipe left the cursor in the field, so no key reached Blender. A pointer and the Pencil (which
+ * writes in it) reach the field as before, and a finger does while it is typed in. */
+@interface SHHeaderFieldBox : UIView
+- (instancetype)initWithField:(SHHeaderSearchField *)field;
+@end
+
+@implementation SHHeaderFieldBox {
+  SHHeaderSearchField *_field;
+}
+
+- (instancetype)initWithField:(SHHeaderSearchField *)field
+{
+  if ((self = [super initWithFrame:CGRectZero])) {
+    _field = field;
+    field.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:field];
+    [NSLayoutConstraint activateConstraints:@[
+      [field.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+      [field.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+      [field.topAnchor constraintEqualToAnchor:self.topAnchor],
+      [field.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+    ]];
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc]
+        initWithTarget:self
+                action:@selector(sk_tapped)];
+    [self addGestureRecognizer:tap];
+  }
+  return self;
+}
+
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event
+{
+  return [_field pointInside:[self convertPoint:point toView:_field] withEvent:event];
+}
+
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event
+{
+  UIView *hit = [super hitTest:point withEvent:event];
+  if (hit == nil || _field.isEditing || (event != nil && event.type != UIEventTypeTouches)) {
+    return hit;
+  }
+  /* (Where no touch is named, as the test bench asks, a finger is meant.) */
+  for (UITouch *touch in event.allTouches) {
+    if (touch.type != UITouchTypeDirect) {
+      return hit;
+    }
+  }
+  return self;
+}
+
+- (void)sk_tapped
+{
+  if (_field.enabled && !_field.isEditing) {
+    [_field becomeFirstResponder];
+  }
+}
+@end
+
 @implementation SHEditorHeader {
   std::shared_ptr<const PanelSetDesc> _desc;
   std::string _set;
@@ -993,7 +1054,7 @@ static void image_layer_set(bContext *C, const int which, const int value)
      * 38 pt and touched over 44 (Apple's least touch target), written as it is typed, as Blender's filter fields are;
      * one edit when typing ends. (The Asset Browser's `params.filter_search`; editors' channel
      * search.) */
-    UISearchTextField *field = [[SHHeaderSearchField alloc] init];
+    SHHeaderSearchField *field = [[SHHeaderSearchField alloc] init];
     field.placeholder = ns(rd.text.empty() ? "Search" : rd.text);
     field.accessibilityLabel = field.placeholder;
     field.returnKeyType = UIReturnKeySearch;
@@ -1034,7 +1095,7 @@ static void image_layer_set(bContext *C, const int which, const int value)
     /* (Drawn 38 pt as the header's other items; it answers 44, #SHHeaderSearchField.) */
     fix_size(field, MAX(160.0, words + 64.0), k_item);
     item.text = field;
-    return field;
+    return [[SHHeaderFieldBox alloc] initWithField:field]; /* -=S=- (interface, 12-24, A79) */
   }
   if (kind == "label") {
     /* Text Blender's header writes itself (the clip editor's "Solve error: 0.52 px"): `text`,
@@ -1109,6 +1170,9 @@ static void image_layer_set(bContext *C, const int which, const int value)
     /* A glass group as the 3D view's (15 pt outer radius, 3 pt padding, 44 pt). */
     SKGlassView *glass = [[SKGlassView alloc] initWithStyle:SKGlassStyleClear
                                                       shape:SKGlassShapeSection]; /* -=S=- 12-09 */
+    if (self.bare) {
+      [glass setMaterialized:NO animated:NO]; /* -=S=- (editors, 12-21, with interface: #bare) */
+    }
     row.translatesAutoresizingMaskIntoConstraints = NO;
     [glass.contentView addSubview:row];
     [NSLayoutConstraint activateConstraints:@[
@@ -1295,7 +1359,7 @@ static void refresh_toggle(bContext *C,
       }
     }
     const bool editable = RNA_property_editable(const_cast<PointerRNA *>(&b.ptr), b.prop);
-    set_dim(field, active, enabled && editable);
+    set_dim(item.view, active, enabled && editable); /* -=S=- (interface, 12-24, A79) */
     return YES;
   }
   if (kind == "segments") {
@@ -1422,6 +1486,16 @@ static void refresh_toggle(bContext *C,
   return YES;
 }
 
+/* -=S=- (interface, 12-24, A79) */
+- (void)endTyping
+{
+  for (SHHeaderItem &item : _items) {
+    if (item.text != nil && item.text.isFirstResponder) {
+      [item.text resignFirstResponder];
+    }
+  }
+}
+
 - (BOOL)refreshWithContext:(bContext *)C window:(wmWindow *)win area:(ScrArea *)area
 {
   if (C == nullptr || win == nullptr || area == nullptr) {
@@ -1439,7 +1513,13 @@ static void refresh_toggle(bContext *C,
   if (!desc || desc->sections.empty() || region == nullptr) {
     return NO;
   }
-  _place = keys::Place::of(win, area, region);
+  const keys::Place place = keys::Place::of(win, area, region);
+  if (!(place == _place)) {
+    /* -=S=- (interface, 12-24, A79) Another workspace's editor, or another file's: what was typed
+     * belongs to the one before, and the keys are Blender's again. */
+    [self endTyping];
+  }
+  _place = place;
   if (desc != _desc) {
     [self sk_buildFrom:desc];
   }
@@ -1457,7 +1537,10 @@ static void refresh_toggle(bContext *C,
       const RowDesc &rd = sd.rows[item.row];
       const PointerRNA data = row_data(roots, *desc, sd);
       const RnaResolver res(roots, data);
-      const bool on = group_on[item.section] && rd.when.evaluate(res);
+      const bool on = group_on[item.section] && rd.when.evaluate(res) &&
+                      !(self.modeInTab && rd.header_kind == "enum" &&
+                        (rd.prop == editor_mode_prop(area) ||
+                         rd.prop == editor_view_prop(area))); /* -=S=- (editors, 12-24, rule 42) */
       set_hidden(item.view, !on);
       if (on && [self sk_refreshItem:item context:C roots:roots data:data resolver:res]) {
         group_any[item.section] = true;

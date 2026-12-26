@@ -49,15 +49,14 @@ FrameGrid::~FrameGrid()
  */
 static void globals_fill(::UniformData &gb,
                          const RegionView3D *rv3d,
+                         const float3 &background,
                          const float2 &target_size)
 {
   gb = {};
-  float4 background;
-  ui::theme::get_color_4fv(TH_BACK, background);
   ui::theme::get_color_shade_4fv(TH_GRID, 10, gb.colors.grid);
   /* Emphasize division lines lighter instead of darker, if background is darker than grid. */
   const bool is_bg_darker = math::reduce_add(gb.colors.grid.xyz()) + 0.12f >
-                            math::reduce_add(background.xyz());
+                            math::reduce_add(background);
   ui::theme::get_color_shade_4fv(
       rv3d ? TH_GRID_MAJOR : TH_GRID, is_bg_darker ? 20 : -10, gb.colors.grid_emphasis);
   const bTheme *btheme = ui::theme::theme_get();
@@ -90,6 +89,7 @@ bool FrameGrid::sync(PassSimple &ps,
                      const View3D *v3d,
                      const ARegion *region,
                      const RegionView3D *rv3d,
+                     const float3 &background,
                      const float2 &target_size)
 {
   Impl &d = *impl_;
@@ -112,7 +112,7 @@ bool FrameGrid::sync(PassSimple &ps,
   }
   static_cast<OVERLAY_GridData &>(d.grid_ubo) = data;
   d.grid_ubo.push_update();
-  globals_fill(d.globals, rv3d, target_size);
+  globals_fill(d.globals, rv3d, background, target_size);
   d.globals.push_update();
 
   /* As `overlay::Grid::begin_sync` for the sculpt renderer's frames (`sharit_grid_direct`): one

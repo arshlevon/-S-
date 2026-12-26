@@ -50,6 +50,7 @@
 
 #ifdef WITH_APPLE_CROSSPLATFORM
 #  include "ED_sharit_file_browser.hh"
+#  include "ED_sharit_frame.hh" /* -=S=- (sculpt, 12-24, A37) frame_active. */
 #endif
 #include "file_banner.hh"
 #include "file_indexer.hh"
@@ -655,11 +656,25 @@ static void file_main_region_draw(const bContext *C, ARegion *region)
       v2d->cur.ymax = 0;
     }
   }
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* -=S=- (sculpt, 12-24, A37; the user, rule 35: no bars) The Asset Browser's grid in Touch has no
+   * scroll bar, drawn or under a press: a faint light at an edge with more beyond it. */
+  const bool no_bar = sfile->browse_mode == FILE_BROWSE_MODE_ASSETS &&
+                      U.interface_style.style == USER_INTERFACE_STYLE_TOUCH &&
+                      ed::sharit::frame_active();
+  if (no_bar) {
+    v2d->scroll = eView2D_Scroll{};
+  }
+#endif
   /* v2d has initialized flag, so this call will only set the mask correct */
   view2d_region_reinit(v2d, ui::V2D_COMMONVIEW_LIST, region->winx, region->winy);
 
   /* on first read, find active file */
-  if (params->highlight_file == -1) {
+  bool lit = true;
+#ifdef WITH_APPLE_CROSSPLATFORM
+  lit = ed::sharit::frame_file_lit(); /* -=S=- (editors, 12-24, A75) */
+#endif
+  if (params->highlight_file == -1 && lit) {
     const wmEvent *event = CTX_wm_window(C)->runtime->eventstate;
     file_highlight_set(sfile, region, event->xy[0], event->xy[1]);
   }
@@ -693,6 +708,13 @@ static void file_main_region_draw(const bContext *C, ARegion *region)
   /* scrollers */
   rcti view_rect;
   ED_fileselect_layout_maskrect(sfile->layout, v2d, &view_rect);
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (no_bar) {
+    /* (In place of the bar and of Blender's dark shade: the other panes' light.) */
+    ed::sharit::asset_grid_light_draw(C, region, &view_rect);
+    return;
+  }
+#endif
   ui::view2d_scrollers_draw(v2d, &view_rect);
 
   ED_region_draw_overflow_indication(CTX_wm_area(C), region, &view_rect);

@@ -6,6 +6,7 @@
  * \ingroup sharit_kit
  */
 
+#import "SKMisc.h"
 #import "SKGlass.h"
 #import "SKTabRail.h"
 
@@ -160,6 +161,22 @@ static const CGFloat k_separator_size = 9.0;
   }
 }
 
+/* -=S=- (usd, 12-24, A47) The pointer's effect (#SKControl.sk_pointerEffect). */
+- (SKPointerEffect)sk_pointerEffect
+{
+  return SKPointerEffectHighlight;
+}
+
+- (CGRect)sk_pointerRectOf:(UIView *)part
+{
+  return _fill.frame;
+}
+
+- (CGFloat)sk_pointerCornerRadiusOf:(UIView *)part
+{
+  return _fill.layer.cornerRadius;
+}
+
 @end
 
 /** \} */
@@ -168,8 +185,13 @@ static const CGFloat k_separator_size = 9.0;
 /** \name The rail
  * \{ */
 
+@interface SKTabRail () <UIScrollViewDelegate>
+@end
+
 @implementation SKTabRail {
   SKGlassView *_glass;
+  /** -=S=- (sculpt, 12-23, UX rule 32) The room for the tabs at the last layout. */
+  CGSize _room;
   UIScrollView *_scroll;
   UIStackView *_stack;
   NSMutableArray<SKTabButton *> *_buttons; /* Parallel to _items; NSNull for separators. */
@@ -199,10 +221,13 @@ static const CGFloat k_separator_size = 9.0;
   _glass.minimumCornerRadius = 14.0;
   _glass.userInteractionEnabled = NO;
   [self addSubview:_glass];
-  _scroll = [[UIScrollView alloc] init];
+  /* -=S=- (sculpt, 12-23, UX rule 32) The kit's: a drag that begins on a tab scrolls (UIKit's own
+   * leaves it to the tab, a control, and a rail with more tabs than room never scrolled). */
+  _scroll = [[SKScrollView alloc] init];
   _scroll.showsVerticalScrollIndicator = NO;
   _scroll.showsHorizontalScrollIndicator = NO;
   _scroll.clipsToBounds = YES;
+  _scroll.delegate = self;
   [self addSubview:_scroll];
   _stack = [[UIStackView alloc] init];
   _stack.spacing = k_tab_spacing;
@@ -345,6 +370,38 @@ static const CGFloat k_separator_size = 9.0;
   /* A swipe on a rail that scrolls would fight the scrolling. */
   _swipe_next.enabled = !scrolls;
   _swipe_prev.enabled = !scrolls;
+  /* -=S=- (sculpt, 12-23, UX rule 32) Less room than before (the drawer drawn up under the pane):
+   * the tab in use stays in view. */
+  const BOOL less = inner.size.width < _room.width - 0.5 || inner.size.height < _room.height - 0.5;
+  _room = inner.size;
+  if (less && scrolls && _selectedIndex >= 0 && _selectedIndex < (NSInteger)_slots.count &&
+      [_slots[_selectedIndex] isKindOfClass:UIView.class])
+  {
+    [_stack layoutIfNeeded];
+    UIView *tab = _slots[_selectedIndex];
+    [_scroll scrollRectToVisible:[tab convertRect:tab.bounds toView:_scroll] animated:NO];
+  }
+}
+
+- (void)scrollViewWillBeginDragging:(UIScrollView *)scroll
+{
+  if (_onScroll) {
+    _onScroll(YES);
+  }
+}
+
+- (void)scrollViewDidEndDragging:(UIScrollView *)scroll willDecelerate:(BOOL)decelerate
+{
+  if (!decelerate && _onScroll) {
+    _onScroll(NO);
+  }
+}
+
+- (void)scrollViewDidEndDecelerating:(UIScrollView *)scroll
+{
+  if (_onScroll) {
+    _onScroll(NO);
+  }
 }
 
 /* Selection. */
@@ -359,6 +416,12 @@ static const CGFloat k_separator_size = 9.0;
   if (index < -1 || index >= (NSInteger)_items.count || (index >= 0 && _items[index].separator))
   {
     index = -1;
+  }
+  if (index == _selectedIndex) {
+    /* -=S=- (sculpt, 12-23, UX rule 32) Told again what it is (the layout's refresh does, five
+     * times a second): the tab was scrolled back into view each time, so a rail with more tabs
+     * than room could not be scrolled away from it. */
+    return;
   }
   _selectedIndex = index;
   if (animated) {

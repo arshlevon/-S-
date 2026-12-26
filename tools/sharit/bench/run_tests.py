@@ -24,6 +24,10 @@ A test for a fault that is known and not fixed yet carries `test_x.open_fault = 
 run, listed as "open", and does not fail the run; once it passes it fails the run as "FIXED" until
 the mark is taken off (so a fix always ends with the test counting).
 An app crash fails the test, is reported as a crash, and the app is started again.
+While the bench is out of sight (its window on no shown desktop, minimized, the screen locked:
+its scene in the background) the runner waits before the next test, up to 4 h, and says so
+("WAITING: ..."); a test voided by it ("BENCH") runs again at the end, after the wait (up to
+three times).
 An app that is still running but no longer answers after a failed test is frozen: its threads are
 sampled into the test's results folder (hang_sample.txt), the test is reported as "HANG", and
 the app is killed, so the next test starts a fresh one (a freeze costs one test, not the rest).
@@ -123,12 +127,130 @@ def frozen(b, name):
 LAYOUT = {}
 
 
+# -=S=- (usd, 12-22, the master's word) The bench waits while it is out of sight. The user works
+# on this Mac: an app of theirs full screen, another desktop shown or the screen locked puts the
+# bench windows out of sight, their scenes in the background, and UIKit then holds back sheets
+# and pauses the Metal view, so every test run then is void (or worse, read as a FAIL). Before
+# each test (and before a void's re-run) the runner waits until the bench is back in sight,
+# looking every SIGHT_POLL seconds, for up to SIGHT_CEILING; then it goes on as before.
+SIGHT_POLL = 10.0
+SIGHT_CEILING = 4 * 3600.0
+# A test voided out of sight runs again at the end, after the wait, up to this many times (the
+# window may come and go: 12-22, back in sight at 12:31:14 and out again at 12:31:37).
+SIGHT_RERUNS = 3
+
+
+def out_of_sight(b):
+    """Why the bench can't run a test now, or None: the Mac's screen locked, or the app (when it
+    runs) in the background. Not knowing counts as in sight (the test then says)."""
+    if b.screen_locked():
+        return "the Mac's screen is locked"
+    if b.alive() and b.in_background():
+        return "the bench is out of sight"
+    return None
+
+
+def _span(seconds):
+    return "%d min" % round(seconds / 60.0) if seconds >= 90 else "%d s" % round(seconds)
+
+
+def wait_in_sight(b, poll=None, ceiling=None):
+    """Waits while #out_of_sight says why; says so once when it starts and once when it ends.
+    Returns the seconds waited (0 when the bench was in sight)."""
+    poll = SIGHT_POLL if poll is None else poll
+    ceiling = SIGHT_CEILING if ceiling is None else ceiling
+    why = out_of_sight(b)
+    if not why:
+        return 0.0
+    since = time.time()
+    print("WAITING: %s since %s (looked at every %d s, for up to %s)" % (
+        why, time.strftime("%H:%M:%S"), poll, _span(ceiling)), flush=True)
+    # -=S=- (usd, 12-23) Said in the bench's lock too, so a session queued behind this one does not
+    # count these minutes toward its own hour (bench_test.sh).
+    marker = _waiting_marker()
+    _write_marker(marker, "%s since %s, for up to %s" % (
+        why, time.strftime("%H:%M:%S"), _span(ceiling)))
+    try:
+        while time.time() - since < ceiling:
+            time.sleep(poll)
+            if not out_of_sight(b):
+                print("WAITING: back in sight %s, waited %s" % (
+                    time.strftime("%H:%M:%S"), _span(time.time() - since)), flush=True)
+                return time.time() - since
+        print("WAITING: still out of sight after %s: going on (its tests may be void)" % (
+            _span(ceiling)), flush=True)
+        return time.time() - since
+    finally:
+        _write_marker(marker, None)
+
+
+def _waiting_marker():
+    """`<lock>/waiting` while this run waits out of sight (bench_test.sh exports the lock's
+    folder as SHARIT_BENCH_LOCK); None when run without bench_test.sh."""
+    lock = os.environ.get("SHARIT_BENCH_LOCK")
+    return os.path.join(lock, "waiting") if lock and os.path.isdir(lock) else None
+
+
+def _write_marker(path, text):
+    if path is None:
+        return
+    try:
+        if text is None:
+            os.remove(path)
+        else:
+            with open(path, "w") as f:
+                f.write(text + "\n")
+    except OSError:
+        pass
+
+
+def _void_for_sight(text):
+    """A void that the bench's being out of sight explains (re-run once after #wait_in_sight)."""
+    return "in the background" in text or "screen was locked" in text
+
+
+def popups_refused(b, name):
+    """-=S=- (usd, 12-25) The popups the native layer left to Blender in Touch since the last
+    call, as the app names them (`dev_bench_popup_refused`): said, never failed. A test that
+    opens one on purpose is named too."""
+    path = os.path.join(b.run, "sharit_popups_refused.txt")
+    try:
+        with open(path) as f:
+            lines = f.read().splitlines()
+        os.remove(path)
+    except OSError:
+        return
+    for line in dict.fromkeys(lines):
+        print("bench: left to Blender in %s: %s" % (name, line), flush=True)
+
+
 def run_once(b, tests, verbose):
     failed = []
-    for name, fn in tests:
+    queue = list(tests)
+    again = {}  # (Voided out of sight: run again, after the wait, up to SIGHT_RERUNS times.)
+
+    def run_again(name, fn):
+        if again.get(name, 0) >= SIGHT_RERUNS:
+            return False
+        again[name] = again.get(name, 0) + 1
+        queue.append((name, fn))
+        print("       (run again at the end, when the bench is in sight: %d of %d)" % (
+            again[name], SIGHT_RERUNS), flush=True)
+        return True
+
+    i, name = 0, "what ran before"
+    while i < len(queue):
+        popups_refused(b, name)
+        name, fn = queue[i]
+        i += 1
+        if name in again:
+            failed[:] = [f for f in failed if f[0] != name]
+        wait_in_sight(b)
         started = time.time()
         try:
             b.launch()
+            if wait_in_sight(b):
+                started = time.time()
             if not getattr(fn, "keep_state", False):
                 b.reset(getattr(fn, "style", "TOUCH"))
             open_fault = getattr(fn, "open_fault", None)
@@ -178,6 +300,7 @@ def run_once(b, tests, verbose):
                       "unlocked; evidence: %s" % (name, where), flush=True)
                 print("       the test said: %s" % said[:220], flush=True)
                 failed.append((name, "bench"))
+                run_again(name, fn)
                 continue
             background = b.in_background() if alive else False
             if background:
@@ -190,6 +313,7 @@ def run_once(b, tests, verbose):
                 if verbose:
                     traceback.print_exc()
                 failed.append((name, "bench"))
+                run_again(name, fn)
                 continue
             print("FAIL   %-52s %s" % (name, said[:220]), flush=True)
             if verbose:
@@ -206,7 +330,10 @@ def run_once(b, tests, verbose):
             os.makedirs(out, exist_ok=True)
             with open(os.path.join(out, "bench_error.txt"), "w") as f:
                 f.write("%s\n" % e)
-            failed.append((name, "hang" if frozen(b, name) else "bench"))
+            hung = frozen(b, name)
+            failed.append((name, "hang" if hung else "bench"))
+            if not hung and (_void_for_sight(str(e)) or out_of_sight(b)):
+                run_again(name, fn)
         except Exception as e:
             # Anything else (a mistake in a test or in the bench's own code): that test fails and
             # says why; the run goes on to its total. (It used to end the whole run with a
@@ -220,6 +347,7 @@ def run_once(b, tests, verbose):
                 flush=True)
             print("       traceback: %s" % os.path.join(out, "traceback.txt"), flush=True)
             failed.append((name, "hang" if frozen(b, name) else "fail"))
+    popups_refused(b, name)
     return failed
 
 
@@ -239,6 +367,9 @@ def main():
         with open(args.only) as f:
             wanted = set(line.strip() for line in f if line.strip())
         tests = [t for t in tests if t[0] in wanted]
+    else:
+        # -=S=- (sculpt, 12-25) Long repeats run only when a list names them.
+        tests = [t for t in tests if not getattr(t[1], "only_named", False)]
     if args.part:
         i, n = (int(v) for v in args.part.split("/"))
         size = -(-len(tests) // n)
@@ -270,6 +401,17 @@ def main():
             merged.update({k: [list(x) for x in v] for k, v in LAYOUT.items()})
             with open(path, "w") as f:
                 json.dump(merged, f, indent=1, sort_keys=True)
+            # -=S=- (interface, 12-25) When each result was made, beside it: one of days ago read
+            # as today's app (a marker's rename, native since 12-14, was called Blender's).
+            dates_path = os.path.join(bench.RESULTS_DIR, "layout_dates.json")
+            try:
+                with open(dates_path) as f:
+                    dates = json.load(f)
+            except (OSError, ValueError):
+                dates = {}
+            dates.update({k: time.strftime("%Y-%m-%d %H:%M") for k in LAYOUT})
+            with open(dates_path, "w") as f:
+                json.dump(dates, f, indent=1, sort_keys=True)
             print("layout: %d finding(s) in %d of %d checked test(s) (%s)" % (
                 total, sum(1 for v in LAYOUT.values() if v), len(LAYOUT),
                 os.path.join(bench.RESULTS_DIR, "layout_run.json")), flush=True)

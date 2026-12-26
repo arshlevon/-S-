@@ -147,9 +147,33 @@ NSString *const SKMoreSymbol = @"ellipsis";
 
 + (UIImage *)symbol:(NSString *)name size:(CGFloat)point_size
 {
+  if ([name hasPrefix:@"text:"]) {
+    /* -=S=- (interface, 12-21, the user's U6: "you can just use the font for the system") A
+     * letter as an icon (the toolbar's N Panel): the system font, heavy, the size a symbol has,
+     * as a template so it takes the button's tint as symbols do. */
+    NSString *text = [name substringFromIndex:5];
+    UIFont *font = [UIFont systemFontOfSize:point_size * 0.95 weight:UIFontWeightHeavy];
+    NSDictionary *attrs = @{
+      NSFontAttributeName : font,
+      NSForegroundColorAttributeName : UIColor.blackColor,
+    };
+    const CGSize box = [text sizeWithAttributes:attrs];
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc]
+        initWithSize:CGSizeMake(ceil(box.width), ceil(box.height))];
+    UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *) {
+      [text drawAtPoint:CGPointZero withAttributes:attrs];
+    }];
+    return [image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+  }
+  /* -=S=- (editors, 12-24; the user, of the toolbar's Add-ons: "I want it thick and bold") A
+   * symbol as heavy and as large as the letter above ("heavy:plus"). */
+  const BOOL heavy = [name hasPrefix:@"heavy:"];
+  if (heavy) {
+    name = [name substringFromIndex:6];
+  }
   UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration
-      configurationWithPointSize:point_size * 0.8
-                          weight:UIImageSymbolWeightMedium];
+      configurationWithPointSize:point_size * (heavy ? 0.95 : 0.8)
+                          weight:heavy ? UIImageSymbolWeightHeavy : UIImageSymbolWeightMedium];
   return [UIImage systemImageNamed:name withConfiguration:config];
 }
 

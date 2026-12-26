@@ -849,7 +849,7 @@ if(WITH_BLENDER)
       shading_texture
       shading_wire
       shapekey_data
-      # -=S=-: the S mark in its own orange (DEF_ICON_COLOR).
+      # -=S=-: the S mark in its own red (DEF_ICON_COLOR).
       sharit_mark
       # -=S=- (12-09): the Mask's picture, a mask seen from the front (the pie's Mask entries).
       sharit_mask

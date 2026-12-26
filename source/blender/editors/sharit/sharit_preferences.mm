@@ -22,6 +22,8 @@
 
 #import <UIKit/UIKit.h>
 
+#import "SKMisc.h" /* -=S=- (sculpt, 12-24) SKScrollCue. */
+
 #include <cctype>
 #include <string>
 #include <vector>
@@ -268,6 +270,7 @@ static void open_in_blender(const std::string &id)
   }
 
   _sidebar = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
+  [SKScrollCue attachTo:_sidebar]; /* -=S=- (sculpt, 12-24) Rules 35, 35c. */
   _sidebar.translatesAutoresizingMaskIntoConstraints = NO;
   _sidebar.dataSource = self;
   _sidebar.delegate = self;
@@ -793,7 +796,7 @@ bool preferences_sheet_show()
   window.backgroundColor = UIColor.clearColor;
   CGFloat level = UIWindowLevelAlert;
   for (UIWindow *w in scene.windows) {
-    if (!w.hidden) {
+    if (!w.hidden && w.userInteractionEnabled) { /* (Not Show Input's.) */
       level = MAX(level, w.windowLevel + 1.0);
     }
   }
@@ -815,7 +818,11 @@ bool preferences_sheet_show()
   trace("preferences: the native sheet");
   dispatch_async(dispatch_get_main_queue(), ^{
     if (g_window == window) {
-      [root presentViewController:nav animated:YES completion:nil];
+      /* -=S=- (usd, 12-23, the user: "I want them all to be pretty snappy") At once, as the dock's
+       * panes: animated, UIKit showed nothing for about half a second and then the whole sheet
+       * (the Mac bench, by the window's own frames: 700-740 ms after the tap; not animated, 205
+       * to 220). Closing keeps the system's animation (#sheet_close). */
+      [root presentViewController:nav animated:NO completion:nil];
     }
   });
   return true;

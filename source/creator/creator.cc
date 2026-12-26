@@ -342,6 +342,7 @@ int main(int argc, const char **argv)
 
 #ifdef WITH_APPLE_CROSSPLATFORM
 extern "C" void GHOST_iosLaunchMark(const char *stage);
+extern "C" void GHOST_iosStartedMark(); /* -=S=- (usd, 12-23) */
 #endif
 
 int main_ios_callback(int argc, const char **argv)
@@ -513,6 +514,7 @@ int main(int argc,
 
 #ifdef WITH_APPLE_CROSSPLATFORM
   GHOST_iosLaunchMark("Blender main starts");
+  GHOST_iosStartedMark();
 #endif
   BKE_blender_globals_init(); /* `blender.cc` */
 

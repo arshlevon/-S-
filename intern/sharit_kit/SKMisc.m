@@ -6,6 +6,8 @@
  * \ingroup sharit_kit
  */
 
+#import <objc/runtime.h>
+
 #import "SKMisc.h"
 
 #if !__has_feature(objc_arc)
@@ -94,7 +96,173 @@ void SKDismissContextMenus(UIView *view)
 /** \name Scroll view
  * \{ */
 
+@implementation SKScrollLight
+
+/* The look, to tune on the iPad. */
+static const CGFloat k_light_strength = 0.32;          /* (Opacity with a view's length hidden.) */
+static const CGFloat k_light_strength_contrast = 0.55; /* (With Increase Contrast.) */
+static const CGFloat k_light_depth = 36.0;             /* (Points in from the edge.) */
+static const CGFloat k_light_depth_part = 0.3;         /* (Of a short view, at most.) */
+/* (Below 1 the first hidden rows count for more: a straight line would leave them unseen.) */
+static const CGFloat k_light_curve = 0.6;
+
++ (CGFloat)strengthForHidden:(CGFloat)hidden length:(CGFloat)length
+{
+  if (hidden <= 0.5 || length < 1.0) {
+    return 0.0;
+  }
+  const CGFloat full = SKTheme.increaseContrast ? k_light_strength_contrast : k_light_strength;
+  return full * pow(MIN(1.0, hidden / length), k_light_curve);
+}
+
++ (CGFloat)depthForLength:(CGFloat)length
+{
+  return MIN(k_light_depth, length * k_light_depth_part);
+}
+
++ (NSArray<NSArray<NSNumber *> *> *)falloff
+{
+  return @[ @[ @0.0, @1.0 ], @[ @0.25, @0.5 ], @[ @0.55, @0.17 ], @[ @1.0, @0.0 ] ];
+}
+
++ (UIColor *)color
+{
+  return SKTheme.scrollLight; /* -=S=- (editors, 12-24, rule 40) */
+}
+
+@end
+
+/** The four edges' lights of one scroll view: plain layers over its rows. They take no touches,
+ * and VoiceOver and the layout do not see them. */
+@interface SKScrollCueState : NSObject {
+ @public
+  CAGradientLayer *edges[4]; /* Top, left, bottom, right. */
+  UIEdgeInsets light;
+  __unsafe_unretained UIScrollView *watched; /* (Not an #SKScrollView: followed by its values.) */
+}
+@end
+
+@implementation SKScrollCueState
+- (void)observeValueForKeyPath:(NSString *)path
+                      ofObject:(id)object
+                        change:(NSDictionary *)change
+                       context:(void *)context
+{
+  [SKScrollCue update:(UIScrollView *)object];
+}
+@end
+
+@implementation SKScrollCue
+
+static const char k_cue_key = 0;
+
++ (void)attachTo:(UIScrollView *)scroll
+{
+  scroll.showsVerticalScrollIndicator = NO;
+  scroll.showsHorizontalScrollIndicator = NO;
+  if (objc_getAssociatedObject(scroll, &k_cue_key)) {
+    return;
+  }
+  SKScrollCueState *state = [[SKScrollCueState alloc] init];
+  objc_setAssociatedObject(scroll, &k_cue_key, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  if (![scroll isKindOfClass:SKScrollView.class]) {
+    /* (Never taken off: both go together, and Foundation drops the observations with them.) */
+    for (NSString *path in @[ @"contentOffset", @"contentSize", @"bounds", @"frame" ]) {
+      [scroll addObserver:state forKeyPath:path options:0 context:NULL];
+    }
+  }
+  [self update:scroll];
+}
+
++ (UIEdgeInsets)hiddenBeyond:(UIScrollView *)scroll
+{
+  const UIEdgeInsets inset = scroll.adjustedContentInset;
+  const CGPoint at = scroll.contentOffset;
+  const CGSize content = scroll.contentSize, room = scroll.bounds.size;
+  UIEdgeInsets hidden = UIEdgeInsetsZero;
+  const BOOL tall = content.height + inset.top + inset.bottom > room.height + 0.5;
+  const BOOL wide = content.width + inset.left + inset.right > room.width + 0.5;
+  if (tall) {
+    hidden.top = MAX(0.0, at.y + inset.top);
+    hidden.bottom = MAX(0.0, content.height + inset.bottom - at.y - room.height);
+  }
+  if (wide) {
+    hidden.left = MAX(0.0, at.x + inset.left);
+    hidden.right = MAX(0.0, content.width + inset.right - at.x - room.width);
+  }
+  return hidden;
+}
+
++ (UIEdgeInsets)lightOf:(UIScrollView *)scroll
+{
+  SKScrollCueState *state = objc_getAssociatedObject(scroll, &k_cue_key);
+  return state ? state->light : UIEdgeInsetsZero;
+}
+
++ (void)update:(UIScrollView *)scroll
+{
+  SKScrollCueState *state = objc_getAssociatedObject(scroll, &k_cue_key);
+  if (state == nil) {
+    return;
+  }
+  const CGRect b = scroll.bounds;
+  const UIEdgeInsets hidden = [self hiddenBeyond:scroll];
+  const CGFloat w = b.size.width, h = b.size.height;
+  const UIEdgeInsets light = UIEdgeInsetsMake([SKScrollLight strengthForHidden:hidden.top length:h],
+                                              [SKScrollLight strengthForHidden:hidden.left length:w],
+                                              [SKScrollLight strengthForHidden:hidden.bottom length:h],
+                                              [SKScrollLight strengthForHidden:hidden.right length:w]);
+  state->light = light;
+  const CGFloat dy = [SKScrollLight depthForLength:h], dx = [SKScrollLight depthForLength:w];
+  /* (In the content's coordinates: they stay over what shows.) */
+  const CGRect place[4] = {CGRectMake(b.origin.x, b.origin.y, w, dy),
+                           CGRectMake(b.origin.x, b.origin.y, dx, h),
+                           CGRectMake(b.origin.x, CGRectGetMaxY(b) - dy, w, dy),
+                           CGRectMake(CGRectGetMaxX(b) - dx, b.origin.y, dx, h)};
+  const CGPoint from[4] = {{0.5, 0.0}, {0.0, 0.5}, {0.5, 1.0}, {1.0, 0.5}};
+  const CGFloat strength[4] = {light.top, light.left, light.bottom, light.right};
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  for (int i = 0; i < 4; i++) {
+    CAGradientLayer *edge = state->edges[i];
+    if (strength[i] <= 0.0) {
+      edge.hidden = YES;
+      continue;
+    }
+    if (edge == nil) {
+      edge = state->edges[i] = [CAGradientLayer layer];
+      NSMutableArray *colors = [NSMutableArray array], *stops = [NSMutableArray array];
+      for (NSArray<NSNumber *> *stop in SKScrollLight.falloff) {
+        [stops addObject:stop[0]];
+        [colors addObject:(id)[SKScrollLight.color colorWithAlphaComponent:stop[1].doubleValue].CGColor];
+      }
+      edge.colors = colors;
+      edge.locations = stops;
+      edge.startPoint = from[i];
+      edge.endPoint = CGPointMake(1.0 - from[i].x, 1.0 - from[i].y);
+      edge.zPosition = 1000.0;
+      [scroll.layer addSublayer:edge];
+    }
+    edge.hidden = NO;
+    edge.frame = place[i];
+    edge.opacity = (float)strength[i];
+  }
+  [CATransaction commit];
+}
+
+@end
+
 @implementation SKScrollView
+
+/** -=S=- (sculpt, 12-24, the user's rule 35) No scroll indicator, at rest or moving. */
+- (instancetype)initWithFrame:(CGRect)frame
+{
+  self = [super initWithFrame:frame];
+  if (self) {
+    [SKScrollCue attachTo:self];
+  }
+  return self;
+}
 
 /** At rest the list shows its content as far as it goes. UIKit keeps a scroll view's offset when
  * its content gets shorter (a card deleted, a section folded, another tab's rows put in), until
@@ -124,12 +292,14 @@ void SKDismissContextMenus(UIView *view)
 {
   [super layoutSubviews];
   [self sk_restWithinContent];
+  [SKScrollCue update:self]; /* (Runs at every step of a scroll, in the step's own frame.) */
 }
 
 - (void)setContentSize:(CGSize)contentSize
 {
   [super setContentSize:contentSize];
   [self sk_restWithinContent];
+  [SKScrollCue update:self];
 }
 
 /** -=S=- (12-09, the user: the Color section's wheel and value bar "scrolls the whole bar ...
@@ -456,6 +626,13 @@ void SKDismissContextMenus(UIView *view)
 - (void)accessibilityDecrement
 {
   [self sk_accessibilityStep:-1.0];
+}
+
+/* -=S=- (usd, 12-24, A47) The pointer's effect: none, the pointer works on what is
+ * drawn here (#SKControl.sk_pointerEffect). */
+- (SKPointerEffect)sk_pointerEffect
+{
+  return SKPointerEffectNone;
 }
 
 @end

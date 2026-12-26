@@ -74,6 +74,17 @@ def _preferences_buttons(b, kind=None):
             for but in blk.get("buttons", []) if kind is None or but.get("type") == kind]
 
 
+def _preferences_region_band(b):
+    """The top and bottom (screen points) of Preferences' main region: what of its list is on
+    screen."""
+    top, height, win = b.py(
+        "_w = bpy.context.window_manager.windows[-1]\n"
+        "_r = next(r for a in _w.screen.areas if a.type == 'PREFERENCES' for r in a.regions"
+        " if r.type == 'WINDOW')\n"
+        "result = [_w.height - (_r.y + _r.height), _r.height, _w.height]", window=False)
+    return top / b.scale, (top + height) / b.scale
+
+
 def _preferences_as_read(b):
     """For a failure's message (-=S=-, editors, 12-16): the section Preferences opens at, every
     window's areas and regions with their sizes, and Blender's blocks in a Preferences area."""
@@ -203,9 +214,14 @@ def test_a_flick_in_preferences_then_closing_it_while_the_list_coasts(b):
         # -=S=- (editors, 12-16, with the master's yes) The message says what the bench reads at
         # that moment: this fails only in sequence on bench copy 4, and nothing was known of why.
         assert buttons, "no button of Preferences' own; %s" % _preferences_as_read(b)
-        x = min(f["f"][0] for f in buttons) + 10.0
-        ys = [f["f"][1] for f in buttons]
-        top, bottom = min(ys), max(ys)
+        # -=S=- (sculpt, 12-23) Aimed inside the part of the list on screen: Preferences lays out
+        # every panel of its section, far longer than the screen, so the middle of all of its
+        # buttons was off screen ("no view takes a touch at 492,38130").
+        top, bottom = _preferences_region_band(b)
+        shown = [f for f in buttons if top <= f["f"][1] and f["f"][1] + f["f"][3] <= bottom]
+        assert len(shown) >= 3, "Preferences shows %d buttons in %.0f-%.0f; %s" % (
+            len(shown), top, bottom, _preferences_as_read(b))
+        x = min(f["f"][0] for f in shown) + 10.0
         mid = (top + bottom) / 2.0
         b.py(b._OBJC + _WEAK + (
             "builtins._sharit_closed_window = ctypes.c_void_p(0)\n"

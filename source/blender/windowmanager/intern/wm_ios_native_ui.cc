@@ -77,7 +77,10 @@
 
 #  include "BKE_subdiv_ccg.hh"
 #  include "BKE_appdir.hh"
+#  include "BKE_addon.h"     /* -=S=- (usd, 12-23) #preferences_share_addons */
+#  include "BKE_blender.hh"  /* (As above.) */
 #  include "BKE_blendfile.hh"
+#  include "BKE_preferences.h" /* (As above.) */
 #  include "BKE_brush.hh"
 #  include "BKE_context.hh"
 #  include "BKE_editmesh.hh"
@@ -2875,7 +2878,8 @@ static void gamepad_tick(bContext *C, wmWindowManager *wm)
  * factory settings; SHARiT's interface keeps its own. `userpref.blend` always holds the set in
  * use (a launch then switches to Touch's, 12-07, #preferences_follow_style); the other waits beside it
  * as `userpref_classic.blend` or `userpref_sharit.blend`. Switching style swaps them through
- * Blender's own preferences loading, which also enables and disables add-ons.
+ * Blender's own preferences loading. The enabled add-ons (with their preferences) and the
+ * extension repositories are one list for all (12-23, #preferences_share_addons).
  * \{ */
 
 static std::string preferences_set_path(const int style)
@@ -2895,6 +2899,55 @@ static std::string preferences_set_path(const int style)
   return path;
 }
 
+/**
+ * -=S=- (usd, 12-23, a tester: "add-ons enabled per style") One list for every interface: the
+ * enabled add-ons with their own preferences, and the extension repositories (an extension's
+ * module is named by its repository: without it, it can't load). \a to_path's preferences are
+ * written to \a active_path with \a from_path's lists, so Blender's own loading of them enables
+ * and disables add-ons once. With \a join, what only \a to_path has is kept too: the first swap of
+ * a person whose interfaces had lists of their own switches nothing off.
+ */
+static bool preferences_share_addons(const std::string &from_path,
+                                     const std::string &to_path,
+                                     const char *active_path,
+                                     const bool join)
+{
+  UserDef *left = BKE_blendfile_userdef_read(from_path.c_str(), nullptr);
+  UserDef *next = BKE_blendfile_userdef_read(to_path.c_str(), nullptr);
+  bool ok = false;
+  if (left && next) {
+    if (join) {
+      for (bUserExtensionRepo &repo : next->extension_repos.items_mutable()) {
+        if (!BKE_preferences_extension_repo_find_by_module(left, repo.module)) {
+          BLI_remlink(&next->extension_repos, &repo);
+          BLI_addtail(&left->extension_repos, &repo);
+          const std::string name = repo.name;
+          BKE_preferences_extension_repo_name_set(left, &repo, name.c_str()); /* (Unique.) */
+        }
+      }
+      for (bAddon &addon : next->addons.items_mutable()) {
+        if (!BKE_addon_find(&left->addons, addon.module)) {
+          BLI_remlink(&next->addons, &addon);
+          BLI_addtail(&left->addons, &addon);
+        }
+      }
+    }
+    std::swap(left->addons, next->addons);
+    std::swap(left->extension_repos, next->extension_repos);
+    std::swap(left->active_extension_repo, next->active_extension_repo);
+    BKE_blender_userdef_data_swap(&U, next); /* (The writer writes #U.) */
+    ok = BKE_blendfile_userdef_write(active_path, nullptr);
+    BKE_blender_userdef_data_swap(&U, next);
+  }
+  for (UserDef *userdef : {left, next}) {
+    if (userdef) {
+      BKE_blender_userdef_data_free(userdef, false);
+      MEM_delete(userdef);
+    }
+  }
+  return ok;
+}
+
 static void preferences_swap(bContext *C, const int from, const int to)
 {
   const std::optional<std::string> dir = BKE_appdir_folder_id_create(BLENDER_USER_CONFIG,
@@ -2911,15 +2964,28 @@ static void preferences_swap(bContext *C, const int from, const int to)
   U.interface_style.style = eUserDef_InterfaceStyle(from);
   BKE_blendfile_userdef_write(keep_path.c_str(), nullptr);
 
-  if (BLI_exists(load_path.c_str())) {
-    BLI_copy(load_path.c_str(), active_path);
-    call_operator(C, "WM_OT_read_userpref", wm::OpCallContext::ExecDefault);
-  }
-  else {
+  const bool first_time = !BLI_exists(load_path.c_str());
+  if (first_time) {
     /* First time in this style: Blender's factory preferences. */
     call_operator(C, "WM_OT_read_factory_userpref", wm::OpCallContext::ExecDefault);
     G.f &= ~G_FLAG_USERPREF_NO_SAVE_ON_EXIT;
+    U.interface_style.style = eUserDef_InterfaceStyle(to);
+    BKE_blendfile_userdef_write(load_path.c_str(), nullptr);
   }
+  /* -=S=- (usd, 12-23) The add-ons are the ones of the style being left. The marker: the lists
+   * from before were joined (nothing to join with the factory's). */
+  const std::string joined = *dir + "/addons_one_list.txt";
+  const bool join = !first_time && !BLI_exists(joined.c_str());
+  if (preferences_share_addons(keep_path, load_path, active_path, join)) {
+    std::ofstream(joined, std::ios::trunc) << "1\n";
+    if (join) {
+      lifecycle_log("preferences: the interfaces' add-on lists joined");
+    }
+  }
+  else {
+    BLI_copy(load_path.c_str(), active_path);
+  }
+  call_operator(C, "WM_OT_read_userpref", wm::OpCallContext::ExecDefault);
   U.interface_style.style = eUserDef_InterfaceStyle(to);
   if (BKE_blendfile_userdef_write_all(nullptr)) {
     BKE_blendfile_userdef_write(load_path.c_str(), nullptr);
@@ -2988,6 +3054,33 @@ void WM_ios_startup_interface_set(const int style)
       << "\n";
   lifecycle_log(std::string("startup interface: ") +
                 (style == USER_INTERFACE_STYLE_CLASSIC ? "Desktop" : "Touch"));
+}
+
+/** -=S=- (usd, 12-23, issue 46) `touch_navigate_gizmo.txt` in the config directory: Viewport Gizmos
+ * > Navigate as the person last set it in Touch, "1" or "0"; none: off (the user, 11-22). */
+static std::string touch_navigate_path()
+{
+  const std::optional<std::string> dir = BKE_appdir_folder_id_create(BLENDER_USER_CONFIG,
+                                                                     nullptr);
+  return dir ? *dir + "/touch_navigate_gizmo.txt" : std::string();
+}
+
+static bool touch_navigate_get()
+{
+  std::ifstream in(touch_navigate_path());
+  int on = 0;
+  return (in >> on) && on == 1;
+}
+
+void WM_ios_touch_navigate_gizmo_note(const bool on)
+{
+  if (U.interface_style.style != USER_INTERFACE_STYLE_TOUCH) {
+    return;
+  }
+  const std::string path = touch_navigate_path();
+  if (!path.empty()) {
+    std::ofstream(path, std::ios::trunc) << (on ? "1\n" : "0\n");
+  }
 }
 
 static void interface_choice_write(const int style)
@@ -3487,6 +3580,7 @@ static void native_ui_tick(bContext *C, wmWindowManager *wm)
   windows_close_soon(C, wm);
   preferences_save_on_close(wm);
   preferences_follow_style(C);
+  ed::sharit::show_input_sync(); /* -=S=- (usd, 12-25, rule 50) */
 
   wmWindow *win = main_window(wm);
   const bool want = U.interface_style.style == USER_INTERFACE_STYLE_NATIVE_IOS;
@@ -3520,13 +3614,15 @@ static void native_ui_tick(bContext *C, wmWindowManager *wm)
      * don't want to see navigation ... turn off ... under viewport overlays ... text": Viewport
      * Overlays > Text Info off too; and "turn off the 3D cursor ... in the modes and turn off
      * origins as well ... keep them off when we start it up": 3D Cursor and Origins off.) */
+    /* (usd, 12-23, issue 46: Navigate as the person last set it; off until then.) */
+    const bool navigate = touch_navigate_get();
     int views = 0;
     for (bScreen &screen : CTX_data_main(C)->screens) {
       for (ScrArea &area : screen.areabase) {
         for (SpaceLink &sl : area.spacedata) {
           if (sl.spacetype == SPACE_VIEW3D) {
             View3D &v3d = reinterpret_cast<View3D &>(sl);
-            v3d.gizmo_flag |= V3D_GIZMO_HIDE_NAVIGATE;
+            SET_FLAG_FROM_TEST(v3d.gizmo_flag, !navigate, V3D_GIZMO_HIDE_NAVIGATE);
             v3d.overlay.flag |= V3D_OVERLAY_HIDE_TEXT | V3D_OVERLAY_HIDE_CURSOR |
                                 V3D_OVERLAY_HIDE_OBJECT_ORIGINS;
             views++;
@@ -3535,7 +3631,8 @@ static void native_ui_tick(bContext *C, wmWindowManager *wm)
         ED_area_tag_redraw(&area);
       }
     }
-    lifecycle_log(("classic touch: navigation gizmos, text info, 3D cursor and origins off in the "
+    lifecycle_log((std::string("classic touch: navigation gizmos ") + (navigate ? "on" : "off") +
+                   ", text info, 3D cursor and origins off in the "
                    "new file's " +
                    std::to_string(views) + " 3D views")
                       .c_str());

@@ -50,6 +50,9 @@ NS_ASSUME_NONNULL_BEGIN
 /** The item opens a submenu whose items are not known yet (its owner builds it when asked:
  * #SKMenuPopover's `onSubmenu`). */
 @property(nonatomic) BOOL opensSubmenu;
+/** -=S=- (interface, 12-25, A92) The letter that picks the item in a menu begun by a key or the
+ * mouse (Blender's accelerator, a lowercase letter), shown underlined in its name; nil: none. */
+@property(nonatomic, nullable, copy) NSString *accessKey;
 
 @end
 

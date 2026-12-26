@@ -19,6 +19,7 @@
 
 #include "DNA_ID.h"
 #include "DNA_scene_types.h"
+#include "DNA_userdef_types.h"
 
 #include "BKE_anim_data.hh"
 #include "BKE_armature.hh"
@@ -1447,7 +1448,15 @@ static wmOperatorStatus replace_action_exec(bContext *C, wmOperator *op)
 {
   Main *bmain = CTX_data_main(C);
   const uint32_t old_session_uid = RNA_int_get(op->ptr, "old_session_uid");
-  const uint32_t new_session_uid = RNA_int_get(op->ptr, "new_session_uid");
+  uint32_t new_session_uid = RNA_int_get(op->ptr, "new_session_uid");
+  /* -=S=- (interface, 12-25) Picked in Touch's native dialog (#replace_action_ui). */
+  if (RNA_struct_property_is_set(op->ptr, "new_action")) {
+    if (const ID *picked = static_cast<const ID *>(
+            BLI_findlink(&bmain->actions, RNA_enum_get(op->ptr, "new_action"))))
+    {
+      new_session_uid = picked->session_uid;
+    }
+  }
   bAction *old_action = reinterpret_cast<bAction *>(
       BKE_libblock_find_session_uid(bmain, ID_AC, old_session_uid));
   bAction *new_action = reinterpret_cast<bAction *>(
@@ -1490,6 +1499,10 @@ static wmOperatorStatus replace_action_invoke(bContext *C,
   /* Setting the new_id here means the UI will open up with that ID selected. That makes it
    * conceptually clear from which action the user is switching away. */
   RNA_int_set(op->ptr, "new_session_uid", int(dna_action->id.session_uid));
+  if (U.interface_style.style == USER_INTERFACE_STYLE_TOUCH) {
+    RNA_enum_set(
+        op->ptr, "new_action", BLI_findindex(&CTX_data_main(C)->actions, &dna_action->id));
+  }
 
   return WM_operator_props_dialog_popup(C, op, 400, IFACE_("Replace Action"), IFACE_("Replace"));
 }
@@ -1498,6 +1511,12 @@ static void replace_action_ui(bContext *C, wmOperator *op)
 {
   ui::Layout &layout = *op->layout;
   layout.use_property_split_set(true);
+  if (U.interface_style.style == USER_INTERFACE_STYLE_TOUCH) {
+    /* -=S=- (interface, 12-25) Blender's picker here is a search drawn by a function of its own,
+     * which no native dialog can show: Touch's is a menu of the file's actions. */
+    layout.prop(op->ptr, "new_action", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    return;
+  }
   ui::template_ID_session_uid(layout, C, op->ptr, "new_session_uid", ID_AC);
 }
 
@@ -1539,6 +1558,15 @@ static void ANIM_OT_replace_action(wmOperatorType *ot)
       "The replacement Action's session uid to remap all selected Action's users to",
       0,
       0);
+
+  prop = RNA_def_enum(ot->srna,
+                      "new_action",
+                      rna_enum_dummy_NULL_items,
+                      0,
+                      "Replacement Action",
+                      "The action to use instead");
+  RNA_def_enum_funcs(prop, RNA_action_itemf);
+  RNA_def_property_flag(prop, PROP_HIDDEN | PROP_SKIP_SAVE);
 }
 
 static wmOperatorStatus replace_action_duplicate_exec(bContext *C, wmOperator *op)

@@ -136,7 +136,7 @@ def _pick(b, where, name, under=None):
     pie._open_by_squeeze(b, where)
     to = None if under is None else _behind(b, under, name)
     if under is None:
-        b.tap(pie._entry(b, name))
+        pie._tap(b, name)
     else:
         slot = pie._entry(b, under).center
         samples = [(0, 1, "b", slot[0], slot[1]), (120, 1, "m", slot[0], slot[1])]
@@ -423,7 +423,7 @@ def _a_box_picked_in_the_pie_is_drawn_and_the_squeeze_confirms_it(b, style):
             b.gamepad(buttons=("l1",))
             time.sleep(0.5)
         b.gamepad_off()
-        b.tap(pie._entry(b, "Box"))
+        pie._tap(b, "Box")
         b.wait_gone(cls=pie.PIE)
         b.wait_until(lambda: b.py(TOOL) == "builtin.box", what="the Box tool (it is %r)" % (b.py(TOOL),))
         p0, p1 = b.view3d_point(0.38, 0.35), b.view3d_point(0.62, 0.6)

@@ -12,6 +12,7 @@
 <p align="center">
   <a href="https://testflight.apple.com/join/xrTsUMHr"><b>Join the beta on TestFlight</b></a> (down for now) ·
   <a href="doc/ipad/INSTALL.md"><b>How to install</b></a> ·
+  <a href="doc/ipad/WHATS_NEW.md"><b>What's new in beta 1.06</b></a> ·
   <a href="doc/ipad/DIFFERENCES.md"><b>What's different from Blender</b></a> ·
   <a href="doc/ipad/guide/README.md"><b>The -=S=- guide</b></a> ·
   <a href="https://github.com/arshlevon/-S-/issues"><b>Report a bug</b></a> ·
@@ -27,6 +28,13 @@
 > [latest release](https://github.com/arshlevon/-S-/releases/latest)
 > ([how](doc/ipad/INSTALL.md#sideloading)), or **[build it from source](doc/ipad/BUILDING.md)**.
 > This note goes away when TestFlight works again.
+>
+> **Signing in to AltServer fails right now (26 December 2026).** Since 25 December, Apple turns down
+> sign-ins from AltServer, SideStore and similar tools with **error -20970**, even with the right
+> password. Don't keep trying: too many attempts can lock your account. Until AltServer is fixed, you
+> can try [SideInstaller](https://github.com/FrizzleM/SideInstaller) 2.7.1 or newer, whose maker says
+> it signs in again. **We have not tested beta 1.06 with AltStore, SideInstaller or any other
+> sideloading tool yet.** [More about this](doc/ipad/INSTALL.md#signing-in-fails-with-error--20970).
 
 ---
 
@@ -38,17 +46,21 @@ between your iPad and Blender on a computer) and adds a **Touch** interface made
 the Apple Pencil:
 
 - **Touch mode and Pencil mode**: in Touch mode (the default) one finger selects, models,
-  sculpts and draws, and two fingers pan and pinch to zoom; in Pencil mode the Pencil does the
-  work and one finger orbits.
+  sculpts and draws, two fingers pan and pinch to zoom, and three turn the view; in Pencil mode the Pencil does the
+  work and one finger orbits. Draw with the Pencil in Touch mode and it switches to Pencil mode by itself.
 - **Native iPadOS controls** for Blender's panels, menus, headers and tool settings.
 - **A bar for every running tool** (Move, Bevel, Loop Cut and the rest), with Confirm and Cancel
   always on it.
 - **A puck and game controllers**: Shift, Ctrl, Alt and the Quick Menu under your thumb, with an
   on-screen stick and L1/L2. Joy-Con, Xbox, PlayStation and MFi controllers work in either hand.
+- **A mouse that is Blender's mouse**: left, middle and right buttons and the wheel. A trackpad
+  scrolls, pinches and turns the view as in Blender on a Mac (not tried with a real trackpad yet).
+- **Shortcuts as in desktop Blender** with a keyboard and mouse.
+- **Show Input** for tutorial videos: your touches, clicks and keys show on the screen.
 - **Sculpting on the GPU** with Metal, multiresolution included.
 - **Desktop** style is still there: Blender's own interface, as on a computer.
 
-The name is the S mark (the rounded S in yellow, #FFB02B); written as text it is `-=S=-` (said "S").
+The name is the S mark (a hand-drawn S in a red seal, #EA3323 in Display P3, #FF0000 in sRGB); written as text it is `-=S=-` (said "S").
 
 ## What's different from Blender, and what's next
 
@@ -69,45 +81,38 @@ your iPad model, iPadOS version, what you did, and what happened.
 Come talk to other testers on the **[-=S=- Discord](https://discord.gg/c8CR9DxADM)**: new builds
 are announced there, and it has channels for bug reports, ideas, add-ons and help.
 
-The current release is **beta 1.05** (build 9), as `S-beta-1.05.ipa` to sideload. It isn't on
-TestFlight while TestFlight is down (see the note at the top). What's new in it is in the
-[release notes](https://github.com/arshlevon/-S-/releases/tag/beta-1.05), and what to try first is
-in **[What to test in beta 1.05](doc/ipad/WHAT_TO_TEST.md)**. Every change, with the new ones
+The current release is **beta 1.06** (build 10), as `S-beta-1.06.ipa` to sideload.
+What's new and which bugs are fixed is in **[What's new in beta 1.06](doc/ipad/WHATS_NEW.md)**, and what to try first is
+in **[What to test in beta 1.06](doc/ipad/WHAT_TO_TEST.md)**. Every change, with the new ones
 highlighted, is in **[the -=S=- guide](doc/ipad/guide/README.md)**.
 
-**New in this beta:** in the Touch style nothing Blender-drawn shows anymore: sidebars, popovers
-and Rename are native, and what can't be shown natively yet is left out of Touch (it is still in
-the Desktop style). Headers fold to their icons, then scroll, instead of overlapping. Pictures and
-videos can come from Photos, with a wait card while they load. Renders show in the main editor.
-Trackball orbit works by finger and by stick, and on the Apple Pencil Pro, Shift or Ctrl with a
-squeeze is Blender's middle or right button. Plus fixes from testers' reports.
+**New in this beta:** a mouse works as Blender's mouse. Three fingers turn the 3D view. The toolbar on the right opens the Outliner, Properties, the N Panel
+and your add-ons as panes that stack in one column, and you drag the column to the width you want.
+The Drawer is an icon that always opens, with up to three editors as tabs. The File Browser in
+it is the iPad's own, with iCloud Drive and your other places. The Asset Browser, in the drawer,
+shows its catalogs in color, the Pencil button shows the Apple Pencil's battery, and Cycles denoises and renders
+volumes. Plus fixes from testers' reports.
 
 **Add-ons work.** Install them from Preferences > Get Extensions or from a `.zip`:
 see **[Add-ons and extensions](doc/ipad/ADDONS.md)**.
 
-Known issues:
+Known issues (the full list is in [What's new](doc/ipad/WHATS_NEW.md#known-issues)):
 
-- An add-on's panels show as native controls where -=S=- can read them whole; the others show
-  as Blender draws them when you ask for them.
+- An add-on's panels show as native controls where -=S=- can read them whole. In the 3D view and in
+  Properties, the others show as Blender draws them when you ask for them.
 - A few of Blender's panels and commands that Touch can't show natively yet are left out of Touch
   (the Desktop style has them). The guide lists them.
 - Add-ons with compiled code for desktop systems, or that start another program, cannot run on
   iPadOS.
-- Cycles' OpenImageDenoise denoising isn't in the packaged app yet.
-- A mouse or trackpad clicks and drags as a finger does; right and middle buttons and scrolling
-  come after beta 1.05.
 - Xbox, PlayStation and other controllers are supported but not yet tested on every model.
 
 ## Install
-
-**TestFlight is down for now:** its public link has no build to install until a problem with
-TestFlight is fixed. Until then, sideload or build from source.
 
 **TestFlight (when it works again).** On your iPad, install Apple's [TestFlight](https://apps.apple.com/app/testflight/id899247664)
 app, then open **[https://testflight.apple.com/join/xrTsUMHr](https://testflight.apple.com/join/xrTsUMHr)** and tap **Accept** and **Install**. No computer and no
 Developer Mode are needed, and new builds arrive through TestFlight.
 
-**Sideloading (works now).** Download `S-beta-1.05.ipa` from the
+**Sideloading (works now).** Download `S-beta-1.06.ipa` from the
 [latest release](https://github.com/arshlevon/-S-/releases/latest) and sideload it with your own
 Apple ID, using **AltStore**, **SideStore** or **Sideloadly**.
 

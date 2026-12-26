@@ -45,6 +45,8 @@ typedef NS_ENUM(NSInteger, SKOverlayRowKind) {
 /** Ranges of #title matched by the search (drawn in the primary label color, the rest
  * secondary), as NSValue-wrapped NSRange. */
 @property(nonatomic, nullable, copy) NSArray<NSValue *> *matchedRanges;
+/** -=S=- (interface, 12-25, A92) The letter underlined in #title (its first, any case); or nil. */
+@property(nonatomic, nullable, copy) NSString *underlinedLetter;
 @property(nonatomic, nullable, strong) id payload;
 
 + (instancetype)rowWithKind:(SKOverlayRowKind)kind title:(NSString *)title;
@@ -91,6 +93,12 @@ typedef NS_ENUM(NSInteger, SKOverlayRowKind) {
 /** Keyboard navigation: moves the highlight by `delta` selectable rows (wraps, as Blender's
  * `BLOCK_LOOP`), scrolling it into view. */
 - (void)moveHighlight:(NSInteger)delta;
+/** -=S=- (interface, 12-25, A92) Lights row `index` (-1: none), in view, and keeps it so until the
+ * pointer has moved a few points: a pointer at rest where the list opened or scrolled, or a
+ * nudge, takes the light from no key (Blender's own rule, `KeyNavLock`). */
+- (void)holdHighlight:(NSInteger)index;
+/** Where the pointer last hovered, in the window's coordinates; NO when none has. */
+- (BOOL)hoverPointInWindow:(CGPoint *)r_point;
 /** Picks the highlighted row (Return). */
 - (BOOL)pickHighlighted;
 

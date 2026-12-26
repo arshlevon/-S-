@@ -57,6 +57,7 @@ set(SRC
   intern/wm_utils.cc
   intern/wm_window.cc
   intern/wm_ios_native_ui.cc
+  intern/wm_ios_hand.cc
   intern/wm_ios_input_table.cc
   intern/wm_ios_touch.cc
   intern/wm_window_ime_draw.cc
@@ -84,6 +85,7 @@ set(SRC
   wm_draw.hh
   intern/wm_sharit_frame.hh
   intern/wm_sharit_dock_glass.hh
+  intern/wm_ios_hand.hh
   wm_event_system.hh
   wm_event_types.hh
   wm_files.hh

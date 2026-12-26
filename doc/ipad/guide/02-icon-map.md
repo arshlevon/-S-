@@ -1,16 +1,17 @@
 # 2. Icon map
 
-Every icon on the Touch interface's tool column, pies, top row and mode row, mode by mode, with what it does. The pictures here are drawn from the app's own icon files, so they match what you see on the iPad.
+Every icon on the Touch interface's tool column, pies, top row, mode row and the toolbar on the right, mode by mode, with what it does. The pictures here are drawn from the app's own icon files, so they match what you see on the iPad.
 
 **Where the icons come from**
 
 - **The tool column** (the left side of the 3D view, and from beta 1.05 the Image Editor and the Sequencer too) shows Blender's own toolbar icons in their own colors. The tool in use is lit: its icon turns yellow (#FFB02B) on a blue glass glow. Some buttons hold a group of tools: **hold** the button to pick another tool from the group (marked "In the hold menu" below).
 - **The pies** (squeeze the Pencil, click the controller's stick, or tap the puck's stick) use Apple's SF Symbols, picked from each entry's name, and the app's own mask picture for the Mask. There are seven: Sculpt, Modeling (Edit Mode), and Grease Pencil's Draw, Sculpt, Weight Paint, Vertex Paint and Edit pies (the last four from beta 1.05). Pies can be edited on the iPad; this map shows them as they ship.
 - **The top row and the mode row** use SF Symbols where Blender's icon has one, else Blender's own icon.
-- The node editors show their tools as a row of words, and so does the Sequencer's timeline in the drawer. <mark>The Sequencer as the main editor, and its Preview in the drawer, have icon columns (1.05).</mark>
+- <mark>**The toolbar on the right** shows Blender's own icons for the Outliner and Properties, an N, a bold plus and the drawer. An icon is yellow while its pane is open (1.06).</mark>
+- The node editors show their tools as a row of words, and so does the Sequencer's timeline in the drawer. The Sequencer as the main editor, and its Preview in the drawer, have icon columns (1.05).
 - The Desktop style shows Blender's own interface and icons, exactly as on a computer.
 
-> The tool column shows while a 3D view is the main editor. <mark>From beta 1.05 the Image Editor has one too, both as the main editor and in the drawer, and the Sequencer's tools are native columns.</mark>
+> The tool column shows while a 3D view is the main editor. From beta 1.05 the Image Editor has one too, both as the main editor and in the drawer, and the Sequencer's tools are native columns.
 
 ### The tool column and its own buttons
 
@@ -850,8 +851,8 @@ Every icon on the Touch interface's tool column, pies, top row and mode row, mod
 | <img src="icons/sf-ellipsis.png" width="32" height="32" alt=""> | **Menus** | File, Edit, Render, Window and Help (plus Puck Size, Reports, Statistics). | SF Symbol `ellipsis` |
 | <img src="icons/svg-workspace.svg" width="32" height="32" alt=""> | **Workspace** | Switches workspace (Layout, Modeling, Sculpting, ...). | Blender icon |
 | <img src="icons/sf-gamecontroller.png" width="32" height="32" alt=""> | **Game controller** | Shows when a game controller is connected; tap for its status and mapping. | SF Symbol `gamecontroller` |
-| <img src="icons/sf-hand.point.down.png" width="32" height="32" alt=""> | **Touch mode** | The top row's mode button in Touch mode (a hand): fingers do the work. Tap it with the Apple Pencil to switch to Pencil mode. | SF Symbol `hand.point.down` |
-| <img src="icons/sf-applepencil.png" width="32" height="32" alt=""> | **Pencil mode** | The mode button in Pencil mode (the Apple Pencil): the Pencil works and fingers navigate. Tap it to go back to Touch mode. | SF Symbol `applepencil` |
+| <img src="icons/sf-hand.point.down.png" width="32" height="32" alt=""> | **Touch mode** | The top row's mode button in Touch mode (a hand): fingers do the work. Tap it with the Apple Pencil to switch to Pencil mode. <mark>A small pencil beside the hand shows the Apple Pencil's battery (1.06).</mark> | SF Symbol `hand.point.down` |
+| <img src="icons/sf-applepencil.png" width="32" height="32" alt=""> | **Pencil mode** | The mode button in Pencil mode (the Apple Pencil): the Pencil works and fingers navigate. Tap it to go back to Touch mode. <mark>Its fill shows the Apple Pencil's battery (1.06).</mark> | SF Symbol `applepencil` |
 | <img src="icons/svg-scene_data.svg" width="32" height="32" alt=""> | **Scene** | Scene and view layer switch. | Blender icon |
 | <img src="icons/sf-camera.png" width="32" height="32" alt=""> | **Render** | Render: Render Image, Render Animation, View Render. | SF Symbol `camera` |
 | <img src="icons/sf-questionmark.circle.png" width="32" height="32" alt=""> | **Help** | Help: the -=S=- Guide, the Blender Manual, the -=S=- website, the -=S=- Discord, Report a Bug. | SF Symbol `questionmark.circle` |
@@ -882,6 +883,16 @@ Every icon on the Touch interface's tool column, pies, top row and mode row, mod
 | <img src="icons/sf-cube.fill.png" width="32" height="32" alt=""> | **Shading: Solid** | Solid shading. | SF Symbol `cube.fill` |
 | <img src="icons/sf-circle.lefthalf.filled.png" width="32" height="32" alt=""> | **Shading: Material Preview** | Material Preview shading. | SF Symbol `circle.lefthalf.filled` |
 | <img src="icons/sf-sun.max.fill.png" width="32" height="32" alt=""> | **Shading: Rendered** | Rendered shading (EEVEE or Cycles). | SF Symbol `sun.max.fill` |
-| <img src="icons/sf-slider.horizontal.3.png" width="32" height="32" alt=""> | **Mode Options** | The mode's options (soon shown with a sliders glyph). | SF Symbol `slider.horizontal.3` |
+| <img src="icons/sf-slider.horizontal.3.png" width="32" height="32" alt=""> | **Mode Options** | The mode's options. | SF Symbol `slider.horizontal.3` |
+
+### The toolbar on the right
+
+| Icon | Name | What it does | Notes |
+|---|---|---|---|
 | <img src="icons/svg-mod_mirror.svg" width="32" height="32" alt=""> | **Symmetry** | A tap switches the mirror on or off; a hold opens X, Y, Z and its options. | Sculpt Mode only; Blender icon |
 | <img src="icons/sf-divide.png" width="32" height="32" alt=""> | **Subdivision** | Divide: multiresolution levels (subdivide, unsubdivide, rebuild). | Sculpt Mode only; SF Symbol `divide` |
+| <img src="icons/svg-outliner.svg" width="32" height="32" alt=""> | **Outliner** | Opens or closes the Outliner, a pane in the column on the right. | Blender icon |
+| <img src="icons/svg-properties.svg" width="32" height="32" alt=""> | **Properties** | Opens or closes Properties, in the same column. | Blender icon |
+| <img src="icons/own-n_panel.svg" width="32" height="32" alt=""> | **N Panel** | <mark>Opens or closes the main editor's sidebar (the N key does the same). Dimmed when that editor has none (1.06).</mark> | -=S=- icon |
+| <img src="icons/sf-plus.png" width="32" height="32" alt=""> | **Add-ons** | <mark>Opens or closes the list of the add-ons that have panels in the main editor's sidebar (1.06).</mark> | SF Symbol `plus` |
+| <img src="icons/own-drawer.svg" width="32" height="32" alt=""> | **Drawer** | <mark>Opens or closes the drawer. It always opens: with the editor you last had in one, or the Timeline (1.06).</mark> | -=S=- icon |

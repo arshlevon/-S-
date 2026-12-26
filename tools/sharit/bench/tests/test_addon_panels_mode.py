@@ -16,9 +16,10 @@ The add-on is the test's own (one text file in the user's add-ons folder), two c
 - "SHARiT Edit Only": one panel tagged for Edit Mesh (the scene's Start Frame).
 - "SHARiT Mixed": one panel without a tag (the scene's End Frame) and one tagged for Edit Mesh
   (the scene's Frame Step).
-Each panel reads whole, so picking its category in the 3D sidebar's More menu shows it natively
-there (`test_addon_sidebar_native.py`; until 12-13 a tab in the dock's rail did, the user's
-12-12 "It's not for add-ons")."""
+Each panel reads whole, so the add-on's row in the sidebar's Add-ons list shows it natively
+(since 12-20, `test_sidebar_addons_list.py`; until then the 3D sidebar's More menu, and until
+12-13 a tab in the dock's rail, the user's 12-12 "It's not for add-ons"). The row holds both
+categories' panels; the rule decides which of them show."""
 
 import time
 
@@ -98,84 +99,67 @@ HEADER = "SKSectionHeader"
 
 
 def _side_headers(b, **how):
-    return b.find(inside=b.one(ident="view3d-sidebar"), cls=HEADER, shown=False, **how)
+    """The Add-ons pane's headers (the toolbar's Add-ons, 12-21)."""
+    import workspace_steps as steps
+    return steps.pane_views(b, steps.ADDONS, cls=HEADER, **how)
 
 
-def _tab_shown(b, category):
-    """The category in the 3D sidebar's More menu (and never in the dock's rail)."""
-    sidebar.open_view3d_sidebar(b)
-    assert not sidebar.rail_tabs(b, text=category), "%r is a tab in the dock's rail" % category
-    return category in sidebar.more_names(b)
+NAME = "SHARiT Test Panels Mode"
 
 
-def _wait_tab(b, category, shown):
-    # (The category list is kept half a second: a mode change shows in it after that.)
-    b.wait_until(lambda: _tab_shown(b, category) == shown, timeout=6.0,
-                 what="%r %s the More menu" % (category, "in" if shown else "out of"))
+def _open_row(b):
+    """The add-on's row in the sidebar's Add-ons list, opened (and never a tab in the rail)."""
+    import test_sidebar_addons_list as al
+    assert not sidebar.rail_tabs(b, text=EDIT_ONLY), "%r is a tab in the dock's rail" % EDIT_ONLY
+    al.open_row(b, NAME)
 
 
-def _tap_tab(b, category):
-    sidebar.more_pick(b, category)
+def _shows(b, label, shown, what):
+    # (The list is read again at each refresh: a mode change shows in it a moment after.)
+    b.wait_until(lambda: bool(_side_headers(b, text=label)) == shown, timeout=6.0, what=what)
 
 
-def _back_to_properties(b):
-    """Default: the sidebar's own tabs again."""
-    b.system_menu(b.one(ident="view3d-sidebar.more"), pick="Default")
-    time.sleep(0.6)
-
-
-def test_a_category_whose_only_panels_are_for_edit_mode_is_not_listed_in_object_mode(b):
+def test_a_panel_for_edit_mode_alone_shows_in_edit_mode_only(b):
+    """Object Mode: the Edit-only category's panel is not in the add-on's row (its untagged one
+    is); Edit Mode: it shows natively; Object Mode again: gone again."""
     b.reset()
     b.py(sidebar.HIDE)
     sidebar._open_properties(b)
     try:
         assert b.py(OBJECT) == "OBJECT"
         assert b.py(ENABLE) is True, "the test's add-on is not enabled"
-        # Object Mode: the untagged panel's category is listed; the Edit-only one is not.
-        _wait_tab(b, MIXED, True)
+        _open_row(b)
+        _shows(b, "Untagged Panel", True, "the untagged panel in Object Mode")
         time.sleep(0.8)
-        assert not _tab_shown(b, EDIT_ONLY), \
-            "the category whose only panel is for Edit Mode is listed in Object Mode"
-        # Edit Mode: it comes back, and its panel shows natively.
+        assert not _side_headers(b, text="Edit Only Panel"), \
+            "the panel for Edit Mode alone shows in Object Mode"
         assert b.py(EDIT) == "EDIT_MESH"
-        _wait_tab(b, EDIT_ONLY, True)
-        _tap_tab(b, EDIT_ONLY)
-        b.wait_until(lambda: _side_headers(b, text="Edit Only Panel"), timeout=6.0,
-                     what="the Edit-only panel in the sidebar")
-        _back_to_properties(b)
-        # Object Mode again: gone again.
+        _shows(b, "Edit Only Panel", True, "the Edit-only panel in Edit Mode")
         assert b.py(OBJECT) == "OBJECT"
-        _wait_tab(b, EDIT_ONLY, False)
+        _shows(b, "Edit Only Panel", False, "the Edit-only panel gone in Object Mode")
     finally:
         b.py(OBJECT)
         b.py(REMOVE)
+        b.py(sidebar.HIDE)
 
 
 def test_a_panel_for_edit_mode_shows_in_edit_mode_only_and_an_untagged_one_in_every_mode(b):
+    """The mixed category: Object Mode shows the untagged panel, not the Edit Mode one; Edit Mode
+    shows both."""
     b.reset()
     b.py(sidebar.HIDE)
     sidebar._open_properties(b)
     try:
         assert b.py(OBJECT) == "OBJECT"
         assert b.py(ENABLE) is True, "the test's add-on is not enabled"
-        # Object Mode: the untagged panel, not the one for Edit Mode.
-        _tap_tab(b, MIXED)
-        b.wait_until(lambda: _side_headers(b, text="Untagged Panel"), timeout=6.0,
-                     what="the untagged panel in the sidebar")
+        _open_row(b)
+        _shows(b, "Untagged Panel", True, "the untagged panel in Object Mode")
         assert not _side_headers(b, text="Edit Mode Panel"), \
             "the panel for Edit Mode shows in Object Mode"
-        _back_to_properties(b)
-        # Edit Mode: both, in Blender's order. (The list settled first: the Edit-only category
-        # joins it.)
         assert b.py(EDIT) == "EDIT_MESH"
-        _wait_tab(b, EDIT_ONLY, True)
-        time.sleep(0.6)
-        _tap_tab(b, MIXED)
-        b.wait_until(lambda: _side_headers(b, text="Edit Mode Panel"), timeout=6.0,
-                     what="the Edit Mode panel in the sidebar")
-        assert _side_headers(b, text="Untagged Panel"), \
-            "the untagged panel is gone in Edit Mode"
-        _back_to_properties(b)
+        _shows(b, "Edit Mode Panel", True, "the Edit Mode panel in Edit Mode")
+        assert _side_headers(b, text="Untagged Panel"), "the untagged panel is gone in Edit Mode"
     finally:
         b.py(OBJECT)
         b.py(REMOVE)
+        b.py(sidebar.HIDE)

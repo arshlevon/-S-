@@ -87,6 +87,7 @@
 
 #ifdef WITH_APPLE_CROSSPLATFORM
 #  include "ED_sharit_file_browser.hh"
+#  include "ED_sharit_frame.hh" /* -=S=- (editors, 12-24, A75) frame_file_lit. */
 #endif
 #include "file_intern.hh" /* own include */
 
@@ -445,6 +446,53 @@ static void draw_tile_background(const rcti *draw_rect, bool is_selected, bool i
   ui::draw_roundbox_4fv_ex(
       &draw_rect_fl, color_background_1, color_background_2, 1.0f, color_outline, 1.0f, roundness);
 }
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+/** -=S=- (usd, 12-23, rule 33d) The colour of the catalog the asset is in behind it: the whole
+ * cell, so it shows round an opaque preview too. False: no asset. */
+static bool file_draw_catalog_color(const FileDirEntry *file,
+                                    const rcti *draw_rect,
+                                    const ed::sharit::AssetCatalogColors &colors,
+                                    const bool is_list)
+{
+  if (file->asset == nullptr) {
+    return false;
+  }
+  auto found = colors.find(ed::sharit::asset_catalog_path(*file->asset));
+  if (found == colors.end()) {
+    found = colors.find(""); /* (Its library's catalogs are still loading.) */
+  }
+  const std::array<float, 3> &tile = found->second.tile;
+  const std::array<float, 3> &dot = found->second.dot;
+  const float color[4] = {tile[0], tile[1], tile[2], ed::sharit::k_asset_catalog_color_alpha};
+  rctf rect;
+  BLI_rctf_rcti_copy(&rect, draw_rect);
+  draw_roundbox_corner_set(ui::CNR_ALL);
+  ui::draw_roundbox_4fv(&rect, true, 6.0f * UI_SCALE_FAC, color);
+  /* A strip at its leading edge in the very colour of the catalog's dot in the lists. (A
+   * thumbnail's cell has 4 points beside the preview: a thinner one.) */
+  const float full[4] = {dot[0], dot[1], dot[2], 1.0f};
+  const float width = (is_list ? 6.0f : 3.0f) * UI_SCALE_FAC;
+  rect.xmin += (is_list ? 2.0f : 1.0f) * UI_SCALE_FAC;
+  rect.xmax = rect.xmin + width;
+  BLI_rctf_pad(&rect, 0.0f, -3.0f * UI_SCALE_FAC);
+  ui::draw_roundbox_4fv(&rect, true, width / 2.0f, full);
+  return true;
+}
+
+/** A selected asset on its catalog's colour: a white outline, which shows on every colour of the
+ * wheel (blue is one of them now, so Blender's blue ground does not). */
+static void file_draw_selected_outline(const rcti *draw_rect)
+{
+  rctf rect;
+  BLI_rctf_rcti_copy(&rect, draw_rect);
+  BLI_rctf_pad(&rect, UI_SCALE_FAC, UI_SCALE_FAC);
+  const float white[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+  draw_roundbox_corner_set(ui::CNR_ALL);
+  ui::draw_roundbox_4fv_ex(
+      &rect, nullptr, nullptr, 1.0f, white, 3.0f * UI_SCALE_FAC, 7.0f * UI_SCALE_FAC);
+}
+#endif
 
 static void file_but_enable_drag(ui::Button *but,
                                  const SpaceFile *sfile,
@@ -1566,6 +1614,18 @@ void file_draw_list(const bContext *C, ARegion *region)
 
   const bool filelist_loading = !filelist_is_ready(files);
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* -=S=- (usd, 12-23, rule 33b) */
+  const bool catalog_colors_on = sfile->browse_mode == FILE_BROWSE_MODE_ASSETS &&
+                                 ed::sharit::asset_catalog_colors_on();
+  const ed::sharit::AssetCatalogColors catalog_colors =
+      catalog_colors_on ? ed::sharit::asset_catalog_colors(sfile) :
+                          ed::sharit::AssetCatalogColors();
+  const bool lit = ed::sharit::frame_file_lit(); /* -=S=- (editors, 12-24, A75) */
+#else
+  const bool lit = true;
+#endif
+
   for (i = offset; (i < numfiles) && (i < offset + numfiles_layout); i++) {
     const int padx = 0.1f * UI_UNIT_X;
     int icon_ofs = 0;
@@ -1574,7 +1634,7 @@ void file_draw_list(const bContext *C, ARegion *region)
 
     file = filelist_file(files, i);
     eDirEntry_SelectFlag file_selflag = filelist_entry_select_get(sfile->files, file, CHECK_ALL);
-    if (params->highlight_file == i) {
+    if (params->highlight_file == i && lit) {
       file_selflag |= FILE_SEL_HIGHLIGHTED;
     }
 
@@ -1585,9 +1645,31 @@ void file_draw_list(const bContext *C, ARegion *region)
     const bool is_highlighted = file_selflag & FILE_SEL_HIGHLIGHTED;
     copy_v4_v4_uchar(text_col, is_selected ? wcol.text_sel : wcol.text);
 
+    /* -=S=- (usd, 12-23, rule 33b) Under the selection's and the highlight's own ground. */
+    int preview_inset = 0;
+    int preview_shift = 0;
+    bool selected_ground = is_selected;
+#ifdef WITH_APPLE_CROSSPLATFORM
+    const bool colored = catalog_colors_on &&
+                         file_draw_catalog_color(file,
+                                                 &tile_draw_rect,
+                                                 catalog_colors,
+                                                 params->display != FILE_IMGDISPLAY);
+    if (colored && is_selected) {
+      file_draw_selected_outline(&tile_draw_rect);
+      selected_ground = false;
+    }
+    if (colored && params->display != FILE_IMGDISPLAY) {
+      /* The list's preview is as high as its cell: a little smaller, the colour round it, and
+       * clear of the strip. */
+      preview_inset = round_fl_to_int(2.0f * UI_SCALE_FAC);
+      preview_shift = round_fl_to_int(8.0f * UI_SCALE_FAC);
+      icon_ofs += preview_shift - preview_inset;
+    }
+#endif
     if (!(file_selflag & FILE_SEL_EDITING)) {
       BLI_assert(i == 0 || !FILENAME_IS_CURRPAR(file->relpath));
-      draw_tile_background(&tile_draw_rect, is_selected, is_highlighted);
+      draw_tile_background(&tile_draw_rect, selected_ground, is_highlighted);
     }
     draw_roundbox_corner_set(ui::CNR_NONE);
 
@@ -1703,9 +1785,9 @@ void file_draw_list(const bContext *C, ARegion *region)
                                                file,
                                                &tile_draw_rect,
                                                icon,
-                                               layout->prv_w,
-                                               layout->prv_h,
-                                               padx,
+                                               layout->prv_w - 2 * preview_inset,
+                                               layout->prv_h - 2 * preview_inset,
+                                               padx + preview_shift,
                                                is_hidden);
       if (do_drag) {
         /* For some reason the dragging is unreliable for the icon button if we don't explicitly
@@ -1718,8 +1800,8 @@ void file_draw_list(const bContext *C, ARegion *region)
       {
         const BIFIconID type_icon = filelist_geticon_file_type(files, i, true);
         file_add_overlay_icon_but(block,
-                                  tile_draw_rect.xmin + padx - 2,
-                                  tile_draw_rect.ymin - 2 * UI_SCALE_FAC,
+                                  tile_draw_rect.xmin + padx - 2 + preview_shift,
+                                  tile_draw_rect.ymin - 2 * UI_SCALE_FAC + preview_inset,
                                   type_icon);
       }
     }

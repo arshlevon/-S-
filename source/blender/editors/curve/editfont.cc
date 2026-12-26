@@ -29,6 +29,7 @@
 #include "DNA_object_types.h"
 #include "DNA_scene_types.h"
 #include "DNA_text_types.h"
+#include "DNA_userdef_types.h" /* -=S=- (interface, 12-25) */
 #include "DNA_vfont_types.h"
 
 #include "BKE_context.hh"
@@ -797,10 +798,34 @@ static ui::Block *wm_block_insert_unicode_create(bContext *C, ARegion *region, v
   return block;
 }
 
+/** -=S=- (interface, 12-25) What Touch's native dialog inserts: the code in the operator's own
+ * setting (Blender's dialog above keeps its text to itself). */
+static wmOperatorStatus text_insert_unicode_exec(bContext *C, wmOperator *op)
+{
+  const std::string code = RNA_string_get(op->ptr, "codepoint");
+  if (code.empty()) {
+    return OPERATOR_CANCELLED;
+  }
+  const uint val = strtoul(code.c_str(), nullptr, 16);
+  if (!(val > 31 && val < 0x10FFFF)) {
+    BKE_reportf(op->reports, RPT_ERROR, "Not a Unicode codepoint: \"%s\"", code.c_str());
+    return OPERATOR_CANCELLED;
+  }
+  Object *obedit = CTX_data_edit_object(C);
+  const char32_t utf32[2] = {val, 0};
+  font_paste_wchar(obedit, utf32, 1, nullptr);
+  text_update_edited(C, obedit, FO_EDIT);
+  return OPERATOR_FINISHED;
+}
+
 static wmOperatorStatus text_insert_unicode_invoke(bContext *C,
-                                                   wmOperator * /*op*/,
+                                                   wmOperator *op,
                                                    const wmEvent * /*event*/)
 {
+  if (U.interface_style.style == USER_INTERFACE_STYLE_TOUCH) {
+    return WM_operator_props_dialog_popup(
+        C, op, 300, IFACE_("Insert Unicode Character"), IFACE_("Insert"));
+  }
   char *edit_string = MEM_new_array_uninitialized<char>(24, __func__);
   edit_string[0] = 0;
   popup_block_invoke_ex(C, wm_block_insert_unicode_create, edit_string, MEM_delete_void, false);
@@ -815,11 +840,17 @@ void FONT_OT_text_insert_unicode(wmOperatorType *ot)
   ot->idname = "FONT_OT_text_insert_unicode";
 
   /* API callbacks. */
+  ot->exec = text_insert_unicode_exec;
   ot->invoke = text_insert_unicode_invoke;
   ot->poll = ED_operator_editfont;
 
   /* flags */
   ot->flag = OPTYPE_REGISTER | OPTYPE_UNDO;
+
+  /* -=S=- (interface, 12-25) */
+  ot->prop = RNA_def_string(
+      ot->srna, "codepoint", nullptr, 8, "Codepoint (Hex)", "Unicode codepoint hex value");
+  RNA_def_property_flag(ot->prop, PROP_SKIP_SAVE);
 }
 
 /** \} */

@@ -271,11 +271,26 @@ wmOperatorStatus wm_stereo3d_set_exec(bContext *C, wmOperator *op)
     wm_stereo3d_set_init(C, op);
     wm_stereo3d_set_properties(C, op);
   }
+  else if (U.interface_style.style == USER_INTERFACE_STYLE_TOUCH) {
+    /* -=S=- (interface, 12-25) Touch's native dialog set the properties. */
+    wm_stereo3d_set_properties(C, op);
+  }
 
   Stereo3dData *s3dd = static_cast<Stereo3dData *>(op->customdata);
+
+  /* -=S=- (editors, 12-26) Time Sequential makes a second main window, into and out of the mode:
+   * not in Touch, which has one. */
+  const bool is_touch = U.interface_style.style == USER_INTERFACE_STYLE_TOUCH;
+  if (is_touch && s3dd->stereo3d_format.display_mode == S3D_DISPLAY_PAGEFLIP) {
+    BKE_report(op->reports, RPT_ERROR, "Time Sequential works in Desktop mode only for now");
+    MEM_delete(s3dd);
+    op->customdata = nullptr;
+    return OPERATOR_CANCELLED;
+  }
+
   *win_src->stereo3d_format = s3dd->stereo3d_format;
 
-  if (prev_display_mode == S3D_DISPLAY_PAGEFLIP &&
+  if (!is_touch && prev_display_mode == S3D_DISPLAY_PAGEFLIP &&
       prev_display_mode != win_src->stereo3d_format->display_mode)
   {
     /* In case the hardware supports page-flip but not the display. */
@@ -350,6 +365,16 @@ wmOperatorStatus wm_stereo3d_set_invoke(bContext *C, wmOperator *op, const wmEve
   if (wm_stereo3d_set_properties(C, op)) {
     return wm_stereo3d_set_exec(C, op);
   }
+  if (U.interface_style.style == USER_INTERFACE_STYLE_TOUCH) {
+    /* -=S=- (interface, 12-25) Blender's dialog edits a copy no native dialog can reach: Touch's
+     * edits the operator's own properties, which start as the window is. */
+    const Stereo3dFormat &s3d = static_cast<Stereo3dData *>(op->customdata)->stereo3d_format;
+    RNA_enum_set(op->ptr, "display_mode", s3d.display_mode);
+    RNA_enum_set(op->ptr, "anaglyph_type", s3d.anaglyph_type);
+    RNA_enum_set(op->ptr, "interlace_type", s3d.interlace_type);
+    RNA_boolean_set(op->ptr, "use_interlace_swap", s3d.flag & S3D_INTERLACE_SWAP);
+    RNA_boolean_set(op->ptr, "use_sidebyside_crosseyed", s3d.flag & S3D_SIDEBYSIDE_CROSSEYED);
+  }
   return WM_operator_props_dialog_popup(C, op, 300, IFACE_("Set Stereo 3D"), IFACE_("Set"));
 }
 
@@ -360,6 +385,11 @@ void wm_stereo3d_set_draw(bContext * /*C*/, wmOperator *op)
 
   PointerRNA stereo3d_format_ptr = RNA_pointer_create_discrete(
       nullptr, RNA_Stereo3dDisplay, &s3dd->stereo3d_format);
+  if (U.interface_style.style == USER_INTERFACE_STYLE_TOUCH) {
+    /* (-=S=-: see #wm_stereo3d_set_invoke. The names are the same.) */
+    stereo3d_format_ptr = *op->ptr;
+    wm_stereo3d_set_properties(nullptr, op);
+  }
 
   layout.use_property_split_set(true);
   layout.use_property_decorate_set(false);

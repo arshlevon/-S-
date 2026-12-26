@@ -162,11 +162,21 @@ def test_a_key_held_repeats_and_a_short_press_does_not(b):
     assert b.py(FRAME) - start - 1 == stepped, "the key went on repeating after its release"
 
 
+# The Add menu with no key or mouse behind it, as a finger's button opens it.
+ADD_MENU = ("w = bpy.context.window_manager.windows[0]\n"
+            "a = [a for a in w.screen.areas if a.type == 'VIEW_3D'][0]\n"
+            "r = [r for r in a.regions if r.type == 'WINDOW'][0]\n"
+            "with bpy.context.temp_override(window=w, area=a, region=r):\n"
+            "    bpy.ops.wm.call_menu(name='VIEW3D_MT_add')\n")
+
+
 def test_keys_typed_in_a_native_field_do_not_reach_blender(b):
     """The native Add menu's search field holds the keyboard: the letters are typed there, and a
-    key it does not type (Tab) is dropped, not run in Blender under the menu."""
+    key it does not type (Tab) is dropped, not run in Blender under the menu. (The menu as a
+    finger's: one a key began has no field, its keys are Blender's: test_menus_by_keys.)"""
     _touch_the_view(b)
-    b.key("A", settle=0.8)
+    b.py(ADD_MENU)
+    time.sleep(0.8)
     b.wait_for(text="Mesh", cls="SKOverlayRowCell", timeout=5.0)
     field = b.wait_for(cls="UISearchTextField", timeout=3.0)
     b.tap(field, settle=0.5)

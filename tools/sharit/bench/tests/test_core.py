@@ -168,8 +168,24 @@ def test_save_writes_the_file(b):
     b.py("import os\nif os.path.exists(%r): os.remove(%r)" % (path, path))
     b.tap(b.one(text="Save", cls="SKButton"))
     b.wait_for(text="Name", cls="SKTextField")
-    b.tap(b.one(text="Save", cls="UIButtonLabel"))
-    b.wait_until(lambda: b.py("result = bpy.data.filepath") != "", what="the file getting its path")
+    # -=S=- (usd, 12-24) Until the sheet's Save has been still and within reach for half a second.
+    # On a busy Mac the sheet can still be coming up when its Name field is there, and a touch
+    # then reaches Save at one look and not at the next ("covered or cut off", a landing of
+    # 12-24). A Save that stays covered still fails, after 10 s.
+    seen = []
+
+    def save_ready():
+        v = b.one(text="Save", cls="UIButtonLabel")
+        if not v.reachable or (seen and seen[-1][1] != v.frame):
+            seen.clear()
+        if v.reachable:
+            seen.append((time.time(), v.frame))
+        return v if seen and seen[-1][0] - seen[0][0] >= 0.5 else None
+
+    b.tap(b.wait_until(save_ready, timeout=10.0, what="a touch reaching the sheet's Save"))
+    # (The file is written after the sheet has closed: 5 s was too short on a busy Mac.)
+    b.wait_until(lambda: b.py("result = bpy.data.filepath") != "", timeout=20.0,
+                 what="the file getting its path")
     assert b.py("import os\nresult = os.path.exists(bpy.data.filepath)")
     assert not b.py("result = bpy.data.is_dirty")
     b.py("import os\nos.remove(bpy.data.filepath)")
@@ -193,7 +209,12 @@ def test_preferences_close_while_the_main_view_is_paused(b):
     b.launch(env={"MallocScribble": "1"})
     try:
         b.reset()
-        assert b.py(tb._METAL_VIEW + "result = _paused()") is False
+        if b.py(tb._METAL_VIEW + "result = _paused()") is not False:
+            # -=S=- (usd, 12-22) Paused before the test paused it: macOS does that to a window
+            # out of sight, a void (asked here: the runner asks only after `finally` has started
+            # the app again, in front). With the app in front it is a fault.
+            prefs.void_if_background(b, "the main view was paused at launch")
+            raise AssertionError("the main view was paused at launch, the app in front")
         b.py(tb._METAL_VIEW + "_paused(True)")
         for _ in range(6):
             prefs.open_blender(b, "Developer Tools")  # (Blender's own window: what this is about.)

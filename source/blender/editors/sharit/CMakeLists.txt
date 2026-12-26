@@ -53,12 +53,19 @@ set(SRC
   sharit_curve_bind.mm
   sharit_dialogs.mm
   sharit_drag_feedback.mm
+  sharit_show_input.mm
   sharit_welcome.mm
   sharit_view_text.mm
   sharit_info_sheet.mm
   sharit_settings_sheet.mm
   sharit_preferences.mm
   sharit_gamepad_status.mm
+  sharit_pencil_gauge.mm
+  sharit_dock_edge.mm
+  sharit_dock_edge.hh
+  sharit_dock_heights.mm
+  sharit_dock_heights.hh
+  sharit_pencil_gauge.hh
   sharit_audio_output.mm
   sharit_search_list.mm
   sharit_files.mm
@@ -180,7 +187,7 @@ endif()
 
 blender_add_lib(bf_editor_sharit "${SRC}" "${INC}" "${INC_SYS}" "${LIB}")
 
-set_source_files_properties(sharit_door.mm sharit_bench_off.mm sharit_field_trace.mm sharit_asset_shelf.mm sharit_bench.mm sharit_dev_bench.mm sharit_number_pad.mm sharit_panel_check.mm sharit_panels.mm sharit_curve_bind.mm sharit_outliner.mm sharit_popups.mm sharit_touch_layout.mm sharit_workspace_check.mm sharit_dock_check.mm sharit_outliner_check.mm sharit_panels_check.mm sharit_popups_check.mm sharit_touch_layout_check.mm sharit_header.mm sharit_dialogs.mm sharit_welcome.mm sharit_info_sheet.mm sharit_settings_sheet.mm sharit_preferences.mm sharit_gamepad_status.mm sharit_audio_output.mm sharit_search_list.mm sharit_files.mm sharit_render_output.mm sharit_photos_save.mm sharit_work_wait.mm sharit_view_text.mm sharit_drag_feedback.mm PROPERTIES COMPILE_FLAGS
+set_source_files_properties(sharit_door.mm sharit_bench_off.mm sharit_field_trace.mm sharit_asset_shelf.mm sharit_bench.mm sharit_dev_bench.mm sharit_number_pad.mm sharit_panel_check.mm sharit_panels.mm sharit_curve_bind.mm sharit_outliner.mm sharit_popups.mm sharit_touch_layout.mm sharit_workspace_check.mm sharit_dock_check.mm sharit_outliner_check.mm sharit_panels_check.mm sharit_popups_check.mm sharit_touch_layout_check.mm sharit_header.mm sharit_dialogs.mm sharit_welcome.mm sharit_info_sheet.mm sharit_settings_sheet.mm sharit_preferences.mm sharit_gamepad_status.mm sharit_pencil_gauge.mm sharit_dock_edge.mm sharit_dock_heights.mm sharit_audio_output.mm sharit_search_list.mm sharit_files.mm sharit_render_output.mm sharit_photos_save.mm sharit_work_wait.mm sharit_view_text.mm sharit_drag_feedback.mm sharit_show_input.mm PROPERTIES COMPILE_FLAGS
   "-fobjc-arc -Wno-unguarded-availability-new -Wno-unguarded-availability")
 
 # RNA_prototypes.hh dna_type_offsets.h

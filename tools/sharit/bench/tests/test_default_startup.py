@@ -37,6 +37,9 @@ VIEWS = ("result = {}\n"
 def test_a_fresh_start_has_no_navigate_gizmo_text_info_cursor_nor_origins(b):
     """Blender's factory startup in Touch: Layout's and Sculpting's 3D views (every workspace's)
     show no navigation gizmo, no text info, no 3D cursor and no origins."""
+    # (-=S=- usd, 12-23, issue 46: Navigate as a person last set it is kept: none here, as new.)
+    b.py("import os\n_f = os.path.join(bpy.utils.user_resource('CONFIG'), "
+         "'touch_navigate_gizmo.txt')\nos.path.exists(_f) and os.remove(_f)\nresult = None")
     b.reset()
     b.wait_until(lambda: all(v == [False] * 4 for vs in b.py(VIEWS).values() for v in vs),
                  timeout=5.0,

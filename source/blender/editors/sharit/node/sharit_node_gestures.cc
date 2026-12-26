@@ -813,7 +813,8 @@ class NodeGestures final : public canvas::GestureHandler {
     /* The collapse arrow at the header's left: as Blender's button there, the node alone is
      * selected and collapsed or opened by Blender's own operator (which makes the undo step).
      * Its touch area is 44 pt wide at least, inside the header. */
-    if (!extend && !node->is_frame() && !node->is_reroute()) {
+    const bool is_comment = node->is_type("NodeComment"_ustr); /* (No header, no arrow.) */
+    if (!extend && !node->is_frame() && !node->is_reroute() && !is_comment) {
       const rctf &bounds = node->runtime->draw_bounds;
       const float header_h = (node->flag & NODE_COLLAPSED) ? BLI_rctf_size_y(&bounds) :
                                                              float(NODE_DY);
@@ -904,7 +905,9 @@ class NodeGestures final : public canvas::GestureHandler {
        * frame, a reroute and a collapsed node have no rows: the next tap anywhere on the active
        * one opens it (its label and its other settings are edited there). */
       ARegion *region = CTX_wm_region(&C);
-      const bool no_rows = node->is_frame() || node->is_reroute() || (node->flag & NODE_COLLAPSED);
+      /* -=S=- (editors, 12-25, A90) A comment too: its text is typed in the inspector. */
+      const bool no_rows = node->is_frame() || node->is_reroute() || is_comment ||
+                           (node->flag & NODE_COLLAPSED);
       if (region && node_part_on("inspector") &&
           (node->flag & SELECT) && (node->flag & NODE_ACTIVE) &&
           (no_rows || node_rows_at(*node, t.view)))

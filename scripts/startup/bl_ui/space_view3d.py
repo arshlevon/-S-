@@ -7148,6 +7148,10 @@ class VIEW3D_PT_gizmo_display(Panel):
             col = layout.column()
             col.label(text="Touch")
             col.prop(prefs_view, "show_touch_puck", text="Puck")
+            # -=S=- (editors, 12-23, rule 25): the puck's style, greyed while it is off.
+            row = col.row()
+            row.active = prefs_view.show_touch_puck
+            row.prop(prefs_view, "touch_puck_style", expand=True)
             col.prop(prefs_view, "show_touch_undo_redo", text="Undo and Redo")
 
         layout.separator()

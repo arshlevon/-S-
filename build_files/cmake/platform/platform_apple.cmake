@@ -521,6 +521,14 @@ add_bundled_libraries(embree/lib)
 if(WITH_OPENIMAGEDENOISE)
   find_package(OpenImageDenoise REQUIRED)
   add_bundled_libraries(openimagedenoise/lib)
+  if(WITH_APPLE_CROSSPLATFORM)
+    # -=S=- (render, 12-20): OpenImageDenoise for iOS has one device, Metal, in a module it loads by
+    # file name from the folder its core library is in. In the packaged app that folder is a
+    # framework and the module is left out (nothing links it), so nothing could denoise. Linking
+    # it keeps it in the app; Cycles and the compositor register it (`util/openimagedenoise.h`).
+    list(APPEND OPENIMAGEDENOISE_LIBRARIES
+      ${LIBDIR}/openimagedenoise/lib/libOpenImageDenoise_device_metal.dylib)
+  endif()
 endif()
 
 if(WITH_TBB)

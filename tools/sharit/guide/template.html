@@ -8,7 +8,7 @@
 /* VOICE: a calm, exact reference manual for an app; plain words, nothing loud.
    IDEA: the quick-reference booklet in the app's box, set in the app's own glass and yellow.
    PICTURE: the rounded S mark, large, beside the five chapters it opens.
-   COLOR and TYPE: S yellow #FFB02B on near-black glass (white by day); system font (SF Pro on Apple devices).
+   COLOR and TYPE: S red #EA3323 for the mark, yellow #FFB02B as the accent, on near-black glass (white by day); system font (SF Pro on Apple devices).
    LAYOUT: one column of text up to 1100px, wide tables that stack on phones, a row of chapter links. */
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1012);--ink:light-dark(#16171a,#ececef);--mute:light-dark(#5d6068,#9da0a8);--line:light-dark(#e3e4e8,#26282d);--card:light-dark(#f5f5f7,#17181c);--acc:#FFB02B;--acc-ink:light-dark(#9a5d00,#FFB02B);--glass:light-dark(rgba(255,255,255,.82),rgba(20,21,24,.78))}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
@@ -17,7 +17,7 @@ html{scroll-padding-top:72px}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",Arial,sans-serif;overflow-x:clip;-webkit-text-size-adjust:100%}
 a{color:var(--acc-ink);text-underline-offset:2px}
 .hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:clamp(20px,4vw,56px);align-items:center;padding:clamp(28px,5vw,72px) max(5vw,16px) clamp(20px,3vw,40px);max-width:1240px;margin:0 auto}
-.mark{width:100%;max-width:340px;height:auto;justify-self:center;filter:drop-shadow(0 18px 40px rgba(255,176,43,.25))}
+.mark{width:100%;max-width:340px;height:auto;justify-self:center;filter:drop-shadow(0 18px 40px rgba(255,0,0,.18))}
 .hero h1{font-size:clamp(34px,5vw,52px);line-height:1.05;margin:0 0 10px;letter-spacing:-.01em;text-wrap:balance}
 .hero p{color:var(--mute);margin:0 0 22px;max-width:60ch}
 .chap{display:grid;gap:2px;border-top:1px solid var(--line)}
@@ -66,7 +66,7 @@ footer{color:var(--mute);font-size:14px;max-width:1100px;margin:0 auto;padding:0
 <div>
 <h1>The -=S=- guide</h1>
 <p>Blender 5.3 on the iPad: what is different from Blender, every icon, every gesture, the Apple Pencil with a game controller, and the keyboard and mouse. One place, kept up to date with each beta.</p>
-<p>This edition covers beta 1.05; what is new in it is <mark>highlighted</mark>.</p>
+<p>This edition covers beta 1.06; what is new in it is <mark>highlighted</mark>.</p>
 <div class="chap">
 <a href="#1-what-is-different-from-blender">What is different <span>Every change from stock Blender</span></a>
 <a href="#2-icon-map">Icon map <span>Every icon, mode by mode</span></a>

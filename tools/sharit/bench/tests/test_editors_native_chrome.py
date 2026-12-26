@@ -51,7 +51,7 @@ def _bar_button(b, text, cls="SK*"):
         if v.reachable and v.shown_fully:
             return v
         # The bar's groups scroll sideways: a finger drags them toward it, as a person does.
-        lanes = [s for s in b.find(cls="UIScrollView", inside=bar, refresh=False)
+        lanes = [s for s in b.find(cls="SHPaneBarScrollView", inside=bar, refresh=False)
                  if b._is_inside(v, s, b.views(refresh=False))]
         assert lanes, "%r lies off the bar with nothing to scroll it" % text
         x, y, w, h = lanes[0].visible
@@ -65,12 +65,14 @@ def _bar_button(b, text, cls="SK*"):
 
 
 def _blenders_own(b, text):
-    """Editors > Blender's Own > `text` (the main editor's)."""
-    rows = [r for r in steps.editors_list(b).get("Blender's Own", []) if r.text == text]
-    assert rows, "the Editors list has no Blender's Own row %r" % text
-    b.tap(rows[0])
-    b.wait_gone(cls=MENU_ROW)
+    """The main editor's "Sidebar" or "Add-ons": since 12-21 (the user's U6) the toolbar's N
+    Panel and Add-ons icons, each opening its pane in the dock's column (until then Editors >
+    Blender's Own). Returns the pane."""
+    which = steps.NPANEL if text == "Sidebar" else steps.ADDONS
+    assert steps.pane_live(b, which), "the toolbar's %s is dimmed here" % text
+    pane = steps.open_pane(b, which)
     time.sleep(0.6)
+    return pane
 
 
 def _region_shown(b, space, region):
@@ -95,22 +97,21 @@ def test_dope_sheet_in_the_drawer_shows_no_blender_footer_or_sidebar_and_plays(b
 
 
 def test_dope_sheet_full_screen_shows_its_sidebar_natively_or_not_at_all(b):
-    """-=S=- (editors, 12-18; the master: "nothing Blender-drawn in Touch") Full screen, the
-    Editors list offers no Blender's Sidebar: its Sidebar row, when the Dope Sheet's sidebar has a
-    panel to show, opens it natively (`test_main_editor_sidebars.py`)."""
+    """-=S=- (editors, 12-18; the master: "nothing Blender-drawn in Touch") Full screen, nothing
+    offers Blender's Sidebar: the toolbar's N Panel (interface, 12-21, U6; until then the Editors
+    list's Sidebar row), when the Dope Sheet's sidebar has a panel to show, opens it natively in
+    its pane (`test_main_editor_sidebars.py`); dimmed when it has none."""
     steps.switch_workspace(b, "Animation")
     steps.full_screen(b, "Dope Sheet")
     try:
         own = [r.text for r in steps.editors_list(b).get("Blender's Own", [])]
         steps.close_list(b)
-        assert "Blender's Sidebar" not in own, "the Editors list offers Blender's sidebar: %r" % own
-        if "Sidebar" in own:
+        assert not own, "the Editors list has Blender's Own rows: %r" % own
+        if steps.pane_live(b, steps.NPANEL):
             _blenders_own(b, "Sidebar")
-            b.wait_until(lambda: [p for p in b.native_popup_contents() if not p["empty"]],
-                         timeout=6.0, what="the Dope Sheet's sidebar natively")
-            b.tap((40, 200))
-            b.wait_until(lambda: not b.native_popup_contents(), timeout=5.0,
-                         what="the sidebar closed")
+            b.wait_until(lambda: steps.pane_contents(b, steps.NPANEL)[1], timeout=6.0,
+                         what="the Dope Sheet's sidebar natively in its pane")
+            steps.close_pane(b, steps.NPANEL)
         assert not _region_shown(b, "DOPESHEET_EDITOR", "UI"), "Blender's own sidebar is open"
     finally:
         steps.full_screen_back(b)
@@ -140,24 +141,3 @@ result = area.spaces.active.attribute_domain"""
 # "Data Sets", in the drawer and full screen: `test_spreadsheet_datasets.py`.)
 
 
-def test_file_browser_in_the_drawer_has_its_path_in_the_header(b):
-    _in_drawer(b, "Shading", "File Browser")
-    drawn = _drawn(b)
-    assert not [n for n in drawn if n.startswith("FILE_BROWSER/")], drawn
-    folder = """
-area = next(a for a in bpy.context.screen.areas if a.type == 'FILE_BROWSER')
-result = area.spaces.active.params.directory.decode() if isinstance(
-    area.spaces.active.params.directory, bytes) else area.spaces.active.params.directory"""
-    was = b.py(folder)
-    b.tap(_bar_button(b, "Parent Folder"))
-    b.wait_until(lambda: b.py(folder) != was, what="the File Browser one folder up")
-    now = b.py(folder)
-    assert len(now.rstrip("/")) < len(was.rstrip("/")), (was, now)
-    # The header's Folder field says the folder Blender shows now.
-    field = lambda: [v for v in b.find(cls="SHHeaderSearchField", inside=b.one(ident=dh.BAR),
-                                       shown=False) if v.get("l") == "Folder"]
-    b.wait_until(lambda: field() and field()[0].get("t") == now,
-                 what="the Folder field saying %r (%r)" % (now, [v.get("t") for v in field()]))
-    # (Back as it was. Blender's own Back, `file.previous`, the same operator the header's Back
-    # runs, has no history to go back to here, from Python too.)
-    b.py(folder.split("result =")[0] + "area.spaces.active.params.directory = %r.encode()\nresult = 0" % was)

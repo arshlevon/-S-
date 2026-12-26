@@ -56,6 +56,64 @@ def test_edit_preferences_is_touchs_own_sheet(b):
         b.reset()
 
 
+SECTION = "result = bpy.context.preferences.active_section"
+SET_SECTION = "bpy.context.preferences.active_section = %r\nresult = 1"
+
+
+def _sheet_comes_and_goes(b):
+    b.wait_for(ident=prefs.SIDEBAR, timeout=8.0)
+    b.wait_still(b.one(ident=prefs.SIDEBAR))
+    time.sleep(0.6)  # (UIKit takes no touch while a sheet is still presenting.)
+    _one_window(b)
+    prefs.close_native(b)
+    b.wait_gone(ident=prefs.SIDEBAR, timeout=6.0)
+    _one_window(b)
+
+
+def _edit_preferences(b):
+    b.tap(usd._top_button(b, "Menus"))
+    b.tap(b.wait_for(text="Edit", cls=MENU_ROW, timeout=4.0))
+    b.tap(b.wait_for(text="Preferences...", cls=MENU_ROW, timeout=4.0))
+    _sheet_comes_and_goes(b)
+
+
+def test_preferences_open_after_a_section_touch_has_not(b):
+    """-=S=- (interface, 12-25) The section last used is Keymap (seen in Classic Desktop), which
+    Touch's Preferences leaves out: Edit > Preferences... gave no sheet then. The same for an
+    operator that asks for Keymap by name (an add-on's button)."""
+    b.reset()
+    # (Read as "" when the section kept is one Blender hides now.)
+    section = b.py(SECTION, window=False) or "INTERFACE"
+    try:
+        b.py(SET_SECTION % "KEYMAP", window=False)
+        _edit_preferences(b)
+        b.py(IN_MAIN % "bpy.ops.screen.userpref_show('INVOKE_DEFAULT', section='KEYMAP')",
+             window=False)
+        _sheet_comes_and_goes(b)
+    finally:
+        b.py(SET_SECTION % section, window=False)
+        b.reset()
+
+
+def test_preferences_open_from_a_file_with_keymap_last(b):
+    """-=S=- (interface, 12-25) The same with Keymap kept in the preferences file the app starts
+    with (one saved by an earlier version)."""
+    b.reset()
+    section = b.py(SECTION, window=False) or "INTERFACE"
+    save = "\nbpy.ops.wm.save_userpref()"
+    try:
+        b.py(SET_SECTION % "KEYMAP" + save, window=False)
+        b.quit()
+        b.launch()
+        b.reset()
+        assert b.py(SECTION, window=False) == "KEYMAP"
+        _edit_preferences(b)
+    finally:
+        b.launch()
+        b.py(SET_SECTION % section + save, window=False)
+        b.reset()
+
+
 def test_a_panels_open_preferences_goes_to_that_section_of_the_sheet(b):
     """The operator with a section (the 3D view's shading popover's "Open Preferences..." asks
     for Lights): the sheet at that section, no window."""

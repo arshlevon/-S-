@@ -103,7 +103,7 @@ def _check_bar(b, label):
 def _bar_test(name):
     def test(b):
         steps.switch_workspace(b, name)
-        if not b.one(text="Drawer", cls="SKToggleButton").get("en", 1):
+        if steps.drawer_made_on_tap(b):
             return  # (No editor for the drawer: Modeling.)
         rows = _drawer_rows(b)
         if not rows:

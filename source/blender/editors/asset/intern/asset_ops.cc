@@ -1371,14 +1371,23 @@ static wmOperatorStatus screenshot_preview_exec(bContext *C, wmOperator *op)
                                                   false,
                                                   err_out);
 
-    /* Convert crop rect into the space relative to the area. */
-    const rcti crop_rect = {p1.x - area_p1->totrct.xmin,
-                            p2.x - area_p1->totrct.xmin,
-                            p1.y - area_p1->totrct.ymin,
-                            p2.y - area_p1->totrct.ymin};
+    /* -=S=- (interface, 12-25) The picture is the window region's: only what lies in it, measured
+     * from its corner. With no region overlap the region is smaller than the area, and a drag to
+     * the area's edge read past the picture. Nor so narrow that the icon has no width. */
+    const rcti points = {p1.x, p2.x, p1.y, p2.y};
+    rcti crop_rect;
+    const bool inside = BLI_rcti_isect(&points, &region->winrct, &crop_rect);
+    const int2 crop_size(BLI_rcti_size_x(&crop_rect) + 1, BLI_rcti_size_y(&crop_rect) + 1);
+    if (!inside || std::min(crop_size.x, crop_size.y) * ICON_RENDER_DEFAULT_HEIGHT <
+                       std::max(crop_size.x, crop_size.y))
+    {
+      BKE_report(op->reports, RPT_ERROR, "Invalid screenshot area selection");
+      IMB_freeImBuf(image_buffer);
+      return OPERATOR_CANCELLED;
+    }
     IMB_crop(image_buffer,
-             int2(crop_rect.xmin, crop_rect.ymin),
-             int2(BLI_rcti_size_x(&crop_rect) + 1, BLI_rcti_size_y(&crop_rect) + 1));
+             int2(crop_rect.xmin - region->winrct.xmin, crop_rect.ymin - region->winrct.ymin),
+             crop_size);
   }
   else {
     const rcti crop_rect = {p1.x, p2.x + 1, p1.y, p2.y + 1};

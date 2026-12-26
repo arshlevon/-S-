@@ -18,6 +18,8 @@
 
 #import <UIKit/UIKit.h>
 
+#import "SKMisc.h" /* -=S=- (sculpt, 12-24) SKScrollCue. */
+
 #include <functional>
 #include <string>
 
@@ -60,6 +62,8 @@ static bool confirm_pressed();
 - (void)sk_clearRows;
 /** A new title and the rows asked for again, for the sheet's width. */
 - (void)sk_reloadWithTitle:(NSString *)title;
+/** -=S=- (interface, 12-25) The rows asked for again; the ones shown stay until they come. */
+- (void)sk_askRowsAgain;
 @end
 
 @implementation SHSettingsSheetController {
@@ -97,6 +101,7 @@ static bool confirm_pressed();
   [super viewDidLoad];
   self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
   _scroll = [[UIScrollView alloc] initWithFrame:self.view.bounds];
+  [SKScrollCue attachTo:_scroll]; /* -=S=- (sculpt, 12-24) Rules 35, 35c. */
   _scroll.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
   _scroll.alwaysBounceVertical = YES;
   _scroll.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
@@ -180,6 +185,13 @@ static bool confirm_pressed();
 {
   [self sk_clearRows];
   self.navigationItem.title = title;
+  _asked_width = 0.0;
+  [self.view setNeedsLayout];
+  [self.view layoutIfNeeded];
+}
+
+- (void)sk_askRowsAgain
+{
   _asked_width = 0.0;
   [self.view setNeedsLayout];
   [self.view layoutIfNeeded];
@@ -314,7 +326,7 @@ bool settings_sheet_show(const std::string &title,
    * level). */
   CGFloat level = UIWindowLevelAlert;
   for (UIWindow *w in scene.windows) {
-    if (!w.hidden) {
+    if (!w.hidden && w.userInteractionEnabled) { /* (Not Show Input's.) */
       level = MAX(level, w.windowLevel + 1.0);
     }
   }
@@ -376,6 +388,37 @@ void settings_sheet_reload(const std::string &title, const std::string &describe
   [sheet_controller() sk_reloadWithTitle:[NSString stringWithUTF8String:title.c_str()] ?: @""];
 }
 
+void settings_sheet_rows_again(const std::string &described)
+{
+  if (g_window == nil) {
+    return;
+  }
+  SHSettingsSheetController *controller = sheet_controller();
+  g_state = "'" + std::string(controller.navigationItem.title.UTF8String ?: "") + "', confirm '" +
+            g_confirm_name + "', " + described;
+  trace("settings sheet: %s (other rows)", g_state.c_str());
+  [controller sk_askRowsAgain];
+}
+
+static UIView *first_responder_in(UIView *view)
+{
+  if (view.isFirstResponder) {
+    return view;
+  }
+  for (UIView *sub in view.subviews) {
+    if (UIView *found = first_responder_in(sub)) {
+      return found;
+    }
+  }
+  return nil;
+}
+
+bool settings_sheet_end_editing()
+{
+  UIView *field = first_responder_in([sheet_controller() sk_rowsView]);
+  return field != nil && [field resignFirstResponder];
+}
+
 bool settings_sheet_showing()
 {
   return g_window != nil;
@@ -398,7 +441,9 @@ std::string settings_sheet_dev_state()
   }
   int above = 0;
   for (UIWindow *w in g_window.windowScene.windows) {
-    if (w != g_window && !w.hidden && w.windowLevel > g_window.windowLevel) {
+    if (w != g_window && !w.hidden && w.userInteractionEnabled &&
+        w.windowLevel > g_window.windowLevel)
+    {
       above++;
     }
   }

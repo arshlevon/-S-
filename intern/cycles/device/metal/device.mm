@@ -13,6 +13,7 @@
 #endif
 
 #include "util/debug.h"
+#include "util/openimagedenoise.h" /* -=S=- (render, 12-20) */
 #include "util/set.h"
 #include "util/system.h"
 
@@ -40,6 +41,9 @@ void device_metal_exit()
 
 void device_metal_info(vector<DeviceInfo> &devices)
 {
+  /* -=S=- (render, 12-20): OpenImageDenoise's Metal device registered (iOS) before it is asked
+   * whether it supports these devices. */
+  openimagedenoise_register_metal_ios();
   auto usable_devices = MetalInfo::get_usable_devices();
   /* Devices are numbered consecutively across platforms. */
   set<string> unique_ids;

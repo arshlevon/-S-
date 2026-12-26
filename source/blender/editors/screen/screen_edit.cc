@@ -808,11 +808,17 @@ static void screen_refresh_if_needed(bContext *C, wmWindowManager *wm, wmWindow 
 
     screen_geom_vertices_scale(win, screen);
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+    ed::sharit::frame_layout_begin(win); /* -=S=- (sculpt, 12-23, UX rule 27) */
+#endif
     ED_screen_areas_iter (win, screen, area) {
       /* Set space-type and region callbacks, calls init() */
       /* Sets sub-windows for regions, adds handlers. */
       ED_area_init(C, win, area);
     }
+#ifdef WITH_APPLE_CROSSPLATFORM
+    ed::sharit::frame_layout_end(win);
+#endif
 
     /* wake up animtimer */
     if (screen->animtimer) {
@@ -1153,6 +1159,11 @@ void ED_screen_set_active_region(bContext *C, wmWindow *win, const int xy[2])
           area_iter->type->deactivate(area_iter);
         }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+        if (&region == region_prev && &region != screen->active_region) {
+          ed::sharit::frame_file_unlight(area_iter, &region); /* -=S=- (editors, 12-24) */
+        }
+#endif
         if (&region == region_prev && &region != screen->active_region) {
           wmGizmoMap *gzmap = region_prev->runtime->gizmo_map;
           if (gzmap) {

@@ -26,6 +26,9 @@
 
 #import <UIKit/UIKit.h>
 
+#import "SKMisc.h" /* -=S=- (sculpt, 12-24) SKScrollCue. */
+
+#include <algorithm>
 #include <cstdio>
 #include <functional>
 #include <string>
@@ -38,6 +41,7 @@
 
 #include "BLT_translation.hh"
 
+#include "BKE_context.hh"
 #include "BKE_node.hh"
 #include "BKE_node_runtime.hh"
 
@@ -45,6 +49,8 @@
 #include "DNA_node_types.h"
 #include "DNA_screen_types.h"
 #include "DNA_space_types.h"
+
+#include "ED_sharit_node.hh"
 
 #include "NOD_node_declaration.hh"
 
@@ -54,6 +60,8 @@
 #include "BLI_sharit_dev_switch.hh"
 #include "../sharit_editor_canvas.hh"
 #include "../sharit_internal.hh"
+#include "../sharit_door.hh"
+#include "../sharit_panel_bind.hh"
 #include "../sharit_panel_desc.hh"
 #include "sharit_node_intern.hh"
 #include "sharit_node_layout.hh"
@@ -61,6 +69,7 @@
 #import "SKNumberField.h"
 #import "SKNumberPad.h"
 #import "SKPopover.h"
+#import "SKTextField.h"
 
 #import "sharit_node_dev.hh"
 
@@ -84,9 +93,62 @@ static const CGFloat kTitleHeight = 44.0;
 }
 @end
 
+/** -=S=- (editors, 12-25, A90) A Comment node's text: the kit's box of several lines, across the
+ * inspector. On a hardware keyboard Return confirms and closes, as in Blender's text box, and
+ * Shift Return makes a new line; the on-screen keyboard's Return makes a new line. */
+@interface SHNodeCommentRow : UIView
+@property(nonatomic, readonly) SKTextBox *box;
+- (CGFloat)heightNow;
+@end
+
+@implementation SHNodeCommentRow
+
+- (instancetype)initWithFrame:(CGRect)frame
+{
+  if ((self = [super initWithFrame:frame])) {
+    _box = [[SKTextBox alloc] initWithFrame:CGRectZero];
+    _box.minimumLines = 4;
+    _box.textView.accessibilityIdentifier = @"node.comment.text";
+    [self addSubview:_box];
+  }
+  return self;
+}
+
+- (CGFloat)heightNow
+{
+  return _box.intrinsicContentSize.height + 16.0;
+}
+
+- (void)layoutSubviews
+{
+  [super layoutSubviews];
+  _box.frame = CGRectMake(
+      16.0, 4.0, MAX(self.bounds.size.width - 32.0, 0.0), _box.intrinsicContentSize.height);
+}
+
+- (NSArray<UIKeyCommand *> *)keyCommands
+{
+  UIKeyCommand *confirm = [UIKeyCommand keyCommandWithInput:@"\r"
+                                              modifierFlags:0
+                                                     action:@selector(sh_confirm:)];
+  confirm.wantsPriorityOverSystemBehavior = YES;
+  return @[ confirm ];
+}
+
+- (void)sh_confirm:(id)sender
+{
+  /* (The popover's end ends the typing, which keeps the text.) */
+  [SKPopover dismissCurrentAnimated:YES];
+}
+
+@end
+
 namespace blender::ed::sharit::node {
 
 namespace {
+
+/** The name of the part that is a #SHNodeCommentRow, not a panel description's set. */
+static const char *kCommentPart = "comment_text";
 
 struct Part {
   std::string set;
@@ -386,6 +448,10 @@ std::string generic_set_name(const bNodeTree &ntree)
 std::vector<Part> wanted_parts(bNodeTree &ntree, bNode &node)
 {
   std::vector<Part> parts;
+  const bool is_comment = node.is_type("NodeComment"_ustr);
+  if (is_comment) {
+    parts.push_back({kCommentPart});
+  }
   const std::string generic = generic_set_name(ntree);
   if (!generic.empty()) {
     Part part;
@@ -396,7 +462,10 @@ std::vector<Part> wanted_parts(bNodeTree &ntree, bNode &node)
   /* (On glass the rows sit in cards: the "Properties" set is carded, and a body's set has a
    * carded copy beside its plain one.) */
   const std::string body = body_set_name(node, -1);
-  if (body_set_described(body + "_ex")) {
+  if (is_comment) {
+    /* (Its "Properties" are the same text in a field of one line.) */
+  }
+  else if (body_set_described(body + "_ex")) {
     parts.push_back({body + "_ex"});
   }
   else if (body_set_described(body_card_set_name(node, -1))) {
@@ -430,6 +499,70 @@ std::vector<Part> wanted_parts(bNodeTree &ntree, bNode &node)
     add_layouts(decl->root_items);
   }
   return parts;
+}
+
+/** -=S=- (editors, 12-25, A90) The typed text into the comment, one undo step; nothing when it is
+ * as it was. The node is found again by name: the inspector may be closing. */
+void comment_commit(const keys::Place &place, const NodeKey &key, NSString *text)
+{
+  const std::string value = text.UTF8String ?: "";
+  door::run(door::Where::at(place), [key, value](bContext *C) {
+    SpaceNode *snode = CTX_wm_space_node(C);
+    bNodeTree *ntree = snode ? snode->edittree : nullptr;
+    bNode *node = ntree ? key.in(*ntree) : nullptr;
+    if (node == nullptr || !node->is_type("NodeComment"_ustr)) {
+      return;
+    }
+    PointerRNA ptr = RNA_pointer_create_discrete(&ntree->id, RNA_Node, node);
+    PropertyRNA *prop = RNA_struct_find_property(&ptr, "text");
+    if (prop == nullptr) {
+      return;
+    }
+    const Binding binding{ptr, prop};
+    if (get_string(binding) == value) {
+      return;
+    }
+    set_string(C, binding, value);
+    finish_edit(C, binding, -1);
+  });
+}
+
+NSString *comment_text(const bNode &node)
+{
+  const NodeComment *storage = static_cast<const NodeComment *>(node.storage);
+  return storage && storage->text ? (@(storage->text) ?: @"") : @"";
+}
+
+UIView *comment_row(const Inspector &s, const bNode &node)
+{
+  SHNodeCommentRow *row = [[SHNodeCommentRow alloc]
+      initWithFrame:CGRectMake(0.0, 0.0, kInspectorWidth, 44.0)];
+  SKTextBox *box = row.box;
+  box.accessibilityLabel = @(IFACE_("Text"));
+  box.text = comment_text(node);
+  const keys::Place place = s.place;
+  const NodeKey key = s.node;
+  __weak SKTextBox *weak_box = box;
+  [box addAction:[UIAction actionWithHandler:^(UIAction * /*action*/) {
+         if (SKTextBox *strong = weak_box) {
+           comment_commit(place, key, strong.text);
+         }
+       }]
+      forControlEvents:UIControlEventEditingDidEnd];
+  CGRect frame = row.frame;
+  frame.size.height = [row heightNow];
+  row.frame = frame;
+  return row;
+}
+
+/** The comment's text again (an undo, a script), never while it is typed in; its height. */
+float comment_row_refresh(SHNodeCommentRow *row, const bNode &node)
+{
+  NSString *text = comment_text(node);
+  if (!row.box.textView.isFirstResponder && ![row.box.text isEqualToString:text]) {
+    row.box.text = text;
+  }
+  return float([row heightNow]);
 }
 
 /** Stacks the rows under the title; the content's height. */
@@ -548,6 +681,11 @@ void refresh_pass()
     }
     s.parts = wanted;
     for (Part &part : s.parts) {
+      if (part.set == kCommentPart) {
+        part.rows = comment_row(s, *node);
+        [s.scroll addSubview:part.rows];
+        continue;
+      }
       PointerRNA root = body_root_pointer(*ntree, *node);
       if (part.is_inputs || part.is_node) {
         root = RNA_pointer_create_discrete(&ntree->id, RNA_Node, node);
@@ -568,7 +706,9 @@ void refresh_pass()
       if (part.is_inputs || part.is_node) {
         root = RNA_pointer_create_discrete(&ntree->id, RNA_Node, node);
       }
-      const float height = panel_rows_refresh((__bridge void *)part.rows, root);
+      const float height = part.set == kCommentPart ?
+                               comment_row_refresh((SHNodeCommentRow *)part.rows, *node) :
+                               panel_rows_refresh((__bridge void *)part.rows, root);
       if (!(height > 0.0f)) {
         close_now(true);
         return;
@@ -623,6 +763,7 @@ void open_pass(const keys::Place &place, const NodeKey &key)
   [s.content addSubview:s.title];
   s.scroll = [[UIScrollView alloc]
       initWithFrame:CGRectMake(0, kTitleHeight, kInspectorWidth, 44.0)];
+  [SKScrollCue attachTo:s.scroll]; /* -=S=- (sculpt, 12-24) Rules 35, 35c. */
   s.scroll.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
   s.scroll.alwaysBounceVertical = NO;
   [s.content addSubview:s.scroll];
@@ -677,16 +818,46 @@ void open_pass(const keys::Place &place, const NodeKey &key)
                                                   }];
     now.timer.tolerance = 0.05;
     install_pad_presenter();
+    const bool is_comment = std::any_of(now.parts.begin(), now.parts.end(), [](const Part &part) {
+      return part.set == kCommentPart;
+    });
+    const double presented_at = BLI_time_now_seconds();
+    const keys::Place place_now = now.place;
+    const NodeKey key_now = now.node;
     [SKPopover presentContent:content
                 preferredSize:content.bounds.size
                      fromRect:anchor.bounds
                        inView:anchor
                       options:SKPopoverOptionPreferSide
-                    onDismiss:^(SKPopoverDismissReason /*reason*/) {
-                      if (state().content == content) {
-                        close_now(false);
+                    onDismiss:^(SKPopoverDismissReason reason) {
+                      if (state().content != content) {
+                        return;
+                      }
+                      close_now(false);
+                      /* -=S=- (editors, 12-25, A90) The second touch of a double tap on a comment
+                       * already selected: the first opened this, and any touch beside a popover
+                       * closes it. Open again (the canvas' double-tap time). */
+                      if (is_comment && reason == SKPopoverDismissReasonTapOutside &&
+                          BLI_time_now_seconds() - presented_at <= 0.35)
+                      {
+                        next_turn([place_now, key_now](bContext * /*C*/) {
+                          open_pass(place_now, key_now);
+                        });
                       }
                     }];
+    /* -=S=- (editors, 12-25, A90) A comment is opened to be written: ready to type, after what
+     * is there. */
+    for (const Part &part : now.parts) {
+      if (part.set == kCommentPart) {
+        UITextView *view = ((SHNodeCommentRow *)part.rows).box.textView;
+        dispatch_async(dispatch_get_main_queue(), ^{
+          if (view.window != nil && [view becomeFirstResponder]) {
+            view.selectedRange = NSMakeRange(view.text.length, 0);
+            [view scrollRangeToVisible:view.selectedRange];
+          }
+        });
+      }
+    }
   });
 }
 
@@ -842,6 +1013,22 @@ void inspector_open(const ARegion &region, const bNodeTree &ntree, const bNode &
   const NodeKey key = NodeKey::of(ntree, node);
   next_turn([place, key](bContext * /*C*/) { open_pass(place, key); });
 }
+
+}  // namespace blender::ed::sharit::node
+
+bool blender::ed::sharit::node_comment_edit(const bContext *C,
+                                            const ARegion &region,
+                                            const bNodeTree &ntree,
+                                            const bNode &node)
+{
+  if (!node_region_native(C, &region)) {
+    return false;
+  }
+  node::inspector_open(region, ntree, node);
+  return true;
+}
+
+namespace blender::ed::sharit::node {
 
 /** The glass popover's content: a title over a text. */
 static UIView *message_content(const std::string &title, const std::string &text)

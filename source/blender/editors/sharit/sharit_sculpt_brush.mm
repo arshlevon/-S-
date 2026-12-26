@@ -28,6 +28,8 @@
 
 #import <UIKit/UIKit.h>
 
+#import "SKMisc.h" /* -=S=- (sculpt, 12-24) SKScrollCue. */
+
 #include <algorithm>
 #include <sstream>
 #include <string>
@@ -230,8 +232,8 @@ static const char *rail_sculpt_set()
   if ((self = [super initWithFrame:CGRectZero])) {
     self.accessibilityIdentifier = @"sculpt.brush";
     _scroll = [[UIScrollView alloc] initWithFrame:CGRectZero];
+    [SKScrollCue attachTo:_scroll]; /* -=S=- (sculpt, 12-24) Rules 35, 35c. */
     _scroll.alwaysBounceVertical = NO;
-    _scroll.showsVerticalScrollIndicator = YES;
     _scroll.accessibilityIdentifier = @"sculpt.brush.scroll";
     [self addSubview:_scroll];
     _none = [[SKLabel alloc] initWithFrame:CGRectZero];

@@ -1174,6 +1174,10 @@ DenoiseParams BlenderSync::get_denoise_params(blender::Scene &b_scene,
     denoising.use = get_boolean(cscene, "use_denoising");
     denoising.type = (DenoiserType)get_enum(cscene, "denoiser", DENOISER_NUM, DENOISER_NONE);
     denoising.use_gpu = get_boolean(cscene, "denoising_use_gpu");
+#ifdef WITH_APPLE_CROSSPLATFORM
+    /* -=S=- (render, 12-20): no CPU denoiser on iOS (#blender_device_info). */
+    denoising.use_gpu = true;
+#endif
     denoising.prefilter = (DenoiserPrefilter)get_enum(
         cscene, "denoising_prefilter", DENOISER_PREFILTER_NUM, DENOISER_PREFILTER_NONE);
     denoising.quality = (DenoiserQuality)get_enum(
@@ -1197,6 +1201,10 @@ DenoiseParams BlenderSync::get_denoise_params(blender::Scene &b_scene,
     denoising.type = (DenoiserType)get_enum(
         cscene, "preview_denoiser", DENOISER_NUM, DENOISER_NONE);
     denoising.use_gpu = get_boolean(cscene, "preview_denoising_use_gpu");
+#ifdef WITH_APPLE_CROSSPLATFORM
+    /* -=S=- (render, 12-20): no CPU denoiser on iOS (#blender_device_info). */
+    denoising.use_gpu = true;
+#endif
     denoising.prefilter = (DenoiserPrefilter)get_enum(
         cscene, "preview_denoising_prefilter", DENOISER_PREFILTER_NUM, DENOISER_PREFILTER_FAST);
     denoising.quality = (DenoiserQuality)get_enum(

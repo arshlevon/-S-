@@ -48,7 +48,7 @@ def test_each_pie_opens_where_it_was_last_used_and_after_a_relaunch(b):
     b.pencil_squeeze(where, phases=(0, 2))
     b.wait_gone(cls=pie.PIE)
     second = _step_to(b, where, lambda t: t != first)
-    b.tap(pie._elements(b)[0][1], settle=0.6)
+    pie._tap(b, pie._elements(b)[0][0])
     b.wait_gone(cls=pie.PIE)
     assert _reopened_title(b, where) == second, "Sculpt's pie did not open on %r" % second
 

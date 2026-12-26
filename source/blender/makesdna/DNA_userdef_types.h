@@ -838,6 +838,17 @@ enum eUserDef_InterfaceStyle_Flag : char {
    * the puck shown once for preferences that took the hidden default above (by
    * `blo_do_versions_userdef`); this marks it done, so the person's own choice stays. */
   USER_INTERFACE_STYLE_PUCK_SHOWN_SET = (1 << 3),
+  /** -=S=- (editors, 12-23, rule 25 of notes/ux-1221-toolbar): the Slim puck, the puck alone
+   * (Shift, Ctrl, Alt, the Quick Menu, its handle) with no stick, L1 or L2 over it. Zero, the
+   * default, is the Controller puck. */
+  USER_INTERFACE_STYLE_SLIM_PUCK = (1 << 4),
+  /** -=S=- (usd, 12-23, rule 33b) Touch: the Asset Browser's tiles not coloured by their catalog,
+   * by choice. Zero, the default, colours them. */
+  USER_INTERFACE_STYLE_HIDE_CATALOG_COLORS = (1 << 5),
+  /** -=S=- (sculpt, 12-24, M5): #UserDef.trackpad_scroll_direction set to Natural (iPadOS's
+   * default) once, for preferences saved by an earlier build (by `blo_do_versions_userdef`); this
+   * marks it done, so the person's own choice stays. */
+  USER_INTERFACE_STYLE_SCROLL_DIRECTION_SET = (1 << 6),
 };
 
 /** #UserDef_InterfaceStyle.work_with (-=S=- editors, 12-09; decision 44, the two ways to work):
@@ -845,7 +856,8 @@ enum eUserDef_InterfaceStyle_Flag : char {
  * the preferences (their auto-save). */
 enum eUserDef_WorkWith : char {
   /** Touch mode, the default (the user, 12-09): one finger works, as Blender's left button (it
-   * strokes, selects and moves). Two fingers pan and zoom; the puck's stick turns the view.
+   * strokes, selects and moves). Two fingers pan and zoom; three fingers and the puck's stick
+   * turn the view.
    * 0, so preferences from before the setting (the byte was padding) start in it too. */
   USER_WORK_WITH_FINGERS = 0,
   /* 1: Fingers until 12-09 (when 0 was "Automatic"); read as #USER_WORK_WITH_FINGERS
@@ -861,10 +873,42 @@ struct UserDef_InterfaceStyle {
   /** #eUserDef_InterfaceStyle_Flag. -=S=- (12-09) The arrows hidden by default, the puck shown
    * (decision 44). */
   char flag = USER_INTERFACE_STYLE_HIDE_UNDO_REDO | USER_INTERFACE_STYLE_HIDDEN_DEFAULTS_SET |
-              USER_INTERFACE_STYLE_PUCK_SHOWN_SET;
+              USER_INTERFACE_STYLE_PUCK_SHOWN_SET | USER_INTERFACE_STYLE_SCROLL_DIRECTION_SET;
   /** #eUserDef_WorkWith. */
   char work_with = USER_WORK_WITH_FINGERS;
-  char _pad0[5] = {};
+  /** -=S=- (sculpt, 12-24, rule 43) Three fingers dragged do not orbit the 3D view, by choice.
+   * Zero, the default and older preferences' padding: they do. */
+  char no_three_finger_orbit = 0;
+  /** -=S=- (render, 12-25, UX rule 49) The Pencil drawing in Touch mode does not switch to Pencil
+   * mode, by choice. Zero, the default and older preferences' padding: it does. */
+  char pencil_keeps_touch_mode = 0;
+  char _pad0[1] = {};
+  /** -=S=- (usd, 12-25, rule 50) Show Input: every touch, click and key drawn on the screen, for
+   * videos; and a soft sound for each touch and click. Zero, the default: neither. */
+  char show_input = 0;
+  char show_input_sounds = 0;
+};
+
+/** #UserDef_ModeBackground.flag */
+enum eUserDef_ModeBackground_Flag : char {
+  /** The mode shows this background in place of the theme's. */
+  USER_MODE_BACKGROUND_USE = (1 << 0),
+  /** The defaults were set (not set in preferences saved before this was there). */
+  USER_MODE_BACKGROUND_INITIALIZED = (1 << 1),
+};
+
+/** -=S=- (rule 48) A 3D viewport background of one mode, shown in place of the theme's. */
+struct UserDef_ModeBackground {
+  /** #eUserDef_ModeBackground_Flag. */
+  char flag = USER_MODE_BACKGROUND_USE | USER_MODE_BACKGROUND_INITIALIZED;
+  /** #eBackgroundGradientTypes, radial. */
+  char type = 2;
+  char _pad0[2] = {};
+  /** The colors (sRGB, as the theme's): the only one, the top or the center. */
+  float color[3] = {0.15f, 0.15f, 0.15f};
+  /** The bottom or the edge. */
+  float gradient[3] = {0.05f, 0.05f, 0.05f};
+  char _pad1[4] = {};
 };
 
 /** Game controller navigation of the 3D viewport (iOS). */
@@ -1064,8 +1108,9 @@ struct UserDef {
   /**
    * Workaround for WAYLAND (at time of writing compositors don't support this info).
    * TODO: Remove this once this API is better supported by Wayland compositors, see #107676.
+   * -=S=- (sculpt, 12-24): iPadOS doesn't say it to apps either; Natural is its default.
    */
-  eUserpref_TrackpadScrollDir trackpad_scroll_direction = {};
+  eUserpref_TrackpadScrollDir trackpad_scroll_direction = USER_TRACKPAD_SCROLL_DIR_NATURAL;
   /**  length. */
   char tempdir[/*FILE_MAXDIR*/ 768] = "";
   char fontdir[/*FILE_MAXDIR*/ 768] = "//";
@@ -1418,6 +1463,8 @@ struct UserDef {
   struct XrNavigation xr_navigation;
   struct GamepadNavigation gamepad_navigation;
   struct UserDef_InterfaceStyle interface_style;
+  /** -=S=- Sculpt Mode's own viewport background. */
+  struct UserDef_ModeBackground sculpt_background;
 
   /** The UI for the user preferences. */
   UserDef_SpaceData space_data;

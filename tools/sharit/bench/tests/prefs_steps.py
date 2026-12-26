@@ -6,17 +6,58 @@
 Preferences is a native sheet, `sharit_preferences.mm`; a section not native yet opens Blender's
 own Preferences at that section)."""
 
+import os
 import time
+
+import bench
 
 SIDEBAR = "prefs.sidebar"
 DETAIL = "prefs.detail"
+
+# -=S=- (usd, 12-22, the master's word) The sheet refused for a scene in the background (its Mac
+# window out of sight: covered, another desktop), as the app says it (`preferences_sheet_show`,
+# `sharit_preferences.mm`). The Mac, not SHARiT: a void. The runner asks whether the app is in
+# the background only after the test ends, and a test that starts the app again in its
+# `finally` (core's paused-view test) was then asked a new app, in front: it read as a FAIL.
+REFUSED_IN_BACKGROUND = b"the native sheet refused: the scene is in the background"
+
+
+def trace_mark(b):
+    """Where the app's trace ends now (#refused_since reads from there)."""
+    try:
+        return os.path.getsize(os.path.join(b.run, "sharit_trace.log"))
+    except OSError:
+        return 0
+
+
+def refused_since(b, mark):
+    """Whether the app refused the sheet for a scene in the background since `mark`."""
+    try:
+        with open(os.path.join(b.run, "sharit_trace.log"), "rb") as f:
+            f.seek(mark)
+            return REFUSED_IN_BACKGROUND in f.read()
+    except OSError:
+        return False
+
+
+def void_if_background(b, what, mark=None, ask=True):
+    """A BenchError (the runner's BENCH, a void) when the sheet was refused for a scene in the
+    background since `mark`, or (`ask`) when the app is in the background now."""
+    if (mark is not None and refused_since(b, mark)) or (ask and b.in_background()):
+        raise bench.BenchError("%s: the app's scene was in the background (its window out of "
+                               "sight): void, run it again" % what)
 
 
 def open_native(b):
     """The Preferences button: the native sheet, its sidebar shown and the sheet come to rest
     (UIKit takes no touch while a sheet is still presenting)."""
+    mark = trace_mark(b)
     b.tap(b.one(text="Preferences", cls="SKButton"))
-    b.wait_for(ident=SIDEBAR, timeout=8.0)
+    try:
+        b.wait_for(ident=SIDEBAR, timeout=8.0)
+    except AssertionError:
+        void_if_background(b, "the Preferences sheet did not open", mark)
+        raise
     b.wait_still(b.one(ident=SIDEBAR))
     time.sleep(0.4)
 
@@ -54,10 +95,12 @@ def show_section(b, name):
     b.tap(section_cell(b, name), settle=0.8)
 
 
-def sheet_back_closed(b, timeout=6.0):
+def sheet_back_closed(b, timeout=6.0, mark=None):
     """The native sheet that comes back when Blender's window, opened from it, closed (-=S=-
     12-07, the fallback fix): closed too, as a person closes it. (It comes a moment after the
-    window goes: the app looks four times a second, then presents it.)"""
+    window goes: the app looks four times a second, then presents it.) `mark`: the trace's end
+    before Blender's window closed; a sheet refused for a background scene since then is a void
+    (the next open would be refused too)."""
     end = time.time() + timeout
     closed = False
     while time.time() < end:
@@ -70,15 +113,19 @@ def sheet_back_closed(b, timeout=6.0):
             if not b.find(ident=SIDEBAR):
                 return True
         time.sleep(0.2)
+    if not closed and mark is not None:
+        void_if_background(b, "the Preferences sheet did not come back", mark, ask=False)
     return closed
 
 
 def close_blender(b):
     """Blender's own Preferences (opened from the sheet) closed by its Done; then the sheet that
     comes back, closed too."""
-    b.tap(b.wait_for(text="Done", cls="UIButton"))
+    done = b.wait_for(text="Done", cls="UIButton")
+    mark = trace_mark(b)
+    b.tap(done)
     b.wait_gone(text="Done", cls="UIButton")
-    sheet_back_closed(b)
+    sheet_back_closed(b, mark=mark)
     restore_developer_ui(b)
 
 

@@ -594,7 +594,7 @@ static ui::Block *wm_block_about_create(bContext *C, ARegion *region, void * /*a
                                         0,
                                         style);
 
-/* -=S=-: the S mark in its own orange is the heading (it replaces Blender's logo, a Blender
+/* -=S=-: the S mark in its own red is the heading (it replaces Blender's logo, a Blender
  * Foundation trademark, and the name's text line below it). */
 #ifndef WITH_HEADLESS
   constexpr bool show_color = true;

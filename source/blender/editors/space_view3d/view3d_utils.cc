@@ -71,7 +71,10 @@ namespace blender {
 /** \name View Data Access Utilities
  * \{ */
 
-void ED_view3d_background_color_get(const Scene *scene, const View3D *v3d, float r_color[3])
+void ED_view3d_background_color_get(const Scene *scene,
+                                    const View3D *v3d,
+                                    const int object_mode,
+                                    float r_color[3])
 {
   if (v3d->shading.background_type == V3D_SHADING_BACKGROUND_WORLD) {
     if (scene->world) {
@@ -84,11 +87,17 @@ void ED_view3d_background_color_get(const Scene *scene, const View3D *v3d, float
     return;
   }
 
+  const View3DBackground background = ED_view3d_background_get(scene, v3d, object_mode);
+  if (background.from_mode) {
+    copy_v3_v3(r_color, background.color);
+    return;
+  }
   ui::theme::get_color_3fv(TH_BACK, r_color);
 }
 
 void ED_view3d_text_colors_get(const Scene *scene,
                                const View3D *v3d,
+                               const int object_mode,
                                float r_text_color[4],
                                float r_shadow_color[4])
 {
@@ -101,7 +110,7 @@ void ED_view3d_text_colors_get(const Scene *scene,
   ui::theme::get_color_3fv(TH_TEXT_HI, r_text_color);
   float text_lightness = srgb_to_grayscale(r_text_color);
   float bg_color[3];
-  ED_view3d_background_color_get(scene, v3d, bg_color);
+  ED_view3d_background_color_get(scene, v3d, object_mode, bg_color);
   const float distance = len_v3v3(r_text_color, bg_color);
   if (distance < 0.5f) {
     if (text_lightness > 0.5f) {

@@ -69,6 +69,9 @@ const EnumPropertyItem rna_enum_region_panel_category_items[] = {
 #  include "ED_info.hh"
 #  include "ED_node.hh"
 #  include "ED_screen.hh"
+#  ifdef WITH_APPLE_CROSSPLATFORM
+#    include "ED_sharit_frame.hh" /* -=S=- (editors, 12-24, A78) frame_drawer_tabs_keep. */
+#  endif
 
 #  include "UI_view2d.hh"
 
@@ -153,6 +156,9 @@ static void rna_Area_type_set(PointerRNA *ptr, int value)
     return;
   }
 
+#  ifdef WITH_APPLE_CROSSPLATFORM
+  ed::sharit::frame_drawer_tabs_keep(area); /* -=S=- (editors, 12-24, A78) Before it changes. */
+#  endif
   area->butspacetype = value;
 }
 

@@ -37,6 +37,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, nullable, copy) NSString *shortcut;
 /** Preview image (images, brushes, materials). */
 @property(nonatomic, nullable, strong) UIImage *image;
+/** -=S=- (editors, 12-23) A title alone, the label no wider than it (an icon's name). */
+@property(nonatomic) BOOL fitsTitle;
 /** Shown in red ("Disabled: object is linked"). */
 @property(nonatomic, nullable, copy) NSString *disabledReason;
 
@@ -54,6 +56,26 @@ typedef SKTooltipContent *_Nullable (^SKTooltipProvider)(void);
 /** Shows `content` for `view` now (below it, or above when there is no room). */
 + (void)showContent:(SKTooltipContent *)content forView:(UIView *)view;
 + (void)hideAnimated:(BOOL)animated;
+
+/** -=S=- (editors, 12-23, 1.06 M8) A mouse's or trackpad's pointer resting on a control of
+ * `window` that has a `tooltip` (`SKControl`) shows it: its name, and the text below. One watcher
+ * a window, made at the first call (each control asks as it comes into a window). Never for the
+ * Pencil's hover or a finger; gone at a press, a scroll or a move off the control. */
++ (void)watchWindow:(UIWindow *)window;
+/** Whether resting shows tooltips (Blender's Preferences > Interface > User Tooltips). YES by
+ * default; NO also hides the one that shows. */
+@property(class, nonatomic) BOOL enabled;
+/** What the watcher does with the pointer at `point` of `window`, the bench's way in too (it can't
+ * make UIKit's hover): `type` the touch's type, `height` the hover's `zOffset` (above 0: a Pencil
+ * over the screen). */
++ (void)pointerAt:(CGPoint)point
+         inWindow:(UIWindow *)window
+             type:(UITouchType)type
+           height:(CGFloat)height;
+/** The pointer pressed, scrolled or left: no tooltip, and none until it moves again. */
++ (void)pointerGone;
+/** Development: the shown tooltip's lines ("" for none). */
++ (NSString *)shownTextForCheck;
 
 /** Seconds of rest before a tooltip shows (Blender's default 0.5). */
 @property(class, nonatomic) NSTimeInterval delay;

@@ -762,6 +762,9 @@ static const EnumPropertyItem spreadsheet_table_id_type_items[] = {
 #  include "ED_render.hh"
 #  include "ED_screen.hh"
 #  include "ED_sequencer.hh"
+#  ifdef WITH_APPLE_CROSSPLATFORM
+#    include "ED_sharit_frame.hh" /* -=S=- (editors, 12-25, A83) frame_drawer_tabs_keep. */
+#  endif
 #  include "ED_spreadsheet.hh"
 #  include "ED_text.hh"
 #  include "ED_transform.hh"
@@ -2891,6 +2894,16 @@ static void rna_SequenceEditor_clamp_view_set(PointerRNA *ptr, bool value)
       region->v2d.align |= V2D_ALIGN_NO_NEG_Y;
     }
   }
+}
+
+/* -=S=- (editors, 12-25, A83) As without it, but the drawer's tabs are kept first: the view names
+ * the Sequencer's tab, and no tab may go or come by it (Ctrl Tab, the View menu). */
+static void rna_Sequencer_view_type_set(PointerRNA *ptr, int value)
+{
+#  ifdef WITH_APPLE_CROSSPLATFORM
+  ed::sharit::frame_drawer_tabs_keep(rna_area_from_space(ptr));
+#  endif
+  static_cast<SpaceSeq *>(ptr->data)->view = eSpaceSeq_Displays(value);
 }
 
 static void rna_Sequencer_view_type_update(Main * /*bmain*/, Scene * /*scene*/, PointerRNA *ptr)
@@ -7138,6 +7151,7 @@ static void rna_def_space_sequencer(BlenderRNA *brna)
   /* view type, fairly important */
   prop = RNA_def_property(srna, "view_type", PROP_ENUM, PROP_NONE);
   RNA_def_property_enum_sdna(prop, nullptr, "view");
+  RNA_def_property_enum_funcs(prop, nullptr, "rna_Sequencer_view_type_set", nullptr); /* A83 */
   RNA_def_property_enum_items(prop, rna_enum_space_sequencer_view_type_items);
   RNA_def_property_ui_text(
       prop, "View Type", "Type of the Sequencer view (sequencer, preview or both)");

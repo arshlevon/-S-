@@ -215,6 +215,8 @@ static void play_pick_haptic(UIView *source)
   __weak SKMenuPopover *_submenu;
   __weak SKMenuPopover *_owner;
   SKEnumItem *_owner_item;
+  /* -=S=- (interface, 12-25, A92) The keys are run by the menu's owner (Blender's own handler). */
+  BOOL _owner_has_keys;
 }
 
 - (instancetype)initWithItems:(NSArray<SKEnumItem *> *)items title:(NSString *)title
@@ -310,6 +312,73 @@ static void play_pick_haptic(UIView *source)
 
 + (instancetype)presentItems:(NSArray<SKEnumItem *> *)items
                        title:(NSString *)title
+                     atPoint:(CGPoint)point
+                      inView:(UIView *)view
+                     litItem:(SKEnumItem *)lit
+                  belowTitle:(BOOL)below_title
+                     handler:(SKMenuHandler)handler
+{
+  SKMenuPopover *menu = [[SKMenuPopover alloc] initWithItems:items title:title];
+  menu.handler = handler;
+  menu->_owner_has_keys = YES;
+  menu.searchable = NO;
+  menu.traitOverrides.preferredContentSizeCategory =
+      view.traitCollection.preferredContentSizeCategory;
+  [menu sk_setDensity:[SKTheme densityForTraits:view.traitCollection]];
+  [menu sk_setScale:[SKTheme scaleForTraits:view.traitCollection]];
+  const CGSize size = [menu preferredSize];
+  menu.frame = CGRectMake(0.0, 0.0, size.width, size.height);
+  [menu layoutIfNeeded];
+  /* Blender's place: at four fifths of the row's width, so the pointer is not over its name. */
+  CGPoint at = CGPointMake(size.width * 0.8, 8.0);
+  const CGRect row = lit ? [menu rectForItem:lit inView:menu] : CGRectNull;
+  if (!CGRectIsNull(row)) {
+    at.y = below_title ? MAX(CGRectGetMinY(row) - 4.0, 4.0) : CGRectGetMidY(row);
+  }
+  __weak SKMenuPopover *weak_menu = menu;
+  [SKPopover presentContent:menu
+              preferredSize:size
+               contentPoint:at
+                    atPoint:point
+                     inView:view
+                  onDismiss:^(SKPopoverDismissReason reason) {
+                    SKMenuPopover *m = weak_menu;
+                    if (m && !m->_picked && m.onCancel) {
+                      m.onCancel();
+                    }
+                  }];
+  [menu lightItem:lit];
+  return menu;
+}
+
+- (void)lightItem:(SKEnumItem *)item
+{
+  NSInteger index = -1;
+  for (NSUInteger i = 0; item != nil && i < _list.rows.count; i++) {
+    if (_list.rows[i].payload == item) {
+      index = (NSInteger)i;
+    }
+  }
+  [_list holdHighlight:index];
+}
+
+- (void)submenuOpenedForItem:(SKEnumItem *)item
+{
+  _open_item = item;
+  for (NSUInteger i = 0; i < _list.rows.count; i++) {
+    if (_list.rows[i].payload == item) {
+      _list.openIndex = (NSInteger)i;
+    }
+  }
+}
+
+- (BOOL)hoverPointInWindow:(CGPoint *)r_point
+{
+  return [_list hoverPointInWindow:r_point];
+}
+
++ (instancetype)presentItems:(NSArray<SKEnumItem *> *)items
+                       title:(NSString *)title
                 asSubmenuOf:(SKMenuPopover *)owner
                         item:(SKEnumItem *)item
                      handler:(SKMenuHandler)handler
@@ -318,6 +387,10 @@ static void play_pick_haptic(UIView *source)
   menu.handler = handler;
   menu->_owner = owner;
   menu->_owner_item = item;
+  if (owner->_owner_has_keys) { /* (-=S=- interface, 12-25, A92) */
+    menu->_owner_has_keys = YES;
+    menu.searchable = NO;
+  }
   menu.traitOverrides.preferredContentSizeCategory =
       owner.traitCollection.preferredContentSizeCategory;
   [menu sk_setDensity:[SKTheme densityForTraits:owner.traitCollection]];
@@ -519,6 +592,7 @@ static void play_pick_haptic(UIView *source)
     row.detail = item.shortcut;
   }
   row.payload = item;
+  row.underlinedLetter = item.accessKey;
   return row;
 }
 

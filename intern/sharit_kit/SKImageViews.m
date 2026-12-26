@@ -457,6 +457,13 @@
                                     _markerDisabled ? @", disabled" : @""];
 }
 
+/* -=S=- (usd, 12-24, A47) The pointer's effect: none, the pointer works on what is
+ * drawn here (#SKControl.sk_pointerEffect). */
+- (SKPointerEffect)sk_pointerEffect
+{
+  return SKPointerEffectNone;
+}
+
 @end
 
 /* -------------------------------------------------------------------- */
@@ -747,6 +754,11 @@
                      previewForLiftingItem:(UIDragItem *)item
                                    session:(id<UIDragSession>)session
 {
+  /* -=S=- (interface, 12-22) UIKit raises on a preview of a view in no window
+   * (UITargetedPreview.m:47), which ends the app: no lift preview then. */
+  if (self.window == nil) {
+    return nil;
+  }
   UIDragPreviewParameters *params = [[UIDragPreviewParameters alloc] init];
   params.visiblePath = [UIBezierPath bezierPathWithRoundedRect:[self thumbRect]
                                                   cornerRadius:SKTheme.fieldCornerRadius];
@@ -790,6 +802,12 @@
   return @[ [[UIAccessibilityLocationDescriptor alloc]
       initWithName:[NSString stringWithFormat:@"Drag %@", _title ?: @"item"]
               view:self] ];
+}
+
+/* -=S=- (usd, 12-24, A47) The pointer's effect (#SKControl.sk_pointerEffect). */
+- (SKPointerEffect)sk_pointerEffect
+{
+  return SKPointerEffectHover;
 }
 
 @end

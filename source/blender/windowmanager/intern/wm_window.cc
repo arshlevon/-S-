@@ -81,6 +81,7 @@
 #include "wm_draw.hh"
 #include "wm_event_system.hh"
 #include "wm_files.hh"
+#include "wm_ios_hand.hh"
 #include "wm_window.hh"
 #include "wm_window_private.hh"
 #ifdef WITH_XR_OPENXR
@@ -92,6 +93,7 @@
 #include "ED_render.hh"
 #include "ED_scene.hh"
 #include "ED_screen.hh"
+#include "ED_view3d.hh"
 
 #include "IMB_imbuf.hh"
 #include "IMB_imbuf_types.hh"
@@ -2511,6 +2513,16 @@ static eWM_IOSRegionKind wm_ios_touch_region_kind(GHOST_IWindow *ghost_window,
   if (region == nullptr) {
     return WM_IOS_REGION_OTHER;
   }
+  /* -=S=- (sculpt, 12-23, A36) The Asset Browser's grid in Touch, its assets included (each is a
+   * button of Blender's, which the test below takes for a control to drag). */
+  if (U.interface_style.style == USER_INTERFACE_STYLE_TOUCH && area->spacetype == SPACE_FILE &&
+      region->regiontype == RGN_TYPE_WINDOW)
+  {
+    const SpaceFile *sfile = area->spacedata.first_as<SpaceFile>();
+    if (sfile && sfile->browse_mode == FILE_BROWSE_MODE_ASSETS) {
+      return WM_IOS_REGION_ASSET_GRID;
+    }
+  }
   /* Classic: empty space of a scrollable list or panel region (not a 3D View or Image
    * editor's main region, which fingers navigate), where a flick keeps scrolling. */
   eWM_IOSRegionKind scroll_kind = WM_IOS_REGION_OTHER;
@@ -2569,6 +2581,28 @@ static eWM_IOSRegionKind wm_ios_touch_region_kind(GHOST_IWindow *ghost_window,
   return scroll_kind;
 }
 
+/** -=S=- (sculpt, 12-24, rule 43) Whether a GHOST position is over a 3D view that looks through its
+ * camera and is not locked to it (`view3d.rotate` leaves such a view). */
+static bool wm_ios_in_camera_view(GHOST_IWindow *ghost_window, int32_t x, int32_t y)
+{
+  wmWindow *win = ghost_window ? static_cast<wmWindow *>(ghost_window->getUserData()) : nullptr;
+  bScreen *screen = win ? WM_window_get_active_screen(win) : nullptr;
+  if (screen == nullptr) {
+    return false;
+  }
+  int xy[2] = {x, y};
+  wm_cursor_position_from_ghost_screen_coords(win, &xy[0], &xy[1]);
+  ScrArea *area = BKE_screen_find_area_xy(screen, SPACE_VIEW3D, xy);
+  const ARegion *region = area ? ED_area_find_region_xy_visual(area, RGN_TYPE_WINDOW, xy) :
+                                 nullptr;
+  if (region == nullptr || region->regiondata == nullptr) {
+    return false;
+  }
+  const RegionView3D *rv3d = static_cast<const RegionView3D *>(region->regiondata);
+  return rv3d->persp == RV3D_CAMOB &&
+         !ED_view3d_camera_lock_check(area->spacedata.first_as<View3D>(), rv3d);
+}
+
 /** The same answer as #GHOST_TTouchRegionFlags (SHARiT's self-tests still ask for these). */
 static int wm_ghost_touch_region_flags(GHOST_IWindow *ghost_window, int32_t x, int32_t y)
 {
@@ -2587,6 +2621,7 @@ static int wm_ghost_touch_region_flags(GHOST_IWindow *ghost_window, int32_t x, i
     case WM_IOS_REGION_IMAGE_VIEW:
       return GHOST_kTouchRegionNavigate2D;
     case WM_IOS_REGION_LIST:
+    case WM_IOS_REGION_ASSET_GRID:
       return GHOST_kTouchRegionScroll;
     case WM_IOS_REGION_VIEW3D_NAVIGATE: /* A finger does what a click does there. */
       break;
@@ -2601,15 +2636,19 @@ static int wm_ghost_touch_region_flags(GHOST_IWindow *ghost_window, int32_t x, i
 extern "C" bool GHOST_iosPieSystemActive();
 extern "C" bool GHOST_iosPencilSettingIgnored(int gesture);
 extern "C" bool GHOST_iosSqueezeButtonHeld();
+/* What was used last: 1 a finger (GHOST_WindowIOS.mm; rule 47). */
+extern "C" int GHOST_iosLastInput();
 extern "C" void GHOST_iosFingerAnswerFingersWork(bool on);
 extern "C" void GHOST_iosPencilModeSet(bool on);
+extern "C" void GHOST_iosHandModeFnSet(int (*fn)(bool pencil_lands));
 
 /**
  * -=S=- (editors, 12-09; decision 44): one finger works, as Blender's left button on content,
  * rather than turning the view: Preferences > Input > Work with. Asked once for each gesture,
  * when it begins (a gesture under way keeps its answer). The Touch interface only: Desktop keeps
  * its rows (the plan's D), and the -=S=- style is outside phase B. Touch mode is the default
- * (the user, 12-09); only the person's choice changes it, never a Pencil seen (no detection).
+ * (the user, 12-09). The person's choice changes it, and the Pencil drawing on content (the user,
+ * 12-25, UX rule 49: `wm_ios_hand.cc`).
  */
 static bool wm_ios_fingers_work()
 {
@@ -2683,6 +2722,25 @@ static int wm_ghost_ios_input_action(GHOST_IWindow *ghost_window,
                                      const int gesture,
                                      const bool native_style)
 {
+  /* -=S=- (sculpt, 12-24, rule 43) Turned off in Preferences > Input: nothing. */
+  if (gesture == GHOST_kIOSGestureThreeFingerDrag && U.interface_style.no_three_finger_orbit) {
+    return GHOST_kIOSInputNone;
+  }
+  /* In a camera's view: nothing, or a third finger would turn a flat page in space (2D Animation,
+   * Storyboarding). With Lock Camera to View on, the camera turns, as by Blender's own orbit. */
+  if (gesture == GHOST_kIOSGestureThreeFingerDrag && wm_ios_in_camera_view(ghost_window, x, y)) {
+    return GHOST_kIOSInputNone;
+  }
+  /* -=S=- (sculpt, 12-25, rule 47) A finger that lay on the glass before a key or a mouse began the
+   * running tool does nothing to it: its hold was the right click that cancels, its lift the click
+   * that confirms. (One that lands during the tool is the last input, and brings the bar; not in
+   * Pencil mode, where it is the hand that rests.) */
+  if (pointer == GHOST_kIOSPointerFinger &&
+      (GHOST_iosLastInput() != 1 || !wm_ios_fingers_work()) &&
+      ed::sharit::running_tool::blenders_way())
+  {
+    return GHOST_kIOSInputNone;
+  }
   eWM_IOSInputState state = WM_IOS_INPUT_IDLE;
   eWM_IOSRegionKind kind = WM_IOS_REGION_OTHER;
   /* A tool that runs is asked about first, for the Pencil too (never under a popup of
@@ -2754,7 +2812,26 @@ static int wm_ghost_ios_input_action(GHOST_IWindow *ghost_window,
     GHOST_iosFingerAnswerFingersWork(fingers_row);
     GHOST_iosPencilModeSet(pencil_mode);
   }
+  /* -=S=- (render, 12-25, UX rule 49) A hand that lands under the hovering Pencil. */
+  if (fingers_row && WM_ios_hand_begins_nothing()) {
+    return GHOST_kIOSInputNone;
+  }
   return action;
+}
+
+/** -=S=- (render, 12-25, UX rule 49) A place a hand can mark (`GHOST_HandIOS.h`): the 3D view or an
+ * Image Editor that Blender draws. (The native canvases answer for themselves.) */
+static bool wm_ghost_ios_content(GHOST_IWindow *ghost_window, const int32_t x, const int32_t y)
+{
+  eWM_IOSInputState state = WM_IOS_INPUT_IDLE;
+  const eWM_IOSRegionKind kind = wm_ios_touch_region_kind(ghost_window, x, y, &state);
+  return state != WM_IOS_INPUT_POPUP &&
+         ELEM(kind,
+              WM_IOS_REGION_VIEW3D_OBJECT,
+              WM_IOS_REGION_VIEW3D_SELECT,
+              WM_IOS_REGION_VIEW3D_PAINT,
+              WM_IOS_REGION_IMAGE_UV,
+              WM_IOS_REGION_IMAGE_VIEW);
 }
 
 /** Where Blender's cursor is, for a drag that moves it by its own travel. */
@@ -2803,6 +2880,8 @@ void wm_ghost_init(bContext *C)
   GHOST_ISystem::setTouchRegionFlagsCallback(wm_ghost_touch_region_flags);
   GHOST_ISystem::setIOSInputActionCallback(wm_ghost_ios_input_action);
   GHOST_ISystem::setIOSCursorCallback(wm_ghost_ios_cursor);
+  GHOST_ISystem::setIOSContentCallback(wm_ghost_ios_content);
+  GHOST_iosHandModeFnSet(wm_ios_hand_mode);
 #endif
 
   GHOST_Debug debug = {0};

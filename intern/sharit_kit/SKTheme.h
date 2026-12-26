@@ -79,22 +79,20 @@ typedef NS_OPTIONS(NSUInteger, SKPropertyState) {
 @property(class, nonatomic, readonly) UIColor *fieldFillActive;
 /** The accent as a colour of its own (a lit toggle's icon, a check, a link, a caret): on the dark
  * interface the lit menu row's yellow (#menuHighlightContent; the user, 12-09); over a light
- * canvas (#lightCanvas) the S mark's orange (12-08). Fills use #accentFill, tints #highlight.
+ * canvas (#lightCanvas) an orange (12-08). Fills use #accentFill, tints #highlight.
  * A dynamic colour: a view holding it follows the state. */
 @property(class, nonatomic, readonly) UIColor *accent;
 /** The accent as a solid fill (the tool in use, a lit button's glass, a slider's bar, a switch's
  * track, the selected tab): #accent, and over a light canvas the orange quieted to 80 % over the
  * dark glass (#C45E11; the user's pick, 12-08). */
 /** -=S=- (12-09) The accent's hue for tints and translucent fills (a glass's tint, a row's
- * faint ground): the blue on the dark interface, the S mark's orange over a light canvas. Use it
+ * faint ground): the blue on the dark interface, an orange over a light canvas. Use it
  * with an alpha; #accent itself is the yellow on the dark interface. */
 @property(class, nonatomic, readonly) UIColor *highlight;
 @property(class, nonatomic, readonly) UIColor *accentFill;
 /** Content (a label, an icon) on #accentFill: white on the blue; black on the orange (5.0:1;
  * white on it is 3.6:1, under the 4.5:1 a label needs). */
 @property(class, nonatomic, readonly) UIColor *accentContent;
-/** The S mark's orange (`sharit_mark.svg`, #EE6E0E). */
-@property(class, nonatomic, readonly) UIColor *markOrange;
 /** -=S=- (12-08): the canvas behind the controls is light. The glass is then pinned dark
  * ("obsidian": its own tint and a dark style, still Liquid Glass) and #accent is the orange.
  * Set from Blender's side (`sharit_touch_layout.mm`, what the main editor draws). */
@@ -102,6 +100,10 @@ typedef NS_OPTIONS(NSUInteger, SKPropertyState) {
 + (void)setLightCanvas:(BOOL)light;
 /** The glass's tint when none is given, over a light canvas (nil otherwise: the system's). */
 @property(class, nonatomic, readonly, nullable) UIColor *obsidianTint;
+/** -=S=- (editors, 12-24, rule 40; sculpt, rule 44: the user, "The blue that's used in the Blender
+ * interface ... that we use for the toolbar on the left") The light at a scroll view's edge with
+ * more beyond it. */
+@property(class, nonatomic, readonly) UIColor *scrollLight;
 /** The label and the arrow of a menu's highlighted row, on glass tinted with #accent: the
  * yellow-orange of Blender's toolbar icons, as the selected tool shows it on the same blue. */
 @property(class, nonatomic, readonly) UIColor *menuHighlightContent;
@@ -185,6 +187,11 @@ typedef NS_OPTIONS(NSUInteger, SKPropertyState) {
 /** Spring used for expand, collapse and slide-in (0.35 s, no bounce; a cross-fade under Reduce
  * Motion is the caller's job via #reduceMotion). */
 + (void)animate:(void (^)(void))animations completion:(nullable void (^)(BOOL finished))completion;
+/** -=S=- (interface, 12-23, A8; the user: "I want them all to be pretty snappy") The same spring
+ * in 0.12 s, for what a tap brings up: a popover, a menu, a submenu, the puck's keys. The
+ * cross-fade under Reduce Motion is as quick. */
++ (void)animateArrival:(void (^)(void))animations
+            completion:(nullable void (^)(BOOL finished))completion;
 
 @end
 

@@ -31,6 +31,10 @@
 #include "RNA_access.hh"
 
 #include "WM_api.hh"
+#include "WM_ios_input_table.hh"
+#include "WM_types.hh"
+#include "wm_event_system.hh"
+#include "wm_event_types.hh"
 
 #include "sharit_door.hh"
 #include "sharit_internal.hh"
@@ -581,13 +585,118 @@ static void settings_fill(bContext *C, PointerRNA &ptr, const OpSettings &settin
   }
 }
 
+/** A tool in the middle of changing data in \a win: a stroke, a transform, Bevel, Knife. Not what
+ * only watches or navigates, not a file browser that waits, not an add-on's own operator, which
+ * may run all day and lets events through. One of Blender's eyedroppers, which waits for its pick
+ * and changes nothing until then, only when \a picks_too. */
+static bool changing_tool_runs(const wmWindow *win, const bool picks_too)
+{
+  for (const wmEventHandler &handler_base : win->runtime->modalhandlers) {
+    if (handler_base.type != WM_HANDLER_TYPE_OP) {
+      continue;
+    }
+    const wmEventHandler_Op &handler = reinterpret_cast<const wmEventHandler_Op &>(handler_base);
+    const wmOperator *op = handler.op;
+    if (op == nullptr || op->type == nullptr || handler.is_fileselect ||
+        op->type->rna_ext.srna != nullptr ||
+        (!picks_too && STRPREFIX(op->type->idname, "UI_OT_eyedropper_")))
+    {
+      continue;
+    }
+    /* (A macro, Extrude and Move, blocks by the part that runs.) */
+    const int flag = op->type->flag | (op->opm ? op->opm->type->flag : 0);
+    if ((flag & OPTYPE_UNDO) && (flag & OPTYPE_BLOCKING)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** What takes the data away under a tool that runs, or changes it: an operator with an undo step,
+ * one that loads a file, and the searches that run any. Not the view's, a selection of a tool, or
+ * a setting. */
+static bool changes_data(const wmOperatorType *ot)
+{
+  for (const char *name : {"WM_OT_open_mainfile",
+                           "WM_OT_read_homefile",
+                           "WM_OT_read_factory_settings",
+                           "WM_OT_recover_last_session",
+                           "WM_OT_recover_auto_save",
+                           "WM_OT_revert_mainfile",
+                           /* (Whatever is picked there runs in Blender's own search.) */
+                           "WM_OT_search_menu",
+                           "WM_OT_search_operator",
+                           /* (No undo step of their own: they run or adjust the last operator, or
+                            * change the mode or the editor.) */
+                           "SCREEN_OT_repeat_last",
+                           "SCREEN_OT_repeat_history",
+                           "SCREEN_OT_redo_last",
+                           "OBJECT_OT_mode_set",
+                           "OBJECT_OT_mode_set_with_submode",
+                           "SCREEN_OT_screen_full_area",
+                           "SCREEN_OT_space_type_set_or_cycle"})
+  {
+    if (STREQ(ot->idname, name)) {
+      return true;
+    }
+  }
+  /* (`wm.context_set_enum` and its kin have an undo step too: a plain setting.) */
+  return (ot->flag & OPTYPE_UNDO) && !STRPREFIX(ot->idname, "WM_OT_context_");
+}
+
+bool tool_is_changing_data(const bContext *C, const bool picks_too)
+{
+  const wmWindowManager *wm = CTX_wm_manager(C);
+  if (wm == nullptr) {
+    return false;
+  }
+  for (const wmWindow &win : wm->windows) {
+    if (changing_tool_runs(&win, picks_too)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool held_by_a_tool(bContext *C, const wmOperatorType *ot)
+{
+  if (ot == nullptr) {
+    return false;
+  }
+  const bool undo = STREQ(ot->idname, "ED_OT_undo");
+  if (!undo && !STREQ(ot->idname, "ED_OT_redo") && !STREQ(ot->idname, "ED_OT_undo_history") &&
+      !changes_data(ot))
+  {
+    return false;
+  }
+  /* (An eyedropper points at the data of its field, so it counts too; but a person may put the
+   * editor to pick in full screen.) */
+  if (!tool_is_changing_data(C, !STRPREFIX(ot->idname, "SCREEN_OT_s"))) {
+    return false;
+  }
+  trace("door: %s not run: a tool is changing data", ot->idname);
+  if (undo) {
+    /* (On the next tick: a menu this was picked in has gone by then, and does not take the
+     * key.) */
+    run(Where::window(), [](bContext *C) {
+      for (wmWindow &win : CTX_wm_manager(C)->windows) {
+        if (changing_tool_runs(&win, true)) {
+          WM_ios_input_send_key(&win, EVT_ESCKEY, true, 0);
+          WM_ios_input_send_key(&win, EVT_ESCKEY, false, 0);
+        }
+      }
+    });
+  }
+  return true;
+}
+
 wmOperatorStatus operator_call(bContext *C,
                                wmOperatorType *ot,
                                const wm::OpCallContext context,
                                const FunctionRef<void(PointerRNA &)> fill)
 {
   BLI_assert(inside());
-  if (ot == nullptr) {
+  if (ot == nullptr || held_by_a_tool(C, ot)) {
     return OPERATOR_CANCELLED;
   }
   PointerRNA ptr = WM_operator_properties_create_ptr(ot);

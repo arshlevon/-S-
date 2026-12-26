@@ -233,6 +233,22 @@ wmOperatorStatus operator_call(bContext *C,
                                wm::OpCallContext context,
                                FunctionRef<void(PointerRNA &)> fill);
 
+/**
+ * -=S=- (interface, 12-25) Blender's guard for a tool that runs is its event handling: an event the
+ * tool does not use ends there (`wm_handler_operator_call`), so Ctrl Z does nothing in the middle
+ * of a move. A native control calls its operator with no event, past that guard: an undo took the
+ * mesh away that the running tool still wrote to. So this is asked before a control's operator is
+ * run: true when it is not to run now. Undo then cancels the tool, as the two-finger tap does;
+ * redo, a step picked in Undo History, and every operator that changes data or loads a file (one
+ * with an undo step) do nothing. The view's, the active tool and settings go on as before.
+ * #operator_call asks it itself.
+ */
+bool held_by_a_tool(bContext *C, const wmOperatorType *ot);
+/** The same for what is no operator (a change of workspace): a tool is changing data now. An
+ * eyedropper that waits for its pick is none, unless \a picks_too: a person may change the
+ * workspace or an editor to reach what to pick. */
+bool tool_is_changing_data(const bContext *C, bool picks_too = false);
+
 /** Fault finding (`sharit_field_trace.hh`; goes with it): told of each action the door drops, by
  * its coalesce key, and why. */
 void drop_hook_set(std::function<void(const void *coalesce_key, const char *why)> hook);

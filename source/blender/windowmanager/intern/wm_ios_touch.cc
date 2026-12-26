@@ -33,6 +33,15 @@ static double g_last_input_time = 0.0;
 static double g_last_press_time = 0.0;
 static bool g_finger_down = false;
 
+/** -=S=- (sculpt, 12-24, A77) Each change goes to `Documents/touch.log`, between the touches'. */
+static void finger_down_set(const bool down)
+{
+  if (down != g_finger_down) {
+    g_finger_down = down;
+    GHOST_iosTouchLog(down ? "press on" : "press off");
+  }
+}
+
 bool WM_ios_classic_active()
 {
   return U.interface_style.style != USER_INTERFACE_STYLE_NATIVE_IOS;
@@ -49,7 +58,7 @@ void WM_ios_touch_note_event(const unsigned char ios_touch)
   g_last_input_time = BLI_time_now_seconds();
   if (ios_touch & GHOST_kIOSTouchContact) {
     g_last_press_time = g_last_input_time;
-    g_finger_down = true;
+    finger_down_set(true);
     if (WM_ios_touch_ux()) {
       /* Redraw at once: the control or editor edge under the finger shows it's touched. */
       WM_main_add_notifier(NC_WINDOW, nullptr);
@@ -64,7 +73,7 @@ void WM_ios_touch_note_button(const unsigned char ios_touch, const bool press)
   }
   if (ios_touch & GHOST_kIOSTouchFinger) {
     const bool was_down = g_finger_down;
-    g_finger_down = press;
+    finger_down_set(press);
     if (was_down && !press && WM_ios_touch_ux()) {
       /* Redraw so the control the finger lifted from stops looking pressed (the cursor stays
        * over it, as a finger can't hover). */
@@ -72,7 +81,24 @@ void WM_ios_touch_note_button(const unsigned char ios_touch, const bool press)
     }
   }
   else if (!press) {
-    g_finger_down = false;
+    finger_down_set(false);
+  }
+}
+
+void WM_ios_touch_note_pencil_press()
+{
+  finger_down_set(true);
+}
+
+void WM_ios_touch_note_contact_over()
+{
+  if (!g_finger_down) {
+    return;
+  }
+  finger_down_set(false);
+  if (WM_ios_touch_ux()) {
+    /* Redraw, as after a button's release: what looked pressed stops. */
+    WM_main_add_notifier(NC_WINDOW, nullptr);
   }
 }
 

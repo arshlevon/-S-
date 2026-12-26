@@ -37,6 +37,7 @@
 #include "interface_regions_intern.hh"
 
 #ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_dev_bench.hh"
 #  include "ED_sharit_popups.hh"
 #endif
 
@@ -1010,7 +1011,9 @@ PopupBlockHandle *popup_block_create(bContext *C,
 #ifdef WITH_APPLE_CROSSPLATFORM
   /* SHARiT Classic Touch: shown with native controls; this popup stays Blender's underneath
    * (its region hidden, its handler and return path as they are). */
-  ed::sharit::popup_block_native(C, handle, block);
+  if (!ed::sharit::popup_block_native(C, handle, block)) {
+    ed::sharit::dev_bench_popup_refused(*block); /* -=S=- (usd, 12-25) Bench builds only. */
+  }
 #endif
 
   /* Wait with tooltips until the mouse is moved, button handling will re-enable them on the first

@@ -17,6 +17,8 @@
  */
 
 #import <UIKit/UIKit.h>
+
+#import "SKMisc.h" /* -=S=- (sculpt, 12-24) SKScrollCue. */
 #import <objc/runtime.h>
 
 #include <functional>
@@ -442,6 +444,7 @@ class InfoDrawer final : public canvas::ContentDrawer {
       keep->type_colors = types;
       if (keep->table == nil) {
         UITableView *table = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
+        [SKScrollCue attachTo:table]; /* -=S=- (sculpt, 12-24) Rules 35, 35c. */
         table.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         table.rowHeight = UITableViewAutomaticDimension;
         table.estimatedRowHeight = 44.0;

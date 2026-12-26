@@ -26,6 +26,8 @@
 
 #import <UIKit/UIKit.h>
 
+#import "SKMisc.h" /* -=S=- (sculpt, 12-24) SKScrollCue. */
+
 #include <functional>
 #include <string>
 #include <vector>
@@ -207,6 +209,7 @@ static UIImage *row_picture(const SearchRow &row)
     field.accessibilityLabel = @"Search";
 
     _table = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
+    [SKScrollCue attachTo:_table]; /* -=S=- (sculpt, 12-24) Rules 35, 35c. */
     _table.translatesAutoresizingMaskIntoConstraints = NO;
     _table.backgroundColor = UIColor.clearColor;
     _table.dataSource = self;
@@ -220,6 +223,7 @@ static UIImage *row_picture(const SearchRow &row)
       _table.hidden = YES;
       _grid = [[UICollectionView alloc] initWithFrame:CGRectZero
                                  collectionViewLayout:[self sk_gridLayout]];
+      [SKScrollCue attachTo:_grid]; /* -=S=- (sculpt, 12-24) Rules 35, 35c. */
       _grid.translatesAutoresizingMaskIntoConstraints = NO;
       _grid.backgroundColor = UIColor.clearColor;
       _grid.dataSource = self;
@@ -554,16 +558,28 @@ bool search_list_show(const std::string &title,
   const CGRect bounds = container.bounds;
   const CGRect from = anchor ? CGRectMake(anchor[0], anchor[1], anchor[2], anchor[3]) :
                                CGRectMake(CGRectGetMidX(bounds) - 1.0, 70.0, 2.0, 2.0);
-  [SKPopover presentContent:view
-              preferredSize:size
-                   fromRect:from
-                     inView:container
-                    options:0
-                  onDismiss:^(SKPopoverDismissReason) {
-                    if (g_view == view) {
-                      dismissed_by_user();
-                    }
-                  }];
+  void (^gone)(SKPopoverDismissReason) = ^(SKPopoverDismissReason) {
+    if (g_view == view) {
+      dismissed_by_user();
+    }
+  };
+  if (anchor && anchor[2] == 0.0 && anchor[3] == 0.0) {
+    /* -=S=- (interface, 12-25, A92) At the pointer, its field under it, as Blender's search. */
+    [SKPopover presentContent:view
+                preferredSize:size
+                 contentPoint:CGPointMake(size.width * 0.5, 26.0)
+                      atPoint:from.origin
+                       inView:container
+                    onDismiss:gone];
+  }
+  else {
+    [SKPopover presentContent:view
+                preferredSize:size
+                     fromRect:from
+                       inView:container
+                      options:0
+                    onDismiss:gone];
+  }
   trace("search list: shown ('%s')", title.c_str());
   return true;
 }

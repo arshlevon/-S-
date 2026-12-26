@@ -919,8 +919,11 @@ struct AttributeMap {
  * They are still allocated as ShaderClosures first, but get assigned to
  * slots of type ShaderVolumeClosure later, so make sure to keep the layout
  * in sync. */
+/* -=S=- (render, 12-20): `weight` packed as in SHADER_CLOSURE_BASE above (the iOS port packed
+ * that one only), or `type` and `sample_weight` sit at other offsets and every volume scatter
+ * closure is lost: volumes rendered black in Cycles. */
 #define SHADER_CLOSURE_VOLUME_BASE \
-  Spectrum weight; \
+  PackedSpectrum weight; \
   ClosureType type; \
   float sample_weight
 
@@ -1185,7 +1188,8 @@ using ShaderDataCausticsStorage = ShaderData;
  * That way, we can just cast ShaderClosure* to ShaderVolumeClosure* and assign it.
  */
 struct ShaderVolumeClosure {
-  Spectrum weight;
+  /* -=S=- (render, 12-20): packed, as SHADER_CLOSURE_VOLUME_BASE. */
+  PackedSpectrum weight;
   ClosureType type;
   float sample_weight;
   /* Space for closure-specific parameters. */

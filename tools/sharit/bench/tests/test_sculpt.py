@@ -725,7 +725,8 @@ def _mirror_x_on(b, style):
     """Symmetry in X switched on as the interface does it: in Touch, a tap on the Symmetry button
     at the top of the right column, in the SHARiT style the top bar's (-=S=- 12-09: a tap
     switches the mesh's mirror, X alone, in both)."""
-    row = b.find(text="Symmetry", cls="SHSymmetryButton" if style == s.TOUCH else "UIButton")
+    row = b.find(text="Symmetry",
+                 cls="SHSymmetryButton" if style == s.TOUCH else "GHOSTPointerButton")
     assert len(row) == 1, "%d Symmetry buttons" % len(row)
     b.tap(row[0])
     b.wait_until(lambda: b.py("result = bpy.context.object.data.use_mirror_x"),

@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
+#include "GHOST_HandIOS.h"
 #include "GHOST_SystemIOS.hh"
 
 #include "MEM_guardedalloc.h"
@@ -15,6 +16,7 @@
 #include "GHOST_EventDragnDrop.hh"
 #include "GHOST_EventString.hh"
 #include "GHOST_Switch2ControllerIOS.hh"
+#include "GHOST_PencilBatteryIOS.h"
 #include "GHOST_WindowManager.hh"
 
 #ifdef WITH_INPUT_NDOF
@@ -1351,6 +1353,37 @@ extern "C" void GHOST_iosLaunchMark(const char *stage)
   }
 }
 
+/**
+ * -=S=- (usd, 12-23) Blender really started in this process: `<pid> <unix time>` in
+ * `Library/Application Support/sharit_started.txt`, written again at each start. iPadOS prewarms
+ * the app (makes its process ahead of time and holds it before the interface starts, for hours), so
+ * a listed process is not an open app; our installer compares the listed pid with this one. (Not in
+ * Documents, which the Files app shows, nor in Caches, which the system may empty.)
+ */
+extern "C" void GHOST_iosStartedMark()
+{
+  @autoreleasepool {
+    NSString *dir = NSSearchPathForDirectoriesInDomains(
+                        NSApplicationSupportDirectory, NSUserDomainMask, YES)
+                        .firstObject;
+    [NSFileManager.defaultManager createDirectoryAtPath:dir
+                            withIntermediateDirectories:YES
+                                             attributes:nil
+                                                  error:nil];
+    NSError *error = nil;
+    NSString *line = [NSString
+        stringWithFormat:@"%d %.0f\n", getpid(), NSDate.date.timeIntervalSince1970];
+    if (![line writeToFile:[dir stringByAppendingPathComponent:@"sharit_started.txt"]
+                atomically:YES
+                  encoding:NSUTF8StringEncoding
+                     error:&error])
+    {
+      perf_append([NSString stringWithFormat:@"launch: started mark not written: %@",
+                                             error.localizedDescription]);
+    }
+  }
+}
+
 /** Nothing has happened for a second (no input, nothing drawn): the loop is at its idle rate. */
 extern "C" bool GHOST_iosIsIdle()
 {
@@ -1721,6 +1754,8 @@ extern "C" void GHOST_iosLoopWakeEvent(const int type)
     case GHOST_kEventTwoFingerTap:
     case GHOST_kEventThreeFingerTap:
     case GHOST_kEventFourFingerTap:
+    case GHOST_kEventContactOver:
+    case GHOST_kEventHand:
       kind = LOOP_KIND_POINTER;
       break;
     case GHOST_kEventKeyDown:
@@ -2400,20 +2435,42 @@ static bool ghost_ios_window_turn_due(const double now)
 
 @end
 
+/** -=S=- (sculpt, 12-25, rule 47) What the person used last (GHOST_WindowIOS.mm). */
+extern "C" void GHOST_iosNoteInputTouch(UITouch *touch);
+
 /** The app: counts the touches down in any of its windows, for the idle stop (F7 step 4: a
  * finger resting on the screen keeps the loop running). Every touch event of the app passes here
  * (the bench's made touches too). */
 @interface GHOSTApplication : UIApplication
 @end
 
+/* -=S=- (usd, 12-25, rule 50) Show Input's doors (`sharit_show_input.mm`): null while it is off.
+ * They only look: at each event before the app has it, at the keys Blender's window gives to
+ * Blender, at the Pencil's double tap (0) and squeeze (1). */
+extern "C" {
+void (*GHOST_iosShowInputEvent)(UIEvent *event) = nullptr;
+void (*GHOST_iosShowInputKey)(
+    long usage, NSString *characters, NSString *ignoring, long flags, bool down) = nullptr;
+void (*GHOST_iosShowInputPencil)(int what) = nullptr;
+}
+
 @implementation GHOSTApplication
 - (void)sendEvent:(UIEvent *)event
 {
+  /* -=S=- (render, 12-25, UX rule 49) First: the Pencil's touch is Pencil mode's for all that
+   * look at this event after it. */
+  GHOST_iosHandEventBefore(event);
+  if (GHOST_iosShowInputEvent != nullptr) {
+    GHOST_iosShowInputEvent(event);
+  }
   if (event.type == UIEventTypeTouches) {
     int down = 0;
     for (UITouch *touch in event.allTouches) {
       if (touch.phase != UITouchPhaseEnded && touch.phase != UITouchPhaseCancelled) {
         down++;
+      }
+      if (touch.phase == UITouchPhaseBegan) {
+        GHOST_iosNoteInputTouch(touch);
       }
     }
     if (down != g_touches_down) {
@@ -2425,6 +2482,7 @@ static bool ghost_ios_window_turn_due(const double now)
     }
   }
   [super sendEvent:event];
+  GHOST_iosHandEventAfter(event);
 }
 @end
 
@@ -3024,6 +3082,8 @@ GHOST_TSuccess GHOST_SystemIOS::init()
     hang_watchdog_start();
     /* (-=S=- sculpt, 12-09) The on-screen stick's tap, see #GHOST_iosTouchPadClick. */
     touch_pad_click_listen();
+    /* (-=S=- sculpt, 12-20, 1.06 C6 spike) The Apple Pencil's battery, logged. */
+    GHOST_iosPencilBatteryStart();
 
 #ifdef WITH_INPUT_NDOF
     m_ndofManager = new GHOST_NDOFManagerCocoa(*this);

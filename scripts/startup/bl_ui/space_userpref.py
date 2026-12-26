@@ -991,6 +991,26 @@ class USERPREF_PT_viewport_display(ViewportPanel, CenterAlignMixIn, Panel):
         col.prop(view, "use_fresnel_edit")
 
 
+class USERPREF_PT_viewport_sculpt_background(ViewportPanel, CenterAlignMixIn, Panel):
+    bl_label = "Sculpt Mode Background"
+
+    def draw_centered(self, context, layout):
+        view = context.preferences.view
+
+        layout.prop(view, "use_sculpt_background", text="Own Background")
+        col = layout.column()
+        col.active = view.use_sculpt_background
+        col.prop(view, "sculpt_background_type")
+        if view.sculpt_background_type == 'SINGLE_COLOR':
+            col.prop(view, "sculpt_background_color", text="Color")
+        elif view.sculpt_background_type == 'LINEAR':
+            col.prop(view, "sculpt_background_color", text="Top")
+            col.prop(view, "sculpt_background_gradient", text="Bottom")
+        else:
+            col.prop(view, "sculpt_background_color", text="Center")
+            col.prop(view, "sculpt_background_gradient", text="Edge")
+
+
 class USERPREF_PT_viewport_quality(ViewportPanel, CenterAlignMixIn, Panel):
     bl_label = "Quality"
 
@@ -1979,6 +1999,30 @@ class USERPREF_PT_input_touch(InputPanel, CenterAlignMixIn, Panel):
     def draw_centered(self, context, layout):
         inputs = context.preferences.inputs
         layout.row().prop(inputs, "work_with", text="Work With", expand=True)
+        if context.preferences.view.interface_style == 'TOUCH':
+            layout.prop(inputs, "use_pencil_mode_switch")
+        # -=S=- (sculpt, 12-24, rule 43) Three fingers orbit only while one finger works, which it
+        # does in the Touch style alone.
+        if context.preferences.view.interface_style == 'TOUCH':
+            row = layout.row()
+            row.active = inputs.work_with == 'FINGERS'
+            row.prop(inputs, "use_three_finger_orbit")
+
+
+class USERPREF_PT_input_show(InputPanel, CenterAlignMixIn, Panel):
+    # -=S=- (usd, 12-25, rule 50) Every input drawn on the screen, for recording videos.
+    bl_label = "Show Input"
+
+    @classmethod
+    def poll(cls, context):
+        return hasattr(context.preferences.inputs, "show_input")
+
+    def draw_centered(self, context, layout):
+        inputs = context.preferences.inputs
+        layout.prop(inputs, "show_input")
+        row = layout.row()
+        row.active = inputs.show_input
+        row.prop(inputs, "use_show_input_sounds")
 
 
 class USERPREF_PT_input_keyboard(InputPanel, CenterAlignMixIn, Panel):
@@ -2025,10 +2069,19 @@ class USERPREF_PT_input_touchpad(InputPanel, CenterAlignMixIn, Panel):
     bl_label = "Touchpad"
     bl_options = {'DEFAULT_CLOSED'}
 
+    @staticmethod
+    def _is_ipad(context):
+        # Only builds with the native iOS interface, as USERPREF_PT_input_touch.
+        import _bpy
+        return hasattr(_bpy, "_gamepad_state") and hasattr(context.preferences.inputs, "work_with")
+
     @classmethod
     def poll(cls, context):
         import sys
         if sys.platform[:3] == "win" or sys.platform == "darwin":
+            return True
+        # -=S=- (sculpt, 12-24, M5) The iPad's trackpad.
+        if cls._is_ipad(context):
             return True
 
         # WAYLAND supports multi-touch, X11 and SDL don't.
@@ -2043,6 +2096,13 @@ class USERPREF_PT_input_touchpad(InputPanel, CenterAlignMixIn, Panel):
         inputs = prefs.inputs
 
         col = layout.column()
+        if self._is_ipad(context):
+            # -=S=- (sculpt, 12-24, M5) iPadOS doesn't tell apps its Natural Scrolling, so the person
+            # says it here. (Its gestures are always multi-touch: that switch would do nothing.)
+            col.row().prop(inputs, "touchpad_scroll_direction", text="Scroll Direction", expand=True)
+            col.label(text="Match iPadOS Settings > General > Trackpad:")
+            col.label(text="Natural while Natural Scrolling is on")
+            return
         col.prop(inputs, "use_multitouch_gestures")
 
         from _bpy import _wm_capabilities
@@ -3346,6 +3406,7 @@ classes = (
     USERPREF_PT_interface_menus_pie,
 
     USERPREF_PT_viewport_display,
+    USERPREF_PT_viewport_sculpt_background,
     USERPREF_PT_viewport_quality,
     USERPREF_PT_viewport_textures,
     USERPREF_PT_viewport_subdivision,
@@ -3405,6 +3466,7 @@ classes = (
     USERPREF_MT_keyconfigs,
 
     USERPREF_PT_input_touch,
+    USERPREF_PT_input_show,
     USERPREF_PT_input_keyboard,
     USERPREF_PT_input_mouse,
     USERPREF_PT_input_tablet,

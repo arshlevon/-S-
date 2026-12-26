@@ -27,6 +27,8 @@
 
 #import <UIKit/UIKit.h>
 
+#import "SKMisc.h" /* -=S=- (sculpt, 12-24) SKScrollCue. */
+
 #include <functional>
 #include <map>
 #include <memory>
@@ -255,7 +257,7 @@ void read_files(const bContext &C, SpaceFile &sfile, const ARegion &region, cons
     item.dir = (file->typeflag & FILE_TYPE_DIR) != 0;
     eDirEntry_SelectFlag flag = filelist_entry_select_get(files, file, CHECK_ALL);
     item.selected = (flag & FILE_SEL_SELECTED) != 0;
-    item.highlighted = params->highlight_file == i;
+    item.highlighted = params->highlight_file == i && frame_file_lit(); /* (A75) */
     item.hidden = (file->attributes & FILE_ATTR_HIDDEN) != 0;
     {
       int type_icon = filelist_geticon_file_type(files, i, !r.thumbnails);
@@ -443,7 +445,8 @@ using blender::ed::sharit::FilesShared;
       l.font = [UIFont monospacedDigitSystemFontOfSize:13 weight:UIFontWeightRegular];
       l.textAlignment = NSTextAlignmentRight;
     }
-    _download = [UIButton buttonWithType:UIButtonTypeSystem];
+    _download = [SKPointerButton buttonWithType:UIButtonTypeSystem];
+    _download.pointerInteractionEnabled = YES; /* -=S=- (usd, 12-24, A47) */
     [_download setImage:[UIImage systemImageNamed:@"arrow.down.circle.fill"] forState:UIControlStateNormal];
     _download.accessibilityLabel = @"Download";
     for (UIView *v in @[ _image, _name, _size, _date, _download ]) {
@@ -545,6 +548,7 @@ static UIImage *image_from_rgba(const FileItem &item)
     layout.minimumLineSpacing = 8;
     layout.sectionInset = UIEdgeInsetsMake(8, 8, 8, 8);
     _collection = [[UICollectionView alloc] initWithFrame:self.bounds collectionViewLayout:layout];
+    [SKScrollCue attachTo:_collection]; /* -=S=- (sculpt, 12-24) Rules 35, 35c. */
     _collection.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     _collection.dataSource = self;
     _collection.delegate = self;
@@ -1028,7 +1032,8 @@ static NSString *const k_drag_token = @"sharit.file.drag";
     UIButtonConfiguration *config = i + 1 == h.actions.size() ? [UIButtonConfiguration filledButtonConfiguration] :
                                                                 [UIButtonConfiguration grayButtonConfiguration];
     config.title = ns(h.actions[i].title);
-    UIButton *b = [UIButton buttonWithConfiguration:config primaryAction:nil];
+    UIButton *b = [SKPointerButton buttonWithConfiguration:config primaryAction:nil];
+    b.pointerInteractionEnabled = YES; /* -=S=- (usd, 12-24, A47) */
     b.tag = NSInteger(i);
     [b addTarget:self action:@selector(hintAction:) forControlEvents:UIControlEventTouchUpInside];
     [buttons addArrangedSubview:b];
@@ -1326,6 +1331,11 @@ bool file_region_native(const bContext *C, ARegion *region)
   if (C == nullptr || region == nullptr || region->regiontype != RGN_TYPE_WINDOW) {
     return false;
   }
+  /* -=S=- (usd, 12-22): a File Browser in Touch is iPadOS's own browser (`sharit_files_system.mm`). */
+  if (file_region_system(C, region)) {
+    return true;
+  }
+  file_region_system_view_end(region); /* -=S=- (usd, 12-22): not the system browser's now. */
   const bool on = CTX_wm_space_file(C) != nullptr && SHARIT_DEV_SWITCH("sharit_files_") &&
                   U.interface_style.style == USER_INTERFACE_STYLE_TOUCH && frame_active();
   if (on) {
@@ -1338,6 +1348,9 @@ bool file_region_native(const bContext *C, ARegion *region)
 
 bool file_region_draw(const bContext *C, ARegion *region)
 {
+  if (file_region_system(C, region)) { /* -=S=- (usd, 12-22) */
+    return file_region_system_draw(C, region, true);
+  }
   return canvas::region_draw(*C, *region, true, make_client);
 }
 

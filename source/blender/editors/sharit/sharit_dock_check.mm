@@ -1643,6 +1643,7 @@ void modifier_check_tick(bContext *C)
           for (UIView *v in fields) {
             if ([v.accessibilityLabel isEqualToString:name] && v.window && ((UIControl *)v).enabled) {
               ((SKTextField *)v).text = [NSString stringWithUTF8String:rest.substr(eq + 1).c_str()];
+              [(UIControl *)v sendActionsForControlEvents:UIControlEventValueChanged];
               [(UIControl *)v sendActionsForControlEvents:UIControlEventEditingDidEnd];
               done = "typed " + rest.substr(0, eq);
               break;

@@ -115,7 +115,7 @@ void transform_draw_cursor_draw(bContext *C,
   float bg_color[4];
   if (v3d && scene) {
     /* Use overlay colors for 3D Viewport. */
-    ED_view3d_text_colors_get(scene, v3d, fg_color, bg_color);
+    ED_view3d_text_colors_get(scene, v3d, ED_view3d_background_mode(C), fg_color, bg_color);
   }
   else {
     /* Otherwise editor foreground and background colors. */

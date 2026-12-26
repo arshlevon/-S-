@@ -114,4 +114,15 @@ typedef NS_ENUM(NSInteger, SKKeyCaptureMode) {
 
 @end
 
+/** -=S=- (interface, 12-24, A79) Whether the finger on a text field moved, so that a swipe that
+ * began on the field is no tap: the system's own field takes the cursor from one now and then, and
+ * with it the hardware keyboard, so that no key reaches Blender. It follows fingers alone (a
+ * pointer's drag selects text, the Pencil writes in the field) and never recognizes anything. */
+@interface SKMovedTouchWatch : UIGestureRecognizer
++ (void)attachTo:(UIView *)field;
+/** The finger on `field` moved farther than a tap does, or did so until a moment ago (the field may
+ * take the cursor only as the finger lifts). Asked where the field would begin typing. */
++ (BOOL)justMovedOn:(UIView *)field;
+@end
+
 NS_ASSUME_NONNULL_END

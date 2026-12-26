@@ -84,6 +84,16 @@ Tool read(const bContext *C, const wmWindow *win);
 Kind kind(const wmWindow *win);
 
 /**
+ * -=S=- (sculpt, 12-25, rule 47; the user: "when I use the shortcut and the mouse, it should
+ * behave exactly like desktop") The tool that runs was begun by a hardware key or with a mouse or
+ * trackpad: it is Blender's own (#read and #kind say none, so no bar and none of the input table's
+ * rows for touch): it follows the pointer with no button held, a click confirms, a right click or
+ * Esc cancels. Until a finger lands: then the bar comes, for the rest of that tool. As of the
+ * last turn of Blender's loop.
+ */
+bool blenders_way();
+
+/**
  * For the door, before a native control starts an operator in the view the context names (its
  * window, area and region set): puts Blender's cursor where a tool that reads the pointer's
  * distance from the selection's middle (Bevel, Inset, Scale: `edbm_inset_invoke`) should start
@@ -107,6 +117,9 @@ bool bar_shown();
 namespace blender {
 /** #running_tool::kind as a number, for the window manager's input table. */
 int ED_sharit_running_tool_kind(const wmWindow *win);
+/** -=S=- (render, 12-25, UX rule 49) The Pencil's stroke switched Touch mode to Pencil mode: the top
+ * row's button shows it at once, with its haptic and a short tip. */
+void ED_sharit_pencil_mode_began();
 /** What two fingers are while an operator runs modally (#running_tool::two_fingers): 1 a
  * transform in a 3D view that navigates with Alt, 2 Fly or Walk, else 0. For the input table. */
 int ED_sharit_running_tool_two_fingers(const wmWindow *win);

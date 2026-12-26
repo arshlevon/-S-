@@ -47,6 +47,7 @@ class FrameGrid {
             const View3D *v3d,
             const ARegion *region,
             const RegionView3D *rv3d,
+            const float3 &background,
             const float2 &target_size);
 
   /**

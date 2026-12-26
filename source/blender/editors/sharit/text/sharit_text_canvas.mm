@@ -18,6 +18,8 @@
  */
 
 #import <UIKit/UIKit.h>
+
+#import "SKMisc.h" /* -=S=- (sculpt, 12-24) SKScrollCue. */
 #import <objc/runtime.h>
 
 #include <chrono>
@@ -638,6 +640,7 @@ void make_view(const std::shared_ptr<TextShared> &keep, ARegion *key)
   UIView *view = [[UIView alloc] initWithFrame:CGRectZero];
   view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
   SHTextTextView *tv = [[SHTextTextView alloc] initWithFrame:CGRectZero];
+  [SKScrollCue attachTo:tv]; /* -=S=- (sculpt, 12-24) Rules 35, 35c. */
   tv.autocorrectionType = UITextAutocorrectionTypeNo;
   tv.autocapitalizationType = UITextAutocapitalizationTypeNone;
   tv.smartQuotesType = UITextSmartQuotesTypeNo;

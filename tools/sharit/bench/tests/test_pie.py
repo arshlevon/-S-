@@ -66,6 +66,14 @@ def _entry(b, name):
     raise AssertionError("the pie shows no %r: %r" % (name, [n for n, _ in _elements(b)]))
 
 
+def _tap(b, name):
+    """Picks `name` with a finger's taps: where it has others behind it the first tap opens them and
+    the next one picks (rule 45, `test_pie_fan_by_touch.py`)."""
+    b.tap(_entry(b, name))
+    if _pie(b) is not None:
+        b.tap(_entry(b, name))
+
+
 def _open_by_squeeze(b, where):
     """Squeeze and let go with the Pencil hovering at `where`: the pie opens there and stays."""
     taken = b.pencil_squeeze(where, phases=(0, 2))
@@ -112,7 +120,7 @@ def _a_pick_in_the_pie_is_the_brush_the_next_stroke_sculpts_with(b, style):
     raised = s.diff(b)
     assert raised["moved"] > 0 and raised["out"] > 0.0, raised
     _open_by_squeeze(b, where)
-    b.tap(_entry(b, "Smooth"))
+    _tap(b, "Smooth")
     b.wait_gone(cls=PIE)
     b.wait_until(lambda: b.py(BRUSH) == "Smooth", what="Smooth to be the active brush")
     s.snap(b, "bump")
@@ -124,7 +132,7 @@ def _a_pick_in_the_pie_is_the_brush_the_next_stroke_sculpts_with(b, style):
 
 def _pick(b, where, name):
     _open_by_squeeze(b, where)
-    b.tap(_entry(b, name))
+    _tap(b, name)
     b.wait_gone(cls=PIE)
     b.wait_until(lambda: b.py(BRUSH) == name, what="%s to be the active brush" % name)
 
@@ -299,7 +307,8 @@ def _names(b):
 
 def _centre(b):
     """The pie's centre: the palette's name; held, it shows the pie's own menu."""
-    return b.find(cls="UIButton", inside=_pie(b))[0]
+    # (-=S=- editors, 12-20: its own class, adjustable for VoiceOver and swiped through.)
+    return b.find(cls="GHOSTPieCenterButton", inside=_pie(b))[0]
 
 
 def _reset_pie(b, where):
@@ -389,7 +398,7 @@ def _a_pick_in_edit_modes_pie_does_it_to_the_mesh(b, style):
     assert b.py(VERTS) == 8
     _edit_mode(b, "VERT")
     _open_by_squeeze(b, where)
-    b.tap(_entry(b, "Merge at Center"))
+    _tap(b, "Merge at Center")
     b.wait_gone(cls=PIE)
     b.py("bpy.ops.object.mode_set(mode='OBJECT')\n")
     b.wait_until(lambda: b.py(VERTS) == 1, what="the cube's vertices merged into one")

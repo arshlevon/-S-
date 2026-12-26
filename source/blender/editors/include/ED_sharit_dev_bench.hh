@@ -10,6 +10,10 @@
 
 #pragma once
 
+namespace blender::ui {
+struct Block;
+}
+
 namespace blender::ed::sharit {
 
 /**
@@ -28,5 +32,14 @@ bool dev_bench_tick();
  */
 void dev_bench_stick_lift();
 void dev_bench_orbit(bool stepped);
+
+/**
+ * -=S=- (usd, 12-25; the user's rule that nothing in Touch looks like Blender) Bench builds only:
+ * a popup that #popup_block_native left to Blender in Touch is named in
+ * `Documents/run/sharit_popups_refused.txt`, one line each: the block, the operator or title, and
+ * what it holds that the native views may not take. `run_tests.py` prints the lines after the
+ * test that opened it.
+ */
+void dev_bench_popup_refused(const ui::Block &block);
 
 }  // namespace blender::ed::sharit

@@ -376,6 +376,12 @@ enum GHOST_TEventType {
   GHOST_kEventTwoFingerTap,
   GHOST_kEventThreeFingerTap,
   GHOST_kEventFourFingerTap,
+  /** -=S=- (sculpt, 12-24, A77) iOS: no touch presses any more. The window's last finger (or the
+   * Pencil) has gone, or a gesture took the touch over. In order with the other input. */
+  GHOST_kEventContactOver,
+  /** -=S=- (render, 12-25, UX rule 49) iOS: the hand beside the Pencil (`GHOST_HandIOS.h`).
+   * #GHOST_GetEventData returns one `int32_t`. */
+  GHOST_kEventHand,
 
 #ifdef WITH_INPUT_NDOF
   /**
@@ -731,6 +737,9 @@ struct GHOST_TEventTrackpadData {
    * with Alt, the keyconfig's "Transform Navigation with Alt"); the window's held modifiers are
    * not touched. */
   char holdAlt;
+  /** -=S=- (sculpt, 12-24, M5): a real trackpad's gesture, not fingers on the glass: Blender reads
+   * it as it does on a computer. */
+  char fromTrackpad;
 };
 
 enum GHOST_TTouchEventSubTypes {
@@ -796,6 +805,8 @@ enum GHOST_TIOSGesture {
   GHOST_kIOSGestureBarrelDoubleTap,
   /** The Apple Pencil squeezed (Apple Pencil Pro). */
   GHOST_kIOSGestureBarrelSqueeze,
+  /** -=S=- (sculpt, 12-24, rule 43) Three fingers that landed together, dragged. */
+  GHOST_kIOSGestureThreeFingerDrag,
 };
 
 /** What a gesture becomes: the events the window sends. Keep the order (as above). */

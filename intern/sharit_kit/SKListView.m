@@ -7,9 +7,12 @@
  */
 
 #import "SKHaptics.h"
+#import "SKMisc.h" /* -=S=- (sculpt, 12-24) SKScrollCue. */
 #import "SKListView.h"
+#import "SKControl.h" /* -=S=- (interface, 12-23) SKPointerButton */
 #import "SKGlass.h"
 #import "SKMenus.h"
+#import "SKTextField.h" /* -=S=- (interface, 12-24, A79) SKMovedTouchWatch. */
 #import "SKTheme.h"
 
 #if !__has_feature(objc_arc)
@@ -82,6 +85,26 @@ static const CGFloat k_list_drag_slop = 6.0;
 /* -------------------------------------------------------------------- */
 /** \name Row cell
  * \{ */
+
+/** -=S=- (interface, 12-25, A82) A row's trailing button. It answers over 44 x 44 pt itself: a
+ * touch that only the view around it lets in (#SKListTogglesView) reaches it, but a control does
+ * nothing where its own #pointInside:withEvent: says the finger is not on it. */
+@interface SKListToggleButton : SKPointerButton
+@end
+
+@implementation SKListToggleButton
+
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event
+{
+  const CGFloat hit = SKTheme.minimumHitSize;
+  const CGRect b = self.bounds;
+  return CGRectContainsPoint(CGRectInset(b,
+                                         MIN(0.0, (b.size.width - hit) * 0.5),
+                                         MIN(0.0, (b.size.height - hit) * 0.5)),
+                             point);
+}
+
+@end
 
 /** Trailing toggles: the nearest button wins a touch within 22 pt (overlapping hit areas). */
 @interface SKListTogglesView : UIView
@@ -199,7 +222,8 @@ static const CGFloat k_list_drag_slop = 6.0;
   _fill_glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
   _fill_glass.hidden = YES;
   [_fill addSubview:_fill_glass];
-  _chevron = [UIButton buttonWithType:UIButtonTypeCustom];
+  _chevron = [SKPointerButton buttonWithType:UIButtonTypeCustom];
+  _chevron.pointerInteractionEnabled = YES; /* -=S=- (usd, 12-24, A47) */
   [_chevron addTarget:self
                 action:@selector(sk_chevronTapped)
       forControlEvents:UIControlEventTouchUpInside];
@@ -275,7 +299,7 @@ static const CGFloat k_list_drag_slop = 6.0;
   /* Toggles. */
   NSArray<SKListToggle *> *toggles = item.toggles ?: @[];
   while (_toggle_buttons.count < toggles.count) {
-    UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+    UIButton *b = [SKListToggleButton buttonWithType:UIButtonTypeCustom];
     [b addTarget:self
                   action:@selector(sk_toggleTapped:)
         forControlEvents:UIControlEventTouchUpInside];
@@ -352,13 +376,17 @@ static const CGFloat k_list_drag_slop = 6.0;
   for (UIButton *tb in _toggle_buttons) {
     shown += tb.hidden ? 0 : 1;
   }
+  /* -=S=- (interface, 12-25, A82) Side by side, their middles are 44 pt apart, so that a finger has
+   * 44 pt for each (#SKListTogglesView shares what is between them); the last one's place is the
+   * same as a single one's. */
   const CGFloat tw = icon + 12.0;
-  const CGFloat toggles_w = shown * tw;
+  const CGFloat step = MAX(tw, SKTheme.minimumHitSize);
+  const CGFloat toggles_w = shown > 0 ? tw + (shown - 1) * step : 0.0;
   _toggles_view.frame = CGRectMake(b.size.width - pad - toggles_w, 0, toggles_w, b.size.height);
   NSInteger k = 0;
   for (UIButton *tb in _toggle_buttons) {
     if (!tb.hidden) {
-      tb.frame = CGRectMake(k++ * tw, 0, tw, b.size.height);
+      tb.frame = CGRectMake(k++ * step, 0, tw, b.size.height);
     }
   }
   CGFloat right = CGRectGetMinX(_toggles_view.frame) - (shown ? 4.0 : 0.0);
@@ -423,7 +451,7 @@ static const CGFloat k_list_drag_slop = 6.0;
 /** (editors, 12-07: F5 "small"; HIG "Layout": 44 x 44 pt touch targets) The footer's Filter
  * Options button: the footer is 24 pt tall, and the button takes touches in the 44 pt square
  * centred on it; the footer and the list let them through (#pointInside:withEvent:). */
-@interface SKListFooterButton : UIButton
+@interface SKListFooterButton : SKPointerButton
 @end
 
 @implementation SKListFooterButton
@@ -518,6 +546,7 @@ static const CGFloat k_list_drag_slop = 6.0;
   self.accessibilityContainerType = UIAccessibilityContainerTypeList;
 
   _table = [[UITableView alloc] initWithFrame:self.bounds style:UITableViewStylePlain];
+  [SKScrollCue attachTo:_table]; /* -=S=- (sculpt, 12-24) Rules 35, 35c. */
   _table.backgroundColor = UIColor.clearColor;
   _table.separatorStyle = UITableViewCellSeparatorStyleNone;
   _table.dataSource = self;
@@ -543,6 +572,9 @@ static const CGFloat k_list_drag_slop = 6.0;
       initWithTarget:self
               action:@selector(sk_secondaryClick:)];
   secondary.buttonMaskRequired = UIEventButtonMaskSecondary;
+  /* -=S=- (interface, 12-25) A mouse's or trackpad's click alone: UIKit asks the button of a
+   * pointer only, so a finger's or the Pencil's plain tap on a row opened its menu too. */
+  secondary.allowedTouchTypes = @[ @(UITouchTypeIndirectPointer) ];
   [_table addGestureRecognizer:secondary];
 
   _hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self
@@ -566,7 +598,7 @@ static const CGFloat k_list_drag_slop = 6.0;
 
 static UIButton *small_toggle_button(NSString *icon, NSString *name, id target, SEL action)
 {
-  UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+  UIButton *b = [SKPointerButton buttonWithType:UIButtonTypeCustom];
   b.accessibilityLabel = SKSpoken(name);
   b.toolTip = name;
   b.pointerInteractionEnabled = YES;
@@ -583,6 +615,8 @@ static UIButton *small_toggle_button(NSString *icon, NSString *name, id target, 
   _filter_row.hidden = YES;
   [self addSubview:_filter_row];
   _filter_field = [[UISearchTextField alloc] init];
+  _filter_field.delegate = self; /* -=S=- (interface, 12-24, A79) */
+  [SKMovedTouchWatch attachTo:_filter_field]; /* -=S=- (interface, 12-24, A79) */
   _filter_field.placeholder = NSLocalizedString(@"Filter by Name", nil);
   _filter_field.autocorrectionType = UITextAutocorrectionTypeNo;
   _filter_field.autocapitalizationType = UITextAutocapitalizationTypeNone;
@@ -1183,6 +1217,12 @@ static BOOL any_children(NSArray<SKListItem *> *items)
   if (ip && ip.row < (NSInteger)_rows.count) {
     [self beginRenamingItem:_rows[ip.row].item];
   }
+}
+
+/* -=S=- (interface, 12-24, A79) A swipe over the field is no tap. */
+- (BOOL)textFieldShouldBeginEditing:(UITextField *)field
+{
+  return ![SKMovedTouchWatch justMovedOn:field];
 }
 
 - (BOOL)textFieldShouldReturn:(UITextField *)field

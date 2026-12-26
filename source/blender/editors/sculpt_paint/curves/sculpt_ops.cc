@@ -291,6 +291,14 @@ static void sculpt_curves_stroke_cancel(bContext *C, wmOperator *op)
   }
 }
 
+/* -=S=- (usd, 12-23, A35) Only with a brush as the active tool, as Grease Pencil's strokes check
+ * (`grease_pencil_brush_stroke_poll`): Annotate Line's keymap item is a drag, so its press went to
+ * this stroke, which combed the hair and drew no line. Blender 5.3 does that too. */
+static bool sculpt_curves_brush_stroke_poll(bContext *C)
+{
+  return curves_sculpt_poll(C) && WM_toolsystem_active_tool_is_brush(C);
+}
+
 static void SCULPT_CURVES_OT_brush_stroke(wmOperatorType *ot)
 {
   ot->name = "Stroke Curves Sculpt";
@@ -298,6 +306,7 @@ static void SCULPT_CURVES_OT_brush_stroke(wmOperatorType *ot)
   ot->description = "Sculpt curves using a brush";
 
   ot->invoke = sculpt_curves_stroke_invoke;
+  ot->poll = sculpt_curves_brush_stroke_poll;
   ot->modal = sculpt_curves_stroke_modal;
   ot->cancel = sculpt_curves_stroke_cancel;
 

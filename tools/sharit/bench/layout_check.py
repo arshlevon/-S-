@@ -67,6 +67,31 @@ def _name(v):
     return "%s %r" % (v.get("c", "?"), str(text)[:40]) if text else v.get("c", "?")
 
 
+def _where(v, by_id):
+    """-=S=- (interface, 12-25, A82) What a small control is, for a person to find it: its tooltip
+    where it has no name, its identifier and text, the named view it is in, and its panel."""
+    said = []
+    for key in ("id", "t", "l", "tip"):
+        if v.get(key):
+            said.append("%s %r" % (key, str(v[key])[:60]))
+    inside = panel = None
+    seen = set()
+    i = v.get("p", -1)
+    while i in by_id and i not in seen and i >= 0:
+        seen.add(i)
+        u = by_id[i]
+        if u.get("c") == "SKSection":
+            panel = panel or u.get("id") or u.get("l")
+        elif inside is None and (u.get("l") or u.get("id")):
+            inside = "%s %r" % (u.get("c", "?"), str(u.get("l") or u.get("id"))[:60])
+        i = by_id[i].get("p", -1)
+    if inside:
+        said.append("in %s" % inside)
+    if panel:
+        said.append("panel %s" % panel)
+    return ", ".join(said) or "no name"
+
+
 def _area(r):
     return r[2] > 0 and r[3] > 0
 
@@ -131,6 +156,8 @@ def findings(views):
             h = min(ay + ah, by + bh) - max(ay, by)
             if w > OVERLAP_SLACK and h > OVERLAP_SLACK:
                 out.add(("overlap", " / ".join(sorted((_name(a), _name(b))))))
+    by_id = {v["i"]: v for v in views}
+    small = {}
     for v in controls:
         if v.get("c") in SYSTEM_SIZED or v.get("c", "").startswith(SYSTEM_PRIVATE):
             continue
@@ -138,7 +165,13 @@ def findings(views):
         # the kit widens small controls to 44 pt), else its frame.
         fw, fh = v.get("hs") or v["f"][2:4]
         if fw < MIN_TARGET - 0.5 or fh < MIN_TARGET - 0.5:
-            out.add(("small", "%s (touch area %.0f x %.0f)" % (_name(v), fw, fh)))
+            # (One finding for all that read alike, as before: the baseline counts them.)
+            what = "%s (touch area %.0f x %.0f)" % (_name(v), fw, fh)
+            small.setdefault(what, set()).add(_where(v, by_id))
+    for what, places in small.items():
+        shown = sorted(places)
+        more = " and %d more" % (len(shown) - 4) if len(shown) > 4 else ""
+        out.add(("small", "%s: %s%s" % (what, "; ".join(shown[:4]), more)))
     for v in views:
         if v.get("cut") and _area(v.get("vis", [0, 0, 0, 0])) and not _text_field(v) and \
                 not _said_whole(v, views):

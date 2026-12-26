@@ -191,7 +191,8 @@ extern "C" void GHOST_iosTouchPadHitTest(bool (*contains)(double x, double y))
  *
  * A radial palette of brushes and tools at the Apple Pencil tip (squeeze in Sculpt Mode).
  * Each slot has a main entry and up to three alternates, fanned out when the slot is hovered
- * (Pencil) or touched. The center switches palettes (tap) and edits them (long press).
+ * (Pencil) or touched; a finger's tap keeps the fan open (rule 45, "Touches" below).
+ * The center switches palettes (tap) and edits them (long press).
  * \{ */
 
 /* Frame pacing (GHOST_SystemIOS.mm). */
@@ -233,12 +234,16 @@ static UIImage *native_image(NSString *name);
 @property(nonatomic) NSInteger sub;
 @property(nonatomic) BOOL highlighted;
 - (instancetype)initWithEntry:(NSDictionary *)entry diameter:(CGFloat)diameter;
+/** -=S=- (usd, 12-24, rule 45) The mark of a slot with alternates, pointing to their fan. */
+- (void)showMoreToward:(CGFloat)angle;
 @end
 
 @implementation GHOSTPieElement {
   UIVisualEffectView *_disc;
   UIView *_tint;
+  UIImageView *_icon; /* -=S=- (usd, 12-24, rule 38) */
   UILabel *_label;
+  UIImageView *_more; /* -=S=- (usd, 12-24, rule 45) */
   BOOL _active;
 }
 
@@ -303,6 +308,7 @@ static UIImage *native_image(NSString *name);
                             (self.bounds.size.height - side) * 0.5, side, side);
   }
   [self addSubview:icon];
+  _icon = icon;
 
   if (_active) {
     if (@available(iOS 26.0, *)) {
@@ -369,7 +375,97 @@ static UIImage *native_image(NSString *name);
                      self->_label.alpha = highlighted ? 1.0 : 0.0;
                    }];
 }
+
+/** -=S=- (usd, 12-24, rule 45) A small chevron inside the rim, on the side the fan opens (a
+ * triangle turned to a side slot's angle seems to point elsewhere). */
+- (void)showMoreToward:(CGFloat)angle
+{
+  const CGFloat radius = self.bounds.size.width * 0.5;
+  UIImage *image = [UIImage systemImageNamed:@"chevron.right"];
+  _more = [[UIImageView alloc] initWithImage:image];
+  _more.preferredSymbolConfiguration = [UIImageSymbolConfiguration
+      configurationWithPointSize:radius * 0.28
+                          weight:UIImageSymbolWeightBold];
+  _more.tintColor = UIColor.labelColor;
+  _more.contentMode = UIViewContentModeCenter;
+  _more.bounds = CGRectMake(0, 0, radius * 0.4, radius * 0.4);
+  _more.center = CGPointMake(radius + radius * 0.78 * cos(angle),
+                             radius + radius * 0.78 * sin(angle));
+  _more.transform = CGAffineTransformMakeRotation(angle);
+  _more.accessibilityIdentifier = @"pie.more";
+  [self addSubview:_more];
+  self.accessibilityHint = @"Opens more entries";
+}
+
+/** -=S=- (usd, 12-24, rule 38) Clear, or whole again, for the turn to another palette: the glass by
+ * its effect (as Apple says for a visual effect view: its own alpha breaks it), what is on it by
+ * opacity. Inside an animation it fades. */
+- (void)setClear:(BOOL)clear
+{
+  _disc.effect = clear ? nil : [self discEffect:_highlighted];
+  _icon.alpha = clear ? 0.0 : 1.0;
+  _more.alpha = _icon.alpha; /* -=S=- (usd, 12-24, rule 45) */
+  if (clear) {
+    _label.alpha = 0.0;
+    _tint.alpha = 0.0;
+  }
+  if (@available(iOS 26.0, *)) {
+    /* The tinted glass marks the active one. */
+  }
+  else if (_active) {
+    self.layer.borderWidth = clear ? 0.0 : 2.5;
+  }
+}
+
+/** The symbol's opacity while the ring follows the finger. */
+- (void)setThinned:(CGFloat)opacity
+{
+  _icon.alpha = opacity;
+  _more.alpha = opacity; /* -=S=- (usd, 12-24, rule 45) */
+}
 @end
+
+/* -------------------------------------------------------------------- */
+/** \name The pie's turn from one palette to the next
+ *
+ * -=S=- (usd, 12-24, rule 38; the user: "I want the swipe to feel nice when going from one pie to
+ * the next, it kind of switches before any animation plays right now.") Every number of it.
+ * \{ */
+
+/** Under the finger, before the step: the ring goes this share of the way, at most this far
+ * (points), and its symbols thin to this opacity there. */
+static const CGFloat k_pie_follow_share = 1.0 / 3.0;
+static const CGFloat k_pie_follow_most = 14.0;
+static const CGFloat k_pie_follow_opacity = 0.75;
+/** At the step: how much further the old ring goes, and from how far the new one comes. */
+static const CGFloat k_pie_turn_travel = 36.0;
+/** The size the old ring shrinks to, and the new one grows from. */
+static const CGFloat k_pie_turn_scale = 0.85;
+/** The new ring's spring, and the old ring's fade (seconds). */
+static const NSTimeInterval k_pie_turn_time = 0.30;
+static const CGFloat k_pie_turn_damping = 0.82;
+static const CGFloat k_pie_turn_velocity = 0.4;
+static const NSTimeInterval k_pie_turn_fade_out = 0.20;
+static const NSTimeInterval k_pie_turn_fade_in = 0.16;
+/** Reduce Motion: a cross-fade, nothing moves. */
+static const NSTimeInterval k_pie_turn_still_time = 0.16;
+
+/** For the bench, which can't set the system's Reduce Motion: 0 off, 1 on, -1 as the system. */
+extern "C" __attribute__((visibility("default"), used)) int SHARIT_pie_reduce_motion;
+int SHARIT_pie_reduce_motion = -1;
+
+/** -=S=- (usd, 12-24, rule 45) For the bench, which can't reach a system sheet: from 0 up, an
+ * entry's hold counts here and shows no sheet; -1: the sheet. */
+extern "C" __attribute__((visibility("default"), used)) int SHARIT_pie_holds;
+int SHARIT_pie_holds = -1;
+
+static bool pie_reduce_motion()
+{
+  return SHARIT_pie_reduce_motion >= 0 ? SHARIT_pie_reduce_motion != 0 :
+                                         UIAccessibilityIsReduceMotionEnabled();
+}
+
+/** \} */
 
 /** A step the game controller stick moved the pie's focus. */
 typedef NS_ENUM(NSInteger, GHOSTPieStep) {
@@ -400,6 +496,35 @@ typedef NS_ENUM(NSInteger, GHOSTPieStep) {
 - (void)previousPalette;
 @end
 
+/**
+ * -=S=- (editors, 12-20, the user: "you keep swiping to the right ... you'll just be swiping to
+ * the next mode") The pie's centre, the palette's name. A tap goes to the next palette, a long
+ * press shows the pie's menu, and a sideways flick goes to the next one (#handleCentreSwipe).
+ * For VoiceOver it is adjustable: up the next palette, down the one before, its value the name.
+ */
+@interface GHOSTPieCenterButton : UIButton
+@property(nonatomic, weak) GHOSTSculptPieView *pie;
+@end
+
+@implementation GHOSTPieCenterButton
+- (UIAccessibilityTraits)accessibilityTraits
+{
+  return [super accessibilityTraits] | UIAccessibilityTraitAdjustable;
+}
+- (NSString *)accessibilityValue
+{
+  return self.configuration.title;
+}
+- (void)accessibilityIncrement
+{
+  [self.pie nextPalette];
+}
+- (void)accessibilityDecrement
+{
+  [self.pie previousPalette];
+}
+@end
+
 @implementation GHOSTSculptPieView {
   /** Liquid Glass: the discs render together and merge as they come apart. */
   UIVisualEffectView *_glassHost;
@@ -410,11 +535,33 @@ typedef NS_ENUM(NSInteger, GHOSTPieStep) {
   NSInteger _expandedSlot;
   NSMutableArray<GHOSTPieElement *> *_elements;
   GHOSTPieElement *_highlightedElement;
-  UIButton *_centerButton;
+  GHOSTPieCenterButton *_centerButton;
+  /** -=S=- (editors, 12-20; interface, 12-23, rule 29) The swipe on the centre: where it went
+   * down (this view's points), its step distance as it was then, whether it has had its one step,
+   * and that a drag happened (its lift is no tap). The button is kept across a rebuild, so the
+   * stretch goes on through the switch. */
+  UIPanGestureRecognizer *_centreSwipe;
+  CGPoint _centreSwipeDown;
+  CGFloat _centreSwipeStep;
+  BOOL _centreSwipeStepped;
+  BOOL _centreSwiped;
+  /** -=S=- (editors, 12-20) The palette last asked of Blender and not yet shown (-1: none): steps
+   * in a row count from it, not from the one Blender still shows. */
+  NSInteger _pendingPalette;
+  /** -=S=- (usd, 12-24, rule 38) The side the next palette shown is reached on (1: a swipe to the
+   * right, -1: to the left, 0: no turn), and when the turn under way ends. */
+  NSInteger _turnSide;
+  CFTimeInterval _turnEnds;
   UISelectionFeedbackGenerator *_haptic;
   NSTimer *_longPressTimer;
   BOOL _longPressFired;
   BOOL _touchBeganOutside;
+  /** -=S=- (usd, 12-24, rule 45) The finger down: where, whether it has moved off that place,
+   * whether a fan was open before it, and whether it opened the one that is. */
+  CGPoint _fingerDown;
+  BOOL _fingerSlid;
+  BOOL _fingerMetFan;
+  BOOL _fingerOpenedFan;
   /** The stick came back to the middle since the last push (the next push is a new one). */
   BOOL _padArmed;
   /** The center (palette name) is highlighted; the pie opens with it highlighted. */
@@ -433,6 +580,7 @@ typedef NS_ENUM(NSInteger, GHOSTPieStep) {
     self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     _requestedCenter = center;
     _expandedSlot = -1;
+    _pendingPalette = -1; /* -=S=- (editors, 12-20) */
     _centerHighlighted = YES;
     _elements = [NSMutableArray array];
     _haptic = [[UISelectionFeedbackGenerator alloc] init];
@@ -440,13 +588,7 @@ typedef NS_ENUM(NSInteger, GHOSTPieStep) {
         initWithTarget:self
                 action:@selector(handleHover:)];
     [self addGestureRecognizer:hover];
-    _glassHost = make_glass_container(10.0);
-    _glassHost.translatesAutoresizingMaskIntoConstraints = YES;
-    _glassHost.frame = self.bounds;
-    _glassHost.autoresizingMask = UIViewAutoresizingFlexibleWidth |
-                                  UIViewAutoresizingFlexibleHeight;
-    _glassHost.userInteractionEnabled = NO;
-    [self addSubview:_glassHost];
+    [self addSubview:[self newRing]]; /* -=S=- (usd, 12-24, rule 38) (Sets `_glassHost`.) */
     [self updatePie:pie];
     if (UIAccessibilityIsReduceMotionEnabled()) {
       /* Reduce Motion: a fade, nothing flies. */
@@ -532,12 +674,155 @@ typedef NS_ENUM(NSInteger, GHOSTPieStep) {
   _center.y = MAX(CGRectGetMinY(area) + extent, MIN(CGRectGetMaxY(area) - extent, _requestedCenter.y));
 }
 
+/** -=S=- (usd, 12-24, rule 38) What one palette's discs stand on: a turn moves it whole, and the
+ * discs keep their places in it, so touches (#elementAt) go by the places at rest. A plain view
+ * around the glass (`_glassHost`, a new one): UIKit's glass container takes no transform. */
+- (UIView *)newRing
+{
+  UIView *ring = [[UIView alloc] initWithFrame:self.bounds];
+  ring.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+  ring.userInteractionEnabled = NO;
+  ring.accessibilityIdentifier = @"pie.ring";
+  _glassHost = make_glass_container(10.0);
+  _glassHost.translatesAutoresizingMaskIntoConstraints = YES;
+  _glassHost.frame = ring.bounds;
+  _glassHost.autoresizingMask = ring.autoresizingMask;
+  _glassHost.userInteractionEnabled = NO;
+  [ring addSubview:_glassHost];
+  return ring;
+}
+
+/** The ring moved `x` sideways and scaled about the pie's centre (not the screen's). */
+- (CGAffineTransform)ringMoved:(CGFloat)x scale:(CGFloat)scale
+{
+  const CGFloat ax = _center.x - CGRectGetMidX(self.bounds);
+  const CGFloat ay = _center.y - CGRectGetMidY(self.bounds);
+  return CGAffineTransformMake(
+      scale, 0.0, 0.0, scale, x + ax * (1.0 - scale), ay * (1.0 - scale));
+}
+
+/** The ring under the finger, before the step (`x`: the drag so far); 0 springs it back. */
+- (void)followCentreSwipe:(CGFloat)x
+{
+  if (pie_reduce_motion() || ((NSArray *)_pie[@"palettes"]).count < 2) {
+    return;
+  }
+  const CGFloat moved = MAX(-k_pie_follow_most, MIN(k_pie_follow_most, x * k_pie_follow_share));
+  const CGFloat opacity = 1.0 - (1.0 - k_pie_follow_opacity) * fabs(moved) / k_pie_follow_most;
+  void (^place)(void) = ^{
+    self->_glassHost.superview.transform = [self ringMoved:moved scale:1.0];
+    for (GHOSTPieElement *element in self->_elements) {
+      [element setThinned:opacity];
+    }
+  };
+  if (x != 0.0) {
+    [UIView performWithoutAnimation:place];
+    return;
+  }
+  [UIView animateWithDuration:k_pie_turn_time
+                        delay:0.0
+       usingSpringWithDamping:k_pie_turn_damping
+        initialSpringVelocity:0.0
+                      options:UIViewAnimationOptionAllowUserInteraction |
+                              UIViewAnimationOptionBeginFromCurrentState
+                   animations:place
+                   completion:nil];
+}
+
+/** The turn: the ring shown goes on to `side` and fades, and a new one comes in from the other.
+ * #rebuild then fills the new one (`_elements` is empty: the old discs are the old ring's). A turn
+ * during a turn starts from where things are, and each old ring takes itself away. */
+- (void)turnTo:(NSInteger)side
+{
+  const bool still = pie_reduce_motion();
+  UIView *old_ring = _glassHost.superview;
+  NSArray<GHOSTPieElement *> *old_discs = [_elements copy];
+  old_ring.accessibilityIdentifier = @"pie.ring.leaving";
+  old_ring.accessibilityElementsHidden = YES;
+  [self insertSubview:[self newRing] aboveSubview:old_ring];
+  [_elements removeAllObjects];
+  const NSTimeInterval out_time = still ? k_pie_turn_still_time : k_pie_turn_fade_out;
+  [UIView animateWithDuration:out_time
+      delay:0.0
+      options:UIViewAnimationOptionAllowUserInteraction |
+              UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseOut
+      animations:^{
+        for (GHOSTPieElement *disc in old_discs) {
+          [disc setClear:YES];
+        }
+        if (!still) {
+          old_ring.transform = CGAffineTransformConcat(
+              [self ringMoved:0.0 scale:k_pie_turn_scale],
+              CGAffineTransformMakeTranslation(
+                  old_ring.transform.tx + side * k_pie_turn_travel, 0.0));
+        }
+      }
+      completion:^(BOOL) {
+        [old_ring removeFromSuperview];
+      }];
+  _turnEnds = CACurrentMediaTime() + (still ? k_pie_turn_still_time : k_pie_turn_time);
+}
+
+/** The new ring's way in, once #rebuild has filled it. (The name in the centre cross-fades, by its
+ * button: a slide of our own showed the old name twice under the button's stretch.) */
+- (void)turnInFrom:(NSInteger)side
+{
+  const bool still = pie_reduce_motion();
+  UIView *ring = _glassHost.superview;
+  NSArray<GHOSTPieElement *> *discs = [_elements copy];
+  [UIView performWithoutAnimation:^{
+    for (GHOSTPieElement *disc in discs) {
+      [disc setClear:YES];
+    }
+    if (!still) {
+      ring.transform = [self ringMoved:-side * k_pie_turn_travel scale:k_pie_turn_scale];
+    }
+  }];
+  [UIView animateWithDuration:still ? k_pie_turn_still_time : k_pie_turn_fade_in
+                        delay:0.0
+                      options:UIViewAnimationOptionAllowUserInteraction |
+                              UIViewAnimationOptionCurveEaseOut
+                   animations:^{
+                     for (GHOSTPieElement *disc in discs) {
+                       [disc setClear:NO];
+                     }
+                   }
+                   completion:nil];
+  if (!still) {
+    [UIView animateWithDuration:k_pie_turn_time
+                          delay:0.0
+         usingSpringWithDamping:k_pie_turn_damping
+          initialSpringVelocity:k_pie_turn_velocity
+                        options:UIViewAnimationOptionAllowUserInteraction
+                     animations:^{
+                       ring.transform = CGAffineTransformIdentity;
+                     }
+                     completion:nil];
+  }
+}
+
 - (void)updatePie:(NSDictionary *)pie
 {
+  /* -=S=- (usd, 12-24, rule 38) A turn when another palette is shown because it was asked for
+   * here, not for an edit or a state of Blender's; the same state again leaves a turn alone. */
+  if (CACurrentMediaTime() < _turnEnds && [pie isEqual:_pie]) {
+    return;
+  }
+  const NSInteger side = [pie[@"active"] isEqual:_pie[@"active"]] ? 0 : _turnSide;
+  if (side != 0) {
+    _turnSide = 0;
+    [self turnTo:side];
+  }
   _pie = pie;
+  if ([pie[@"active"] integerValue] == _pendingPalette) {
+    _pendingPalette = -1; /* -=S=- (editors, 12-20) What was asked is shown. */
+  }
   _geometry = pie_geometry([pie[@"size"] isKindOfClass:[NSString class]] ? pie[@"size"] : @"M");
   [self clampCenter];
   [self rebuild];
+  if (side != 0) {
+    [self turnInFrom:side];
+  }
 }
 
 - (void)layoutSubviews
@@ -560,7 +845,6 @@ typedef NS_ENUM(NSInteger, GHOSTPieStep) {
   }
   [_elements removeAllObjects];
   _highlightedElement = nil;
-  [_centerButton removeFromSuperview];
 
   NSArray *slots = [self activeSlots];
   const NSInteger count = slots.count;
@@ -576,6 +860,9 @@ typedef NS_ENUM(NSInteger, GHOSTPieStep) {
     [_elements addObject:element];
 
     const NSInteger alternates = NSInteger(slot.count) - 1;
+    if (alternates > 0) {
+      [element showMoreToward:[self slotAngle:i count:count]]; /* -=S=- (usd, 12-24, rule 45) */
+    }
     for (NSInteger j = 0; j < alternates; j++) {
       GHOSTPieElement *alt = [[GHOSTPieElement alloc] initWithEntry:slot[j + 1]
                                                            diameter:_geometry.alternate];
@@ -603,16 +890,41 @@ typedef NS_ENUM(NSInteger, GHOSTPieStep) {
   config.titleAlignment = UIButtonConfigurationTitleAlignmentCenter;
   config.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
   __weak GHOSTSculptPieView *weak_self = self;
-  _centerButton = [UIButton buttonWithConfiguration:config
-                                      primaryAction:[UIAction actionWithHandler:^(UIAction *) {
-                                        [weak_self nextPalette];
-                                      }]];
   const CGFloat center_size = MAX(_geometry.radius - _geometry.slot * 0.5 - 10.0, 64.0) * 1.3;
-  _centerButton.frame = CGRectMake(0, 0, center_size, center_size * 0.62);
+  if (_centerButton == nil) {
+    _centerButton = [GHOSTPieCenterButton buttonWithConfiguration:config
+                                                    primaryAction:[UIAction actionWithHandler:^(UIAction *) {
+                                                      GHOSTSculptPieView *pie = weak_self;
+                                                      /* -=S=- (editors, 12-20) A swipe's lift is no tap. */
+                                                      if (pie != nil && !pie->_centreSwiped) {
+                                                        [pie nextPalette];
+                                                      }
+                                                    }]];
+    _centerButton.pie = self;
+    _centerButton.showsMenuAsPrimaryAction = NO;
+    /* -=S=- (editors, 12-20) The swipe: beside the button's own touch (its stretch stays). */
+    _centreSwipe = [[UIPanGestureRecognizer alloc] initWithTarget:self
+                                                           action:@selector(handleCentreSwipe:)];
+    _centreSwipe.cancelsTouchesInView = NO;
+    _centreSwipe.delaysTouchesBegan = NO;
+    _centreSwipe.delaysTouchesEnded = NO;
+    [_centerButton addGestureRecognizer:_centreSwipe];
+    [_centerButton addTarget:self
+                      action:@selector(centreDown:event:)
+            forControlEvents:UIControlEventTouchDown];
+    [self addSubview:_centerButton];
+  }
+  else {
+    /* -=S=- (editors, 12-20) The same button, kept (a swipe may be under way on it): its name. */
+    /* (-=S=- usd, 12-24, rule 38: only its name. The plain glass set here, and the accent again by
+     * #applyCenterHighlight, was a gray flash at every switch.) */
+    UIButtonConfiguration *kept = [_centerButton.configuration copy];
+    kept.title = config.title;
+    _centerButton.configuration = kept;
+  }
+  _centerButton.bounds = CGRectMake(0, 0, center_size, center_size * 0.62);
   _centerButton.center = _center;
   _centerButton.menu = [self paletteMenu];
-  _centerButton.showsMenuAsPrimaryAction = NO;
-  [self addSubview:_centerButton];
 
   if (focus_slot >= 0) {
     GHOSTPieElement *focus = [self elementForSlot:focus_slot sub:focus_sub] ?:
@@ -698,6 +1010,90 @@ typedef NS_ENUM(NSInteger, GHOSTPieStep) {
   }
 }
 
+/** -=S=- (interface, 12-23, rule 29) A flick on the centre counts from this speed sideways (points
+ * a second) and this much travel. */
+static const CGFloat k_centre_flick_speed = 300.0;
+static const CGFloat k_centre_flick_travel = 12.0;
+
+/**
+ * -=S=- (editors, 12-20, the user's swipe on the centre; interface, 12-23, rule 29, the user: "like
+ * you're turning the page") A sideways drag that began on the centre is at most one step, to the
+ * next palette (right) or the one before (left), in the tap's order, wrapping. It steps when the
+ * drag passes half the centre's width (at least 44 pt), or at the lift of a shorter fast flick;
+ * then nothing until the lift: held, dragged further or back. (Before, each further half width was
+ * another step, 54 pt a palette with no limit: a long drag passed all six.) A mostly upright drag
+ * steps nothing, and any drag's lift is no tap. The pie stays open; the palette chosen is kept as
+ * a tap's is.
+ */
+- (void)handleCentreSwipe:(UIPanGestureRecognizer *)pan
+{
+  const CGPoint at = [pan locationInView:self];
+  switch (pan.state) {
+    case UIGestureRecognizerStateBegan:
+      _centreSwipeStep = MAX(CGRectGetWidth(_centerButton.bounds) * 0.5, 44.0);
+      _centreSwipeStepped = NO;
+      _centreSwiped = YES;
+      break;
+    case UIGestureRecognizerStateChanged:
+      [self centreSwipe:pan movedTo:at reach:_centreSwipeStep];
+      if (!_centreSwipeStepped) {
+        /* -=S=- (usd, 12-24, rule 38) (The pan's own way: from 0 where it is recognized.) */
+        [self followCentreSwipe:[pan translationInView:self].x];
+      }
+      break;
+    case UIGestureRecognizerStateEnded:
+      if (fabs([pan velocityInView:self].x) >= k_centre_flick_speed) {
+        [self centreSwipe:pan movedTo:at reach:k_centre_flick_travel];
+      }
+      [[fallthrough]];
+    case UIGestureRecognizerStateCancelled:
+    case UIGestureRecognizerStateFailed: {
+      if (!_centreSwipeStepped) {
+        [self followCentreSwipe:0.0]; /* -=S=- (usd, 12-24, rule 38) */
+      }
+      /* The button's own lift comes after this: it must still see the drag. */
+      __weak GHOSTSculptPieView *weak_self = self;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        GHOSTSculptPieView *pie = weak_self;
+        if (pie != nil) {
+          pie->_centreSwiped = NO;
+        }
+      });
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+/** Where the finger or Pencil went down on the centre. (The pan's own translation starts once it is
+ * recognized: 10 pt of a flick of 30, which was then too short to count.) */
+- (void)centreDown:(UIButton *)button event:(UIEvent *)event
+{
+  UITouch *touch = [event touchesForView:button].anyObject ?: event.allTouches.anyObject;
+  _centreSwipeDown = [touch locationInView:self];
+}
+
+/** The swipe's one step, once it has gone `reach` sideways (and more sideways than upright). A
+ * lift on the way back is no flick: its speed is the other way. */
+- (void)centreSwipe:(UIPanGestureRecognizer *)pan movedTo:(CGPoint)at reach:(CGFloat)reach
+{
+  const CGFloat x = at.x - _centreSwipeDown.x;
+  if (_centreSwipeStepped || fabs(x) < reach || fabs(x) < fabs(at.y - _centreSwipeDown.y)) {
+    return;
+  }
+  if (pan.state == UIGestureRecognizerStateEnded && [pan velocityInView:self].x * x < 0.0) {
+    return;
+  }
+  _centreSwipeStepped = YES;
+  if (x > 0.0) {
+    [self nextPalette];
+  }
+  else {
+    [self previousPalette];
+  }
+}
+
 - (void)nextPalette
 {
   const NSInteger total = ((NSArray *)_pie[@"palettes"]).count;
@@ -705,7 +1101,10 @@ typedef NS_ENUM(NSInteger, GHOSTPieStep) {
     return;
   }
   [_haptic selectionChanged];
-  const NSInteger next = ([_pie[@"active"] integerValue] + 1) % total;
+  const NSInteger now = _pendingPalette >= 0 ? _pendingPalette : [_pie[@"active"] integerValue];
+  const NSInteger next = (now + 1) % total;
+  _pendingPalette = next; /* -=S=- (editors, 12-20) */
+  _turnSide = 1;          /* -=S=- (usd, 12-24, rule 38) */
   [self send:@{@"cmd" : @"pie_palette", @"index" : @(next)}];
 }
 
@@ -716,8 +1115,19 @@ typedef NS_ENUM(NSInteger, GHOSTPieStep) {
     return;
   }
   [_haptic selectionChanged];
-  const NSInteger previous = ([_pie[@"active"] integerValue] + total - 1) % total;
+  const NSInteger now = _pendingPalette >= 0 ? _pendingPalette : [_pie[@"active"] integerValue];
+  const NSInteger previous = (now + total - 1) % total;
+  _pendingPalette = previous; /* -=S=- (editors, 12-20) */
+  _turnSide = -1;             /* -=S=- (usd, 12-24, rule 38) */
   [self send:@{@"cmd" : @"pie_palette", @"index" : @(previous)}];
+}
+
+/** -=S=- (usd, 12-24, rule 38) The menu's pick: a turn to the side it lies on in the order. */
+- (void)pickPalette:(NSInteger)index
+{
+  const NSInteger now = [_pie[@"active"] integerValue];
+  _turnSide = index > now ? 1 : (index < now ? -1 : 0);
+  [self send:@{@"cmd" : @"pie_palette", @"index" : @(index)}];
 }
 
 /* ---- Hit testing and highlight ---- */
@@ -1026,15 +1436,36 @@ static CGFloat angle_difference(CGFloat a, CGFloat b)
   return [super pointInside:point withEvent:event];
 }
 
+/* -=S=- (usd, 12-24, rule 45; the user: "with my finger it's almost impossible ... if you click it
+ * once, it'll open up the second ones ... and then you can click again on anything that you want")
+ * A finger has no hover. Down on a slot with alternates it opens their fan at once: slid to an
+ * entry and lifted, it picks that one; lifted where it went down, it picks nothing and the fan
+ * stays, for the next tap to pick from (the main entry too). A tap beside an open fan closes the
+ * fan, the next one the pie. The Pencil and a mouse see the fan by hovering: they pick at once. */
+
+/** How far a finger moves (points) before it is a slide and no tap: a finger is never quite still,
+ * and the fan just opened has an entry within a tap's reach. On the slot whose fan it opened it may
+ * move as far as the slot goes. */
+static const CGFloat k_pie_finger_slide = 10.0;
+
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
 {
-  CGPoint point = [touches.anyObject locationInView:self];
+  UITouch *touch = touches.anyObject;
+  CGPoint point = [touch locationInView:self];
   GHOSTPieElement *element = [self elementAt:point];
   _touchBeganOutside = (element == nil);
   _longPressFired = NO;
+  const BOOL finger = touch.type == UITouchTypeDirect;
+  _fingerDown = point;
+  _fingerSlid = NO;
+  _fingerMetFan = finger && [self alternateCount:_expandedSlot] > 0;
+  _fingerOpenedFan = finger && element != nil && element.slot != _expandedSlot &&
+                     [self alternateCount:element.slot] > 0;
   [self highlight:element];
   [_longPressTimer invalidate];
-  if (element) {
+  _longPressTimer = nil;
+  /* The touch that opens a fan may rest to read it: no hold for the sheet. */
+  if (element && !_fingerOpenedFan) {
     __weak GHOSTSculptPieView *weak_self = self;
     _longPressTimer = [NSTimer scheduledTimerWithTimeInterval:0.5
                                                       repeats:NO
@@ -1046,7 +1477,19 @@ static CGFloat angle_difference(CGFloat a, CGFloat b)
 
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
 {
-  CGPoint point = [touches.anyObject locationInView:self];
+  UITouch *touch = touches.anyObject;
+  CGPoint point = [touch locationInView:self];
+  if (touch.type == UITouchTypeDirect && !_fingerSlid) {
+    if (hypot(point.x - _fingerDown.x, point.y - _fingerDown.y) < k_pie_finger_slide) {
+      return;
+    }
+    if (_fingerOpenedFan && [self elementAt:point] == _highlightedElement) {
+      return; /* (A thumb rolling on the slot that it opened: still a tap.) */
+    }
+    _fingerSlid = YES;
+    [_longPressTimer invalidate];
+    _longPressTimer = nil;
+  }
   GHOSTPieElement *element = [self elementAt:point];
   if (element != _highlightedElement) {
     [_longPressTimer invalidate];
@@ -1062,10 +1505,31 @@ static CGFloat angle_difference(CGFloat a, CGFloat b)
   if (_longPressFired) {
     return;
   }
-  CGPoint point = [touches.anyObject locationInView:self];
+  UITouch *touch = touches.anyObject;
+  if (touch.type == UITouchTypeDirect && !_fingerSlid) {
+    /* A tap: on what it went down on. */
+    if (_fingerOpenedFan) {
+      return;
+    }
+    if (_touchBeganOutside && _fingerMetFan) {
+      [self setExpandedSlot:-1];
+      return;
+    }
+    if (_highlightedElement) {
+      [self pick:_highlightedElement];
+    }
+    else if (_touchBeganOutside) {
+      [self close];
+    }
+    return;
+  }
+  CGPoint point = [touch locationInView:self];
   GHOSTPieElement *element = [self elementAt:point];
   if (element) {
     [self pick:element];
+  }
+  else if (_touchBeganOutside && _fingerMetFan) {
+    [self setExpandedSlot:-1];
   }
   else if (_touchBeganOutside) {
     [self close];
@@ -1089,6 +1553,10 @@ static CGFloat angle_difference(CGFloat a, CGFloat b)
   }
   _longPressFired = YES;
   [_haptic selectionChanged];
+  if (SHARIT_pie_holds >= 0) {
+    SHARIT_pie_holds++; /* -=S=- (usd, 12-24, rule 45) */
+    return;
+  }
 
   NSArray *slots = [self activeSlots];
   NSArray *slot = element.slot < NSInteger(slots.count) ? slots[element.slot] : @[];
@@ -1194,7 +1662,7 @@ static CGFloat angle_difference(CGFloat a, CGFloat b)
                   image:nil
              identifier:nil
                 handler:^(UIAction *) {
-                  [weak_self send:@{@"cmd" : @"pie_palette", @"index" : @(i)}];
+                  [weak_self pickPalette:i];
                 }];
     action.state = (i == active) ? UIMenuElementStateOn : UIMenuElementStateOff;
     [pick addObject:action];
@@ -3104,7 +3572,25 @@ static void files_remember_folder(NSURL *folder)
  * "File" 60 x 36). The picture stays as it is: only where a touch counts as on it grows, inside
  * the bar's group, which is 48 high.
  */
-@interface GHOSTMenuButton : UIButton
+/** -=S=- (interface, 12-23) UIButton is its own pointer interaction's delegate; its header doesn't
+ * say so. */
+@interface UIButton (GHOSTPointerStyle) <UIPointerInteractionDelegate>
+@end
+
+/** No pointer effect while the button is in no window: UIKit's own raises there
+ * (UITargetedPreview.m:47) and ends the app (the kit's SKPointerButton is the same). */
+@interface GHOSTPointerButton : UIButton
+@end
+
+@implementation GHOSTPointerButton
+- (UIPointerStyle *)pointerInteraction:(UIPointerInteraction *)interaction
+                        styleForRegion:(UIPointerRegion *)region
+{
+  return self.window == nil ? nil : [super pointerInteraction:interaction styleForRegion:region];
+}
+@end
+
+@interface GHOSTMenuButton : GHOSTPointerButton
 @end
 
 @implementation GHOSTMenuButton
@@ -3875,7 +4361,7 @@ static UIButton *make_symbol_button(NSString *symbol, NSString *accessibility_la
   config.preferredSymbolConfigurationForImage = [UIImageSymbolConfiguration
       configurationWithPointSize:18
                           weight:UIImageSymbolWeightMedium];
-  UIButton *button = [UIButton buttonWithConfiguration:config primaryAction:nil];
+  UIButton *button = [GHOSTPointerButton buttonWithConfiguration:config primaryAction:nil];
   button.translatesAutoresizingMaskIntoConstraints = NO;
   button.accessibilityLabel = accessibility_label;
   button.pointerInteractionEnabled = YES;
@@ -5327,7 +5813,7 @@ static NSArray<NSArray<NSString *> *> *orientation_items()
                           weight:UIImageSymbolWeightMedium];
   config.cornerStyle = UIButtonConfigurationCornerStyleMedium;
   __weak GHOSTNativeUI *weak_self = self;
-  UIButton *button = [UIButton buttonWithConfiguration:config
+  UIButton *button = [GHOSTPointerButton buttonWithConfiguration:config
                                          primaryAction:[UIAction actionWithHandler:^(UIAction *) {
                                            [weak_self selectTool:idname];
                                            [weak_self hidePencilPicker];
@@ -5544,7 +6030,7 @@ static UIImage *symbol_with_badge(NSString *symbol, NSString *badge)
   }
   config.cornerStyle = UIButtonConfigurationCornerStyleLarge;
   __weak GHOSTNativeUI *weak_self = self;
-  UIButton *control = [UIButton buttonWithConfiguration:config
+  UIButton *control = [GHOSTPointerButton buttonWithConfiguration:config
                                           primaryAction:[UIAction actionWithHandler:^(UIAction *) {
                                             GHOSTNativeUI *s = weak_self;
                                             [s->_impactHaptic impactOccurred];

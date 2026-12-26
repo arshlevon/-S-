@@ -42,10 +42,45 @@ bool frame_active();
 /** `area_calc_totrct`: replaces `area->totrct` (and `winx`/`winy`) with the frame's rectangle
  * for that area. `window_rect` is the screen's rectangle (the window less its global areas). */
 void frame_area_rect(const bScreen *screen, ScrArea *area, const rcti *window_rect);
+/** -=S=- (sculpt, 12-23, UX rule 27) Around Blender's full layout of a window's areas
+ * (#ED_screen_refresh). Begin: the dock's width and the drawer's height as asked are taken for this
+ * layout. (Blender also measures one area alone, #ED_area_update_region_sizes: taken there, that
+ * area stood at the new place and the others at the old one.) End: every area is placed, and the
+ * native views on the dock go with them (#dock_moved). */
+void frame_layout_begin(const wmWindow *win);
+void frame_layout_end(const wmWindow *win);
 
 /** `region_rect_recursive`: regions the frame replaces with native controls take no room (the
  * 3D view's header and toolbar, the dock editors' headers and Properties' tab bar). */
 bool frame_region_hidden(const ScrArea *area, const ARegion *region);
+/** -=S=- (editors, 12-24, rule 36b) The Asset Browser's catalogs' region (`RGN_TYPE_TOOLS`) in
+ * Touch, in the drawer or as the main editor; not in the dock's narrow pane, whose bar has them
+ * behind a button. The bar's Catalogs button is the one way to hide the list and to restore it:
+ * #RGN_FLAG_HIDDEN_BY_USER, which stays in the file. The layout makes #RGN_FLAG_HIDDEN follow it,
+ * whatever else set that (Shading's File Browser in the startup file, a dock pane's editor, T, a
+ * script). */
+bool frame_catalogs_region(const ScrArea *area, const ARegion *region);
+/** Its narrowest width, and the room it leaves the grid in a narrow window (`ARegion.sizex`'s unit). */
+constexpr int frame_catalogs_width_min = 164; /* (-=S=- 12-24, A62: names of 8 letters fit.) */
+constexpr int frame_catalogs_rest_min = 100;
+/** -=S=- (editors, 12-24, A62) `area` is too narrow for the list and the assets beside it (a side
+ * drawer at 320 points): the list is not shown, and the Catalogs button opens it over the assets,
+ * the whole width, until a catalog is picked or the button is tapped again. What the person chose
+ * (#RGN_FLAG_HIDDEN_BY_USER) is not touched: a wide area has it again. */
+bool frame_catalogs_narrow(const ScrArea *area);
+/** The list is open over the assets of `area`, a narrow one; and opens or closes it there (with no
+ * area: forgets it). */
+bool frame_catalogs_over(const ScrArea *area);
+void frame_catalogs_over_set(bContext *C, ScrArea *area, bool over);
+/** -=S=- (editors, 12-24) The pointer left `region`, or (null) went onto a native control: the
+ * file or asset under it is not lit any more. (Blender's `FILE_OT_highlight` clears that only
+ * while the pointer moves inside the list.) Touch only. */
+void frame_file_unlight(ScrArea *area, const ARegion *region);
+/** -=S=- (editors, 12-24, A75) Whether a file or asset may show as under the pointer: in Touch
+ * only under a mouse, a trackpad's pointer or a hovering Pencil, and (A80) while a finger or the
+ * Pencil presses, not in a scroll (lifted, it leaves the pointer's place behind with nothing on
+ * it); in Desktop style always. */
+bool frame_file_lit();
 /** -=S=- (interface, 12-09) The touch layout shows the main 3D view's sidebar natively (a glass
  * panel; Blender keeps it open or closed): its region is hidden from Blender's layout. */
 void frame_view3d_sidebar_native_set(bool native);
@@ -111,6 +146,67 @@ void frame_dock_set(bool open);
 bool frame_dock_part_open(int spacetype);
 void frame_dock_part_set(int spacetype, bool open);
 
+/**
+ * -=S=- (editors, 12-21, the user's toolbar, U6) The dock is a stack of panes, one per toolbar
+ * icon, in the toolbar's order (top to bottom). An editor pane is one of Blender's editors under
+ * SHARiT's native views (Outliner, Properties); a native pane is a place only, for SHARiT's own
+ * views (the N Panel, the Add-ons list).
+ * - A pane opens in the dock's column, left of the toolbar (#frame_set_dock_bounds).
+ * - Open panes stack in this order, sharing the column's height (Outliner and Properties alone
+ *   as before: 35 % and the rest).
+ * - A pane is never under 240 pt: when one more would not fit, the pane opened longest ago
+ *   closes.
+ * - Open panes are kept for the session, across workspaces and full screen.
+ * #frame_dock_part_set and #frame_dock_set are the Outliner's and Properties' panes.
+ */
+/* -=S=- (editors, 12-22, the user's rule 18) No File Browser pane: Blender's File Browser is an
+ * editor for the drawer only. -=S=- (usd, 12-24, rules 26 and 41) Nor a Spreadsheet's or an Asset
+ * Browser's: the drawer's too. */
+enum class DockPane { Outliner, Properties, NPanel, Addons };
+constexpr int DOCK_PANE_NUM = int(DockPane::Addons) + 1;
+void frame_dock_pane_set(DockPane pane, bool open);
+bool frame_dock_pane_open(DockPane pane);
+/** True once after the 240 pt rule closed `pane` (cleared when read, and when the pane is set):
+ * a pane that follows a flag of Blender's (the 3D view's sidebar) tells that close from its own. */
+bool frame_dock_pane_closed_by_room(DockPane pane);
+/** A pane's place, in UIKit points from the window's top left. */
+struct DockSlot {
+  float x, y, width, height;
+};
+/** The pane's place now (false: closed, or not laid out yet). */
+bool frame_dock_pane_slot(DockPane pane, DockSlot *r_slot);
+/** -=S=- (interface, 12-24, UX rule 28) The gap between two open panes, one above the other (UIKit
+ * points from the window's top left): a handle that moves height from one to the other. */
+struct DockGap {
+  DockPane upper = DockPane::Outliner, lower = DockPane::Outliner;
+  float x = 0.0f, width = 0.0f;
+  /** Its middle, the upper pane's foot and the lower one's top. */
+  float y = 0.0f, upper_foot = 0.0f, lower_top = 0.0f;
+  float upper_height = 0.0f, lower_height = 0.0f;
+  /** The two have more than the least height (240 pt each) between them. */
+  bool movable = false;
+};
+/** The gaps now, top to bottom; returns how many, -1 while an open pane isn't placed yet. */
+int frame_dock_gaps(DockGap r_gaps[DOCK_PANE_NUM - 1]);
+/** The gap between `upper` and `lower` moved to `y_pt`, no pane under 240 pt; the others keep their
+ * heights. The heights are kept, for the session as the width, for this set of open panes: the
+ * same ones opened again have them, any other set the defaults. */
+void frame_dock_gap_move(DockPane upper, DockPane lower, float y_pt);
+/** The default shares (Outliner 35, Properties 65, the others even) of the two panes' height. */
+void frame_dock_gap_reset(DockPane upper, DockPane lower);
+/** Development: no heights given by hand any more. */
+void frame_dock_heights_forget();
+/** -=S=- (editors, 12-21, rule 14) The tool column's right edge (points from the window's left;
+ * 0: none, the window's edge): the widest dock column leaves the viewport 400 pt from there. */
+void frame_set_viewport_left(float left_pt);
+/** -=S=- (editors, 12-21, U6 rule 14) The dock column's width (points) as the person drags it:
+ * clamped to 280 pt up to as wide as leaves the viewport 400 pt left of it; 340 until set. Kept
+ * for the session. #frame_dock_width: the width laid out now. */
+void frame_set_dock_width(float width_pt);
+float frame_dock_width();
+/** The column's width before any drag (340 pt): a double tap's way back. */
+float frame_dock_default_width();
+
 /** The native chrome over the main 3D view, in UIKit points from the window's top left: the
  * top row and groups end at `top_pt`, the tool column at `left_pt`, the right-hand controls
  * start at `right_x_pt` (0: none over the view). */
@@ -124,14 +220,26 @@ void frame_set_dock_bounds(float top_pt, float right_pt);
  * 2 large. */
 /** -=S=- (editors, 12-15: "Fix them first") In Touch nothing opens one of Blender's temporary
  * windows for these: Touch's own Preferences sheet at Blender's active section (the sheet the
- * gear opens), and the Reports list (what Blender's Info log window is for). False when Touch
- * can't show it (not the Touch style, or a Preferences section Touch has no rows for): Blender's
- * own window then. */
+ * gear opens; at a section Touch has no rows for, as the gear opens it), and the Reports list
+ * (what Blender's Info log window is for). False when Touch can't show it (not the Touch style),
+ * or the sheet itself asked for Blender's window: Blender's own window then. */
 bool touch_preferences_show();
 bool touch_reports_show();
+/** -=S=- (usd, 12-25; the user's rule that nothing in Touch looks like Blender) Adjust Last
+ * Operation (F9, the Edit menu; `screen.redo_last`): the settings Touch's own capsule for it
+ * opens. False outside Touch: Blender's popup. `r_why_not`: set when Touch shows no capsule for
+ * it now, the reason to report; nothing opens then. */
+bool touch_redo_show(bContext *C, const char **r_why_not);
 /** -=S=- (editors, 12-15) In Touch: the drawer shows the editor of `ui_type` (Blender's
  * `area.ui_type`: "DRIVERS"), opened; its area, or null when Touch can't (Blender's window then). */
 ScrArea *touch_drawer_editor_show(bContext *C, const char *ui_type);
+/** -=S=- (editors, 12-22, the user's rule 17) The Drawer icon: the drawer opens, always. With an
+ * editor for it in the workspace (or the asset shelf picked for it), as #frame_drawer_set; in a
+ * workspace with none (Modeling, Sculpting) its area is made as "Show in the Drawer" makes one
+ * (Blender's split of the main editor along its foot, a quarter of it), showing the editor last
+ * shown in a drawer this session, else the Timeline. The area is the screen's own, so a file saved
+ * after keeps it. Returns the drawer's area (null: the asset shelf, or not Touch). */
+ScrArea *touch_drawer_open(bContext *C);
 /** -=S=- (editors, 12-15, the user's decision of that day) Left out of Touch for 1.05: Close Area,
  * Horizontal and Vertical Split, Duplicate Area into New Window, New Window, New Main Window and
  * Manage Unused Data. Touch lays out its own areas (a main editor and the drawer), so a closed
@@ -223,11 +331,35 @@ bool frame_drawer_sidebar_native(int spacetype);
  * and the Text Editor follow). Their tool regions are not under this rule. */
 bool frame_drawer_sidebar_read(int spacetype);
 /** Picks the drawer's editor, or the editor that fills the window (null: back to the largest
- * 3D view). Kept until the workspace changes; nothing is saved. */
+ * 3D view). Kept until the workspace changes; nothing is saved. -=S=- (interface, 12-24, rule 37)
+ * But the drawer's: the pick is the tab showing (one of the tabs, or in the showing one's place),
+ * and the tabs are saved (#frame_drawer_tabs); null forgets them. */
 void frame_drawer_area_set(const ScrArea *area);
 void frame_main_area_set(const ScrArea *area);
+/** -=S=- (usd, 12-24) Before Touch splits an editor off the main one: marks the workspace's own
+ * main editor on the screen (in the file), so that it stays the main one however small it gets. */
+void frame_main_area_keep(bScreen *screen);
 /** Whether `screen` has an editor the user put full screen. */
 bool frame_main_area_picked(const bScreen *screen);
+/** -=S=- (interface, 12-24, the user's rule 37) The drawer's tabs: the workspace's own
+ * editors for it (Layout's one, Shading's three) until the person adds one with the bar's "+" or
+ * closes one; never by themselves, and never the editor of a dock's pane. Changed, they are kept
+ * with the workspace's screen (a mark of its own on it, by the editors' places), so in the file.
+ * Returns how many (0: no editor for a drawer), in the bar's order. */
+constexpr int DRAWER_TABS_MAX = 3;
+int frame_drawer_tabs(const bScreen *screen, ScrArea *r_tabs[DRAWER_TABS_MAX]);
+/** -=S=- (editors, 12-24, A78) Before the type of `area` changes (Shift and a function key over
+ * the drawer, a script) or its Sequencer's view (A83: Ctrl Tab, the View menu, a script): if it is
+ * the drawer's, the tabs as they stand are kept, so that no other goes because it reads the same,
+ * nor comes. */
+void frame_drawer_tabs_keep(const ScrArea *area);
+/** `area` as one more tab, the last, showing. */
+void frame_drawer_tab_add(bScreen *screen, ScrArea *area);
+/** Closes the tab showing, of several; the one before it shows. Its editor stays, hidden. */
+void frame_drawer_tab_close(bScreen *screen);
+/** The editor of a tab closed, for the next "+" (null: none): no editor is made then. */
+ScrArea *frame_drawer_tab_spare(const bScreen *screen);
+
 /** The workspace's editors that are neither the main one nor in the dock: the drawer shows one
  * of them, and any can be put full screen. Returns how many were written to `r_areas`. */
 int frame_other_areas(const bScreen *screen, ScrArea **r_areas, int areas_num);
@@ -274,6 +406,16 @@ void frame_region_native_set(const ARegion *region, bool native);
 /** Development: how many regions are registered as native, and how many of those no longer
  * exist (none, one tick after they went). */
 void frame_native_regions_count(int *r_regions, int *r_gone);
+/** -=S=- (editors, 12-22, the user's rule 19, for usd's browser) `region` (an editor's WINDOW
+ * region) shows one of the system's own views over all of it now (the File Browser's: iPadOS's
+ * document browser): every other region of its area is hidden, the WINDOW region has the whole
+ * editor, and the bar over it shows none of the editor's header groups (the drawer's: its name or
+ * tabs, full screen; the main editor's: Exit Full Screen). Off: as before. Kept by the editor's
+ * key (its screen, type and place among them) until set off: a new file's screens, or the editor
+ * become another type, are not covered. */
+void frame_region_system_view_set(const ARegion *region, bool on);
+/** Whether `area`'s WINDOW region shows a system view now (#frame_region_system_view_set). */
+bool frame_area_system_view(const ScrArea *area);
 void frame_native_hidden_set(bool hidden);
 /** `area` (the main window's 3D view) is under a shown dock editor at `xy` (window pixels): the
  * event there is the dock's, not this area's. */
@@ -339,6 +481,10 @@ void render_wait_ended(const ReportList *reports);
  * document handed over by another app, `wm_sharit_open_document.cc`): `line` is what it says
  * ("Importing “name”"), `done` what VoiceOver hears after. It goes on the next main-loop turn. */
 void work_wait_begin_now(bContext *C, const char *line, const char *done);
+/** -=S=- (usd, 12-22): a document iPadOS hands the app (`wm_sharit_open_document.cc`) whose
+ * importer has options: its Import sheet, as the top row's Import shows it. False: not taken
+ * (no importer with options, or not Touch's frame). */
+bool open_document_import_sheet(bContext *C, wmWindow *win, const char *path);
 /** -=S=- (usd, 12-16) A path as a label shows it (the Sequencer's strip text): a file inside the
  * app's own Documents folder is shown from the folder inside it on ("Photos/IMG_0042.mov"), not
  * with the container's long path before it, which says nothing and pushes the name out of the
@@ -396,5 +542,10 @@ void touch_quick_pie_point(float x, float y, bool ended);
 /** The pie opened by #touch_quick_pie_open closed with nothing picked (the stick let go at its
  * middle). */
 void touch_quick_pie_cancel(bContext *C);
+
+/** -=S=- (usd, 12-25, rule 50) Show Input (`sharit_show_input.mm`): on or off as the preferences
+ * say; called each turn of the event loop. */
+void show_input_sync();
+bool show_input_on();
 
 }  // namespace blender::ed::sharit

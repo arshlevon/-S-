@@ -1525,6 +1525,12 @@ static void region_azones_add(const bScreen *screen, ScrArea *area, ARegion *reg
   if (ed::sharit::frame_region_hidden(area, region)) {
     return; /* SHARiT Classic Touch: native controls replace it; no tab to reopen it. */
   }
+  if ((region->flag & RGN_FLAG_HIDDEN) && ed::sharit::frame_catalogs_region(area, region)) {
+    return; /* -=S=- (editors, 12-24, rule 36b) The bar's button restores it; no reopen arrow. */
+  }
+  if (region->regiontype == RGN_TYPE_TOOLS && ed::sharit::frame_catalogs_over(area)) {
+    return; /* -=S=- (editors, 12-24, A62) Over the assets, the whole width: no edge to drag. */
+  }
 #endif
 
   /* Only display tab or icons when the header region is hidden
@@ -1766,6 +1772,19 @@ static void region_rect_recursive(
 
   int alignment = RGN_ALIGN_ENUM_FROM_MASK(region->alignment);
 #ifdef WITH_APPLE_CROSSPLATFORM
+  /* -=S=- (editors, 12-24, rule 36b) The Asset Browser's catalogs show unless the bar's button
+   * hid them (#frame_catalogs_region). */
+  const bool sharit_catalogs = ed::sharit::frame_catalogs_region(area, region);
+  if (sharit_catalogs) {
+    SET_FLAG_FROM_TEST(region->flag,
+                       (region->flag & RGN_FLAG_HIDDEN_BY_USER) &&
+                           !ed::sharit::frame_catalogs_over(area),
+                       RGN_FLAG_HIDDEN);
+    if (region->sizex > 1 && region->sizex < ed::sharit::frame_catalogs_width_min) {
+      /* (Dragged to a sliver before: its own width. A62: and never too narrow for its names.) */
+      region->sizex = region->sizex < 120 ? 0 : ed::sharit::frame_catalogs_width_min;
+    }
+  }
   /* SHARiT Classic Touch: regions its native controls replace take no room. */
   const bool sharit_hidden = ed::sharit::frame_region_hidden(area, region);
   const bool is_hidden = region_is_hidden(region) || sharit_hidden;
@@ -1810,6 +1829,15 @@ static void region_rect_recursive(
   int prefsizex = UI_SCALE_FAC *
                   ((region->sizex > 1) ? region->sizex + 0.5f : region->runtime->type->prefsizex);
   int prefsizey;
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (sharit_catalogs) {
+    /* (A window narrower than the list: some of it is left to the assets.) */
+    const int width = BLI_rcti_size_x(remainder) + 1;
+    prefsizex = min_ii(
+        prefsizex,
+        max_ii(width - int(ed::sharit::frame_catalogs_rest_min * UI_SCALE_FAC), width / 2));
+  }
+#endif
 
   if (region->regiontype == RGN_TYPE_HEADER) {
     prefsizey = ED_area_headersize();
@@ -1895,6 +1923,12 @@ static void region_rect_recursive(
     /* remainder is too small for any usage */
     region->flag |= RGN_FLAG_TOO_SMALL;
   }
+#ifdef WITH_APPLE_CROSSPLATFORM
+  else if (sharit_catalogs && ed::sharit::frame_catalogs_over(area)) {
+    /* -=S=- (editors, 12-24, A62) Over the assets, which keep their room and their place. */
+    region->winrct = *remainder;
+  }
+#endif
   else if (alignment == RGN_ALIGN_NONE) {
     /* typically last region */
     region->winrct = *remainder;
@@ -2673,6 +2707,11 @@ void region_toggle_hidden(bContext *C, ARegion *region, const bool do_fade)
 {
   ScrArea *area = CTX_wm_area(C);
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (ed::sharit::frame_catalogs_region(area, region)) {
+    return; /* -=S=- (editors, 12-24, rule 36b) Only the bar's button hides it. */
+  }
+#endif
   region->flag ^= RGN_FLAG_HIDDEN;
 
   if (do_fade && region->overlap && !(U.uiflag & USER_REDUCE_MOTION) &&

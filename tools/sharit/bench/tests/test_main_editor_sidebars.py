@@ -3,17 +3,18 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 """-=S=- (editors, 12-18; the master: "nothing Blender-drawn in Touch") A main editor's sidebar,
-full screen, is native: the Editors list's Blender's Own > Sidebar opens the set the drawer
+full screen, is native: the toolbar's N Panel (since 12-21, the user's U6; until then the Editors
+list's Blender's Own > Sidebar) opens, in its pane, the set the drawer
 bar's Sidebar button opens (interface, 12-16: every category of the editor's own sidebar, the
 panels the layout reader reads whole; the others are left out of Touch, as the user's rule of
-12-14 says). Blender's own sidebar region is never drawn, and no row offers it. An editor whose
-sidebar holds nothing has no Sidebar row.
+12-14 says). Blender's own sidebar region is never drawn, and nothing offers it. An editor whose
+sidebar holds nothing has the N Panel dimmed.
 
-By touch: the drawer made that editor, the bar's Fill Screen, the Editors list, its Sidebar row.
+By touch: the drawer made that editor, the bar's Fill Screen, the toolbar's N Panel.
 Each test writes what shows and what is left out to the run folder
 (`main_editor_sidebars.txt`): Blender's Python panels its sidebar would show now (by their own
-`poll`), against the section titles of the native popover. (Panels written in C are not in that
-list; for them the popover's titles are the record.)"""
+`poll`), against the section titles of the native pane. (Panels written in C are not in that
+list; for them the pane's titles are the record.)"""
 
 import json
 import os
@@ -118,24 +119,22 @@ def _main_sidebar(b, ui_type):
         panels = b.py(PANELS % ui_type)
         own = [r.text for r in steps.editors_list(b).get("Blender's Own", [])]
         steps.close_list(b)
-        line["rows"] = own
-        assert "Blender's Sidebar" not in own, "the Editors list offers Blender's sidebar: %r" % own
+        assert not own, "the Editors list has Blender's Own rows: %r" % own
+        # (-=S=- interface, 12-21, the user's U6: the toolbar's N Panel opens the sidebar in its
+        # pane in the dock's column; dimmed while the sidebar holds nothing.)
+        live = steps.pane_live(b, steps.NPANEL)
+        line["rows"] = ["N Panel"] if live else []
         titles = []
-        if "Sidebar" in own:
+        if live:
             chrome._blenders_own(b, "Sidebar")
             # (Rows, or a button: the Spreadsheet's Filters holds only Add Row Filter.)
-            b.wait_until(lambda: [p for p in b.native_popup_contents() if not p["empty"]],
-                         timeout=6.0, what="the sidebar natively, not empty (it shows %r)" % (
-                             b.native_popup_contents(),))
-            popover = [v for v in b.views(refresh=False) if v.cls in b.POPUP_CLASSES][-1]
-            texts = [v.text for v in b.find(inside=popover, shown=False) if v.text]
-            titles = [v.text for v in b.find(cls="SKSectionHeader", inside=popover, shown=False)
-                      if v.text]
+            b.wait_until(lambda: steps.pane_contents(b, steps.NPANEL)[1], timeout=6.0,
+                         what="the sidebar natively in its pane, not empty (it shows %r)" % (
+                             steps.pane_contents(b, steps.NPANEL),))
+            titles, texts = steps.pane_contents(b, steps.NPANEL)
             assert not chrome._region_shown(b, space, "UI"), "Blender's own sidebar opened too"
             assert not _blenders_sidebar(b, space), "Blender's own sidebar is drawn"
-            b.tap((40, 200))
-            b.wait_until(lambda: not b.native_popup_contents(), timeout=5.0,
-                         what="the sidebar closed")
+            steps.close_pane(b, steps.NPANEL)
         else:
             texts = []
         line["shows"] = titles

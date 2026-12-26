@@ -23,7 +23,7 @@ MIRROR = "m = bpy.context.object.data\nresult = [m.use_mirror_x, m.use_mirror_y,
 
 
 def _button(b):
-    return b.one(text="Symmetry", cls="UIButton")
+    return b.one(text="Symmetry", cls="GHOSTPointerButton")
 
 
 def _says(b, value):

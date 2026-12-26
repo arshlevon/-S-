@@ -641,6 +641,9 @@ wmOperatorStatus view3d_navigate_invoke_impl(bContext *C,
 struct IOSNavigationHold {
   ARegion *region;
   double time;
+  /** -=S=- (sculpt, 12-24, A69) The gesture moved the camera (#view3d_touch_navigate): one undo
+   * step as it ends. */
+  bool moved_camera = false;
 };
 static Vector<IOSNavigationHold> g_ios_navigation_holds;
 /** How long after a gesture's last event the view still counts as moving. */
@@ -663,6 +666,14 @@ void ED_view3d_ios_navigation_hold(ARegion *region)
   g_ios_navigation_holds.append({region, now});
 }
 
+void ED_view3d_ios_navigation_moved_camera(ARegion *region)
+{
+  ED_view3d_ios_navigation_hold(region);
+  for (IOSNavigationHold &hold : g_ios_navigation_holds) {
+    hold.moved_camera |= hold.region == region;
+  }
+}
+
 void ED_view3d_ios_navigation_settle(bContext *C)
 {
   if (g_ios_navigation_holds.is_empty()) {
@@ -674,6 +685,8 @@ void ED_view3d_ios_navigation_settle(bContext *C)
   for (const IOSNavigationHold &hold : g_ios_navigation_holds) {
     /* The region may be gone (a file loaded, a workspace switched): find it among the live ones. */
     bool alive = false;
+    wmWindow *in_window = nullptr;
+    ScrArea *in_area = nullptr;
     for (wmWindow &win : wm->windows) {
       bScreen *screen = WM_window_get_active_screen(&win);
       if (screen == nullptr) {
@@ -681,7 +694,11 @@ void ED_view3d_ios_navigation_settle(bContext *C)
       }
       for (ScrArea &area : screen->areabase) {
         for (ARegion &region : area.regionbase) {
-          alive |= &region == hold.region;
+          if (&region == hold.region) {
+            alive = true;
+            in_window = &win;
+            in_area = &area;
+          }
         }
       }
     }
@@ -695,6 +712,19 @@ void ED_view3d_ios_navigation_settle(bContext *C)
     RegionView3D *rv3d = static_cast<RegionView3D *>(hold.region->regiondata);
     if (rv3d) {
       rv3d->rflag &= ~RV3D_NAVIGATING;
+    }
+    if (rv3d && hold.moved_camera && in_area->spacetype == SPACE_VIEW3D) {
+      wmWindow *win_prev = CTX_wm_window(C);
+      ScrArea *area_prev = CTX_wm_area(C);
+      ARegion *region_prev = CTX_wm_region(C);
+      CTX_wm_window_set(C, in_window);
+      CTX_wm_area_set(C, in_area);
+      CTX_wm_region_set(C, hold.region);
+      ED_view3d_camera_lock_undo_push(
+          "Navigate View", in_area->spacedata.first_as<View3D>(), rv3d, C);
+      CTX_wm_window_set(C, win_prev);
+      CTX_wm_area_set(C, area_prev);
+      CTX_wm_region_set(C, region_prev);
     }
     /* The still view, drawn again at full quality. */
     ED_region_tag_redraw(hold.region);
@@ -1397,7 +1427,8 @@ bool ED_view3d_navigation_do(bContext *C,
       }
       /* -=S=- (12-09): rotation by the gizmo only: what would orbit pans (a gesture's own
        * function below does so itself). */
-      if (nav_type == &ViewOpsType_rotate && event->type != MOUSEPAN &&
+      if (nav_type == &ViewOpsType_rotate &&
+          (event->type != MOUSEPAN || (event->flag & WM_EVENT_TRACKPAD)) &&
           ED_view3d_rotation_gizmo_only_refuses(CTX_wm_region(C)))
       {
         nav_type = &ViewOpsType_move;
@@ -1406,10 +1437,12 @@ bool ED_view3d_navigation_do(bContext *C,
 #ifdef WITH_APPLE_CROSSPLATFORM
       /* SHARiT (iOS): a gesture navigates as `view3d.rotate` and `view3d.zoom` do outside a
        * modal operator (their `invoke`): a two-finger drag pans, a pinch zooms by its spread. */
-      if (nav_type == &ViewOpsType_rotate && event->type == MOUSEPAN) {
+      /* -=S=- (sculpt, 12-24, M5): a trackpad's navigate as on a computer (the last branch). */
+      const bool trackpad = (event->flag & WM_EVENT_TRACKPAD) != 0;
+      if (nav_type == &ViewOpsType_rotate && event->type == MOUSEPAN && !trackpad) {
         op_return = view3d_touch_navigate(C, event);
       }
-      else if (nav_type == &ViewOpsType_zoom && event->type == MOUSEZOOM) {
+      else if (nav_type == &ViewOpsType_zoom && event->type == MOUSEZOOM && !trackpad) {
         op_return = view3d_touch_zoom(C, event);
       }
       else

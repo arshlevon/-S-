@@ -18,7 +18,32 @@
 
 #  include <OpenImageDenoise/oidn.hpp>
 
+#  ifdef WITH_APPLE_CROSSPLATFORM
+/* -=S=- (render, 12-20): the init function of OpenImageDenoise's Metal device module, which the
+ * iOS app links (`platform_apple.cmake`). */
+#    define COM_OIDN_CAT_(a, b) a##b
+#    define COM_OIDN_CAT(a, b) COM_OIDN_CAT_(a, b)
+extern "C" void COM_OIDN_CAT(oidn_init_module_device_metal_v, OIDN_VERSION)();
+#  endif
+
 namespace blender::compositor {
+
+#  ifdef WITH_APPLE_CROSSPLATFORM
+/* -=S=- (render, 12-20): on iOS OpenImageDenoise has only its Metal device, and in the packaged
+ * app OIDN can't find that module by itself. Cycles registers it when it starts
+ * (`intern/cycles/util/openimagedenoise.h`); this covers a compositor used with Cycles off. */
+static void oidn_register_metal_ios()
+{
+  static const bool registered = []() {
+    if (oidnGetNumPhysicalDevices() > 0) {
+      return true;
+    }
+    COM_OIDN_CAT(oidn_init_module_device_metal_v, OIDN_VERSION)();
+    return oidnGetNumPhysicalDevices() > 0;
+  }();
+  (void)registered;
+}
+#  endif
 
 static oidn::DeviceRef create_oidn_gpu_device(const Context &context)
 {
@@ -74,6 +99,15 @@ oidn::DeviceRef create_oidn_device(const Context &context)
 {
   const eCompositorDenoiseDevice preferred_denoise_device = static_cast<eCompositorDenoiseDevice>(
       context.get_render_data().compositor_denoise_device);
+
+#  ifdef WITH_APPLE_CROSSPLATFORM
+  /* -=S=- (render, 12-20): no CPU device on iOS: where the CPU would be asked for, the default
+   * device (Metal) is. */
+  oidn_register_metal_ios();
+  if (preferred_denoise_device == SCE_COMPOSITOR_DENOISE_DEVICE_CPU || !context.use_gpu()) {
+    return oidn::newDevice(oidn::DeviceType::Default);
+  }
+#  endif
 
   switch (preferred_denoise_device) {
     case SCE_COMPOSITOR_DENOISE_DEVICE_CPU:

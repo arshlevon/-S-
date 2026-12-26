@@ -1030,7 +1030,9 @@ class Instance : public DrawEngine {
         wire_theme_rgb_ = wire_color.xyz();
         wire_color.w = v3d.overlay.wireframe_opacity;
         float3 wire_back;
-        ui::theme::get_color_3fv(TH_BACK, wire_back);
+        copy_v3_v3(wire_back,
+                   ED_view3d_background_get(draw_ctx_->scene, &v3d, draw_ctx_->object_mode)
+                       .color);
         srgb_to_linearrgb_v3_v3(wire_back, wire_back);
         surface_sub_->push_constant("wire_color", wire_color);
         surface_sub_->push_constant("wire_back", wire_back);
@@ -1641,8 +1643,11 @@ class Instance : public DrawEngine {
   void frame_background_sync()
   {
     float4 high, low;
-    ui::theme::get_color_4fv(TH_BACK, high);
-    ui::theme::get_color_4fv(TH_BACK_GRAD, low);
+    /* The theme's, or the mode's own. */
+    const View3DBackground background = ED_view3d_background_get(
+        draw_ctx_->scene, draw_ctx_->v3d, draw_ctx_->object_mode);
+    high = float4(float3(background.color), 1.0f);
+    low = float4(float3(background.gradient), 1.0f);
     srgb_to_linearrgb_v4(high, high);
     srgb_to_linearrgb_v4(low, low);
     int bg_type = 0;
@@ -1654,12 +1659,12 @@ class Instance : public DrawEngine {
       high = float4(UNPACK3(shading_.background_color), 1.0f);
     }
     else {
-      switch (ui::theme::get_value(TH_BACKGROUND_TYPE)) {
+      switch (background.type) {
         case TH_BACKGROUND_GRADIENT_LINEAR:
-          bg_type = 1;
+          bg_type = background.from_mode ? 3 : 1;
           break;
         case TH_BACKGROUND_GRADIENT_RADIAL:
-          bg_type = 2;
+          bg_type = background.from_mode ? 4 : 2;
           break;
         default:
           break;
@@ -1710,6 +1715,10 @@ class Instance : public DrawEngine {
                                            draw_ctx_->v3d,
                                            draw_ctx_->region,
                                            draw_ctx_->rv3d,
+                                           float3(ED_view3d_background_get(draw_ctx_->scene,
+                                                                           draw_ctx_->v3d,
+                                                                           draw_ctx_->object_mode)
+                                                      .color),
                                            size);
     }
     if (frame_layer_used_) {

@@ -1837,6 +1837,10 @@ void blo_do_versions_userdef(UserDef *userdef)
   if ((userdef->gamepad_navigation.flag & USER_GAMEPAD_NAV_INITIALIZED) == 0) {
     userdef->gamepad_navigation = GamepadNavigation();
   }
+  /* -=S=- (rule 48) Sculpt Mode's background: a marker in its flag too. */
+  if ((userdef->sculpt_background.flag & USER_MODE_BACKGROUND_INITIALIZED) == 0) {
+    userdef->sculpt_background = UserDef_ModeBackground();
+  }
   /* -=S=- (12-09) The puck and the Undo and Redo arrows hidden by default: preferences saved by
    * an earlier build take it once, then keep the person's choice (a marker in the flag, as the
    * gamepad's above, not a bump of Blender's subversion). */
@@ -1850,6 +1854,13 @@ void blo_do_versions_userdef(UserDef *userdef)
   if ((userdef->interface_style.flag & USER_INTERFACE_STYLE_PUCK_SHOWN_SET) == 0) {
     userdef->interface_style.flag &= ~USER_INTERFACE_STYLE_HIDE_PUCK;
     userdef->interface_style.flag |= USER_INTERFACE_STYLE_PUCK_SHOWN_SET;
+  }
+  /* -=S=- (sculpt, 12-24, M5) The trackpad's Scroll Direction: Natural, iPadOS's default. Nothing
+   * read it here before, so preferences saved by an earlier build (Traditional, zero) get it
+   * once, then keep the person's choice. */
+  if ((userdef->interface_style.flag & USER_INTERFACE_STYLE_SCROLL_DIRECTION_SET) == 0) {
+    userdef->trackpad_scroll_direction = USER_TRACKPAD_SCROLL_DIR_NATURAL;
+    userdef->interface_style.flag |= USER_INTERFACE_STYLE_SCROLL_DIRECTION_SET;
   }
 
   /**

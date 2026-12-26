@@ -575,9 +575,12 @@ wmOperatorStatus view3d_touch_zoom(bContext *C, const wmEvent *event)
 
   /* -=S=- (12-09, decision 45): in a view whose rotation is the gizmo's alone a pinch through
    * the camera zooms the camera's frame and the view stays the camera's (see
-   * #view3d_touch_navigate). */
-  if (ED_view3d_rotation_gizmo_only(rv3d) && rv3d->persp == RV3D_CAMOB &&
-      !ED_view3d_camera_lock_check(v3d, rv3d))
+   * #view3d_touch_navigate).
+   * (sculpt, 12-25, A72) So it does with Lock Camera to View on and an orthographic camera, whose
+   * distance changes nothing in its picture, as Blender's zoom (#view_zoom_apply_step). */
+  const bool camera_locked = ED_view3d_camera_lock_check(v3d, rv3d);
+  if (rv3d->persp == RV3D_CAMOB &&
+      (camera_locked ? !rv3d->is_persp : ED_view3d_rotation_gizmo_only(rv3d)))
   {
     /* About the fingers' midpoint (the event's place): the page there stays under the fingers.
      * Blender's viewplane puts a point of the page at `fac * (p - 2 * win * camd)` pixels from
@@ -598,7 +601,12 @@ wmOperatorStatus view3d_touch_zoom(bContext *C, const wmEvent *event)
     return OPERATOR_FINISHED;
   }
 
-  if (rv3d->persp == RV3D_CAMOB) {
+  /* (A72) With the lock on the camera itself comes closer: the view is read from it and given
+   * back to it, as #view3d_touch_navigate does. */
+  if (camera_locked) {
+    ED_view3d_camera_lock_init(CTX_data_ensure_evaluated_depsgraph(C), v3d, rv3d);
+  }
+  else if (rv3d->persp == RV3D_CAMOB) {
     rv3d->persp = RV3D_PERSP;
   }
 
@@ -606,6 +614,12 @@ wmOperatorStatus view3d_touch_zoom(bContext *C, const wmEvent *event)
   rv3d->dist *= expf(-log_spread);
   const blender::Bounds<float> dist_range = ED_view3d_dist_soft_range_get(v3d, false);
   CLAMP(rv3d->dist, dist_range.min, dist_range.max);
+
+  if (camera_locked) {
+    ED_view3d_camera_lock_sync(CTX_data_ensure_evaluated_depsgraph(C), v3d, rv3d);
+    ED_view3d_camera_lock_autokey(v3d, rv3d, C, false, true);
+    ED_view3d_ios_navigation_moved_camera(region);
+  }
 
   ED_region_tag_redraw(region);
   return OPERATOR_FINISHED;
@@ -615,7 +629,9 @@ wmOperatorStatus view3d_touch_zoom(bContext *C, const wmEvent *event)
 static wmOperatorStatus viewzoom_invoke(bContext *C, wmOperator *op, const wmEvent *event)
 {
 #ifdef WITH_APPLE_CROSSPLATFORM
-  if (event->type == MOUSEZOOM) {
+  /* -=S=- (sculpt, 12-24, M5): a trackpad's pinch zooms as on a computer (at the pointer, with
+   * Preferences' Zoom to Mouse Position). */
+  if (event->type == MOUSEZOOM && !(event->flag & WM_EVENT_TRACKPAD)) {
     return view3d_touch_zoom(C, event);
   }
 #endif

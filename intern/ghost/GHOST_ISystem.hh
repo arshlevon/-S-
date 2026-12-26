@@ -505,6 +505,12 @@ class GHOST_ISystem {
    * Where Blender's cursor is in \a window, in the coordinates of GHOST's cursor events (it
    * may have been put somewhere by Blender since GHOST last sent it). False: not known.
    */
+  /** -=S=- (render, 12-25, UX rule 49) iOS: whether a touch at \a x, \a y (as the gestures') is on
+   * content a hand can mark: the 3D view, an Image Editor. */
+  using IOSContentFn = bool (*)(GHOST_IWindow *window, int32_t x, int32_t y);
+  static void setIOSContentCallback(IOSContentFn fn);
+  static IOSContentFn getIOSContentCallback();
+
   using IOSCursorFn = bool (*)(GHOST_IWindow *window, int32_t *r_x, int32_t *r_y);
   static void setIOSCursorCallback(IOSCursorFn fn);
   static IOSCursorFn getIOSCursorCallback();

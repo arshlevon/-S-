@@ -3732,7 +3732,18 @@ static wmOperatorStatus region_scale_modal(bContext *C, wmOperator *op, const wm
         const int collapse_size = BKE_regiontype_uses_category_tabs(rmd->region->runtime->type) ?
                                       (UI_PANEL_CATEGORY_MIN_WIDTH / aspect_x) * 0.75f :
                                       UI_UNIT_X / aspect_x;
-        if (size_no_snap < collapse_size && rmd->finger &&
+        bool keep_open = rmd->finger;
+#ifdef WITH_APPLE_CROSSPLATFORM
+        /* -=S=- (editors, 12-24, rule 36b) Never closed by its edge, by a mouse either, and never
+         * a sliver. */
+        if (ed::sharit::frame_catalogs_region(rmd->area, rmd->region)) {
+          keep_open = true;
+          rmd->region->sizex = std::max(
+              int(rmd->region->sizex),
+              std::min(ed::sharit::frame_catalogs_width_min, int(rmd->maxsize)));
+        }
+#endif
+        if (size_no_snap < collapse_size && keep_open &&
             !(rmd->region->flag & RGN_FLAG_HIDDEN))
         {
           rmd->region->sizex = std::max(int(rmd->region->sizex), int(collapse_size));
@@ -6123,6 +6134,18 @@ static wmOperatorStatus redo_last_invoke(bContext *C,
                                          wmOperator * /*op*/,
                                          const wmEvent * /*event*/)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* -=S=- (usd, 12-25) In Touch its own Adjust Last Operation, or the reason there is none (a
+   * window's report: an operator's own is not shown when a script or an add-on calls it). */
+  const char *why_not = nullptr;
+  if (ed::sharit::touch_redo_show(C, &why_not)) {
+    if (why_not) {
+      WM_global_report(RPT_INFO, why_not);
+    }
+    return OPERATOR_CANCELLED;
+  }
+#endif
+
   wmOperator *lastop = WM_operator_last_redo(C);
 
   if (lastop) {
@@ -7635,7 +7658,7 @@ static wmOperatorStatus userpref_show_exec(bContext *C, wmOperator *op)
 #ifdef WITH_APPLE_CROSSPLATFORM
   /* -=S=- (editors, 12-15: "Fix them first") In Touch, Touch's own Preferences (at the section
    * set above), whatever asked: Edit > Preferences, a panel's "Open Preferences...", a shortcut.
-   * Blender's window only for a section Touch has no rows for. */
+   * Blender's window only when the sheet itself asks for it. */
   if (ed::sharit::touch_preferences_show()) {
     return OPERATOR_FINISHED;
   }
@@ -7734,6 +7757,19 @@ static wmOperatorStatus project_settings_show_exec(bContext *C, wmOperator *op)
   return OPERATOR_CANCELLED;
 }
 
+static bool project_settings_show_poll(bContext *C)
+{
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* -=S=- (editors, 12-25) Its window is Blender-drawn: left out of Touch (ED_sharit_frame.hh),
+   * whatever asks for it: Menu Search, a shortcut, a script, New Project once it is made. */
+  if (ed::sharit::touch_left_out_now()) {
+    CTX_wm_operator_poll_msg_set(C, "Project Settings opens in Desktop mode only for now");
+    return false;
+  }
+#endif
+  return ED_operator_screenactive_nobackground(C);
+}
+
 static void SCREEN_OT_project_settings_show(wmOperatorType *ot)
 {
   PropertyRNA *prop;
@@ -7745,7 +7781,7 @@ static void SCREEN_OT_project_settings_show(wmOperatorType *ot)
 
   /* API callbacks. */
   ot->exec = project_settings_show_exec;
-  ot->poll = ED_operator_screenactive_nobackground; /* Not in background as this opens a window. */
+  ot->poll = project_settings_show_poll; /* Not in background as this opens a window. */
 
   prop = RNA_def_string(ot->srna,
                         "section",
@@ -8059,6 +8095,15 @@ static void region_blend_end(bContext *C, ARegion *region, const bool is_running
 }
 void ED_region_visibility_change_update_animated(bContext *C, ScrArea *area, ARegion *region)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* -=S=- (interface, 12-23, rule 22b; the user: "there's a big lag before it closes") Touch shows
+   * a sidebar as its own pane, which follows the region's flag: no fade of Blender's to see, and a
+   * fade keeps the flag at "shown" until it ends, 0.22 s after the key or the icon. */
+  if (ed::sharit::frame_active() && region->regiontype == RGN_TYPE_UI) {
+    ED_region_visibility_change_update(C, area, region);
+    return;
+  }
+#endif
   wmWindowManager *wm = CTX_wm_manager(C);
   wmWindow *win = CTX_wm_window(C);
 

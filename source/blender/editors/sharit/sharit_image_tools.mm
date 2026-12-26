@@ -264,6 +264,7 @@ constexpr CGFloat k_gap = 8.0;
     _glass = [[SKGlassView alloc] initWithStyle:SKGlassStyleRegular shape:SKGlassShapeSection];
     [self addSubview:_glass];
     _scroll = [[UIScrollView alloc] initWithFrame:CGRectZero];
+    _scroll.showsHorizontalScrollIndicator = NO; /* -=S=- (sculpt, 12-24) Rule 35. */
     _scroll.showsVerticalScrollIndicator = NO;
     [_glass.contentView addSubview:_scroll];
     _buttons = [NSMutableArray array];

@@ -35,6 +35,15 @@ typedef NS_ENUM(NSInteger, SKNumberScale) {
   SKNumberScaleCubic
 };
 
+/** -=S=- (interface, 12-24, A71) A row the field stands in, any superview, that a finger's swipe
+ * scrolls. While it answers YES (the row does not fit) a finger must rest on the field before a
+ * drag changes the number (#SKNumberFieldRestSeconds), and a swipe is left to the row. The
+ * Pencil, a mouse and a trackpad drag at once as ever. */
+@protocol SKSwipedRow <NSObject>
+- (BOOL)sk_swipeScrolls;
+@end
+FOUNDATION_EXPORT const NSTimeInterval SKNumberFieldRestSeconds;
+
 @interface SKNumberField : SKControl
 
 @property(nonatomic) double value;

@@ -106,6 +106,7 @@
 #include "ED_screen.hh"
 #include "ED_sharit_frame.hh"
 #include "ED_sharit_panels.hh"
+#include "ED_sharit_running_tool.hh"
 #include "sharit_layout_reader.hh"
 #include "ED_undo.hh"
 #include "ED_view3d.hh"
@@ -583,6 +584,7 @@ static NSArray<NSArray *> *icon_view_items(const PropInfo &info)
     layout.minimumLineSpacing = 6.0;
     layout.sectionInset = UIEdgeInsetsMake(0, 2, 0, 2);
     _grid = [[UICollectionView alloc] initWithFrame:self.bounds collectionViewLayout:layout];
+    _grid.showsVerticalScrollIndicator = NO; /* -=S=- (sculpt, 12-24) Rule 35. */
     _grid.translatesAutoresizingMaskIntoConstraints = NO;
     _grid.backgroundColor = UIColor.clearColor;
     _grid.showsHorizontalScrollIndicator = NO;
@@ -766,6 +768,13 @@ static bool sidebar_category_read(bContext *C,
                                   bool partial,
                                   bool *r_addon_not_whole = nullptr,
                                   ScrArea *in_area = nullptr);
+/** -=S=- (interface, 12-20) The sidebar's Add-ons list, as sections (#view3d_addons_category). */
+static std::string view3d_addons_sections(bContext *C,
+                                          wmWindow *win,
+                                          int *r_count,
+                                          ScrArea *in_area = nullptr);
+/** -=S=- (interface, 12-20) An area sidebar set's category that is the Add-ons list. */
+static constexpr const char *k_area_addons_category = "@addons";
 static std::vector<std::string> area_sidebar_categories(bContext *C,
                                                         wmWindow *win,
                                                         ScrArea *area,
@@ -2056,6 +2065,14 @@ static NSArray<SKListItem *> *list_items(const ListRowState &s,
   return items;
 }
 
+/** Whether the row's text holds a line break, which a field of one line shows as a space and
+ * would write back as one. -=S=- (editors, 12-25, A90) */
+static bool holds_line_break(const Binding &b)
+{
+  return RNA_property_type(b.prop) == PROP_STRING &&
+         get_string(b).find_first_of("\r\n") != std::string::npos;
+}
+
 static SKPropertyState kit_state(uint32_t bits, bool active)
 {
   SKPropertyState s = SKPropertyStateNone;
@@ -2344,6 +2361,10 @@ static void blender_panel_open_set(ARegion *region,
 
 static NSString *const k_scale_key = @"sharit.panels.scale.properties";
 
+/** -=S=- (interface, 12-23) A file was loaded since the kept hosts were hidden (#drop_kept_hosts):
+ * set in Blender's load callback, where no UIKit work is done. */
+static bool g_kept_hosts_stale = false;
+
 /** Puts the context's window, area and region back when it goes out of scope. */
 struct ContextScope {
   door::Scope scope;
@@ -2359,6 +2380,8 @@ static void data_reloaded_cb(Main * /*bmain*/, PointerRNA ** /*pointers*/, int /
  * again (#open_states). Not at an undo or a redo. */
 static void file_loaded_cb(Main * /*bmain*/, PointerRNA ** /*pointers*/, int /*num*/, void *)
 {
+  /* -=S=- (interface, 12-23) A kept Properties host goes with the file (#drop_kept_hosts). */
+  g_kept_hosts_stale = true;
   dispatch_async(dispatch_get_main_queue(), ^{
     [open_states() removeAllObjects];
   });
@@ -2470,6 +2493,9 @@ struct BlenderButtonRow {
   int _building_each_index;
   /** Rows the automatic layout generated, owned here so live rows never outlive them. */
   std::vector<std::unique_ptr<RowDesc>> _auto_descs;
+  /** -=S=- (usd, 12-23) Properties' closed sections whose rows are not built yet, by the section's
+   * identifier: built when it opens (#sk_buildOpenedSections:). */
+  NSMutableDictionary<NSString *, SKSection *> *_unbuilt;
   /** #g_data_generation at the last refresh (see #sk_undoReloaded). */
   uint64_t _seen_generation;
   /** Its region, editor and window, by name (F2; #region, #area and #wmWin find them now). */
@@ -3433,10 +3459,57 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
      * the main 3D view's sidebar region; a panel not read whole yet is named, not drawn. */
     std::string sections;
     bool addon_not_whole = false;
-    if (!_view3d_category.empty()) {
+    if (_view3d_category == view3d_addons_category()) {
+      /* -=S=- (interface, 12-20) The sidebar's Add-ons: never Blender-drawn. */
+      int count = 0;
+      sections = view3d_addons_sections(C, self.wmWin, &count);
+    }
+    else if (!_view3d_category.empty()) {
       sidebar_category_read(C, self.wmWin, _view3d_category, sections, true, &addon_not_whole);
     }
-    g_view3d_sidebar_blender_draws = addon_not_whole;
+    /* -=S=- (editors, 12-20, an add-on's report: "popping open and shutting") The answer holds
+     * while the category stays: an add-on's panel can poll on the sidebar's own state (one shown
+     * only while the region is shut, 1 px wide), so Blender's region drawn wide read the category
+     * empty, the native sidebar took the place back, the region shut, the panel showed again and
+     * Blender drew it: every few turns, without end. Once Blender draws a category, it keeps
+     * drawing it while that category reads nothing native here; another category, one the reader
+     * reads whole, or the sidebar's Add-ons (never Blender-drawn) gives the place back. The
+     * category is Blender's own record of the tab chosen last: while Blender's region is wide
+     * such a panel polls false, its category is listed nowhere and the one read falls back to
+     * another (Item), though the region's choice is still the add-on's. */
+    static std::string blender_draws_category;
+    const bool addons_list = _view3d_category == view3d_addons_category();
+    std::string region_choice;
+    {
+      ScrArea *sidebar_area = nullptr;
+      ARegion *sidebar = main_sidebar(self.wmWin, &sidebar_area);
+      const PanelCategoryStack *pc = sidebar ? sidebar->panels_category_active.first() : nullptr;
+      if (pc && sidebar->runtime->type) {
+        /* (A category still there: an add-on turned off takes its panels, and its place.) */
+        for (const PanelType &pt : sidebar->runtime->type->paneltypes) {
+          if (STREQ(pt.category, pc->idname)) {
+            region_choice = pc->idname;
+            break;
+          }
+        }
+      }
+    }
+    const bool held = !blender_draws_category.empty() && region_choice == blender_draws_category;
+    /* -=S=- (interface, 12-21, with editors) The Add-ons list is its own pane and host since U6,
+     * refreshed beside the N Panel's: it has no say over the N Panel's place, so it leaves the
+     * hold and the flag as the N Panel's host left them (clearing them each turn brought the
+     * loop back). */
+    if (addons_list) {
+    }
+    else if (addon_not_whole) {
+      blender_draws_category = _view3d_category;
+    }
+    else if (!held || (_view3d_category == blender_draws_category && !sections.empty())) {
+      blender_draws_category.clear();
+    }
+    if (!addons_list) {
+      g_view3d_sidebar_blender_draws = addon_not_whole || !blender_draws_category.empty();
+    }
     if (sections != _reader_json) {
       reader_before = _reader_desc;
       _reader_json = sections;
@@ -3460,6 +3533,13 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
     std::string sections;
     std::string category = std::string(_panelSetName.UTF8String).substr(
         strlen(k_area_sidebar_prefix));
+    if (category == k_area_addons_category) {
+      /* -=S=- (interface, 12-20) The editor's Add-ons list (Editors > Add-ons). */
+      int count = 0;
+      sections = view3d_addons_sections(
+          C, self.wmWin, &count, area_sidebar_area(self.wmWin, self.area));
+      category.clear();
+    }
     if (category == "*") {
       /* -=S=- (interface, 12-16) Every category the editor's sidebar has now, in Blender's tab
        * order (the drawer bar's Sidebar button for the editors with no set of their own). */
@@ -3568,6 +3648,16 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
                                                              t0)
                        .count();
   }
+  else if (_unbuilt.count > 0) { /* -=S=- (usd, 12-23) */
+    const size_t first = _rows.size();
+    if ([self sk_buildOpenedSections:visible context:C roots:roots subsection:NO]) {
+      [self sk_nameControlsFrom:first];
+      [self sk_noteBoundIds];
+      [self sk_subscribeWithContext:C];
+      [_stack layoutIfNeeded];
+      trace("panels refresh: a section opened, %d rows", int(_rows.size()));
+    }
+  }
   [self sk_updateValuesWithContext:C roots:roots];
   [self sk_refreshCurvesWithContext:C];
   [self sk_refreshRamps];
@@ -3605,6 +3695,7 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
   _value_labels.clear();
   _operator_rows.clear();
   _auto_descs.clear();
+  _unbuilt = [NSMutableDictionary dictionary];
   for (const VisibleSection &vs : visible) {
     trace("panels build: section %s", vs.desc->id.c_str());
     SKSection *section = [self sk_buildSection:vs context:C roots:roots subsection:NO];
@@ -3676,6 +3767,21 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
   if (!_addon_panels.empty()) {
     [_stack addSection:[self sk_addonPanelsSection]];
   }
+  [self sk_nameControlsFrom:0];
+  trace("panels build: layout begin");
+  [_stack layoutIfNeeded];
+  trace("panels build: layout end");
+  /* Where the list was, as far as what it holds now goes (another tab's rows, a card fewer: put
+   * back past its end the list showed nothing, 11-29). */
+  UIScrollView *list = _stack.scrollView;
+  const UIEdgeInsets inset = list.adjustedContentInset;
+  const CGFloat end = MAX(-inset.top,
+                          list.contentSize.height - list.bounds.size.height + inset.bottom);
+  list.contentOffset = CGPointMake(offset.x, MIN(offset.y, end));
+}
+
+- (void)sk_nameControlsFrom:(const size_t)first
+{
   /* Each property control says what it edits, as an accessibility identifier: `prop:` and the
    * property's Python path (`bpy.data.objects["Cube"].modifiers["Array"].count`, a component's
    * with its index). UI tests find a control by it and read the value back from Blender. */
@@ -3696,7 +3802,8 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
       control.accessibilityIdentifier = ns("prop:" + *path);
     }
   };
-  for (const LiveRow &row : _rows) {
+  for (size_t r = first; r < _rows.size(); r++) {
+    const LiveRow &row = _rows[r];
     const NSUInteger count = row.controls.count;
     for (NSUInteger i = 0; i < count; i++) {
       name_control(row.controls[i], row.binding, count > 1 ? int(i) : row.binding.index);
@@ -3705,16 +3812,87 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
       name_control(row.trailing_views[i], row.trailing[i], row.trailing_index[i]);
     }
   }
-  trace("panels build: layout begin");
-  [_stack layoutIfNeeded];
-  trace("panels build: layout end");
-  /* Where the list was, as far as what it holds now goes (another tab's rows, a card fewer: put
-   * back past its end the list showed nothing, 11-29). */
-  UIScrollView *list = _stack.scrollView;
-  const UIEdgeInsets inset = list.adjustedContentInset;
-  const CGFloat end = MAX(-inset.top,
-                          list.contentSize.height - list.bounds.size.height + inset.bottom);
-  list.contentOffset = CGPointMake(offset.x, MIN(offset.y, end));
+}
+
+/** A section's identifier; per item (each modifier its own open sub-panels). */
+static NSString *section_identifier(const VisibleSection &vs)
+{
+  return ns(vs.item_key.empty() ? vs.desc->id : vs.desc->id + "@" + vs.item_key);
+}
+
+/** -=S=- (usd, 12-23, the user: "I want them all to be pretty snappy") A closed section of
+ * Properties' own tabs is its header only until it opens: most of a tab's rows are in closed
+ * sections ("All Properties" has one for every property of the object), and building and laying
+ * them out was most of Properties' first open. */
+- (BOOL)sk_buildsWhenOpened:(SKSection *)section
+{
+  return !section.expanded && !_rows_only && !_plain && _unbuilt != nil && self.area &&
+         self.area->spacetype == SPACE_PROPERTIES && g_sidebar_native.empty();
+}
+
+/** The rows of the sections opened since they were built closed, into the section they belong in;
+ * their data as this refresh found it. True when it built any. */
+- (BOOL)sk_buildOpenedSections:(const std::vector<VisibleSection> &)sections
+                       context:(bContext *)C
+                         roots:(const Roots &)roots
+                    subsection:(BOOL)subsection
+{
+  BOOL built = NO;
+  for (const VisibleSection &vs : sections) {
+    NSString *identifier = section_identifier(vs);
+    SKSection *section = _unbuilt[identifier];
+    if (section == nil) {
+      /* (Built: one in it may have opened. Its item's name is its sub-sections' too.) */
+      const std::string prev_context = _building_each_context;
+      const int prev_index = _building_each_index;
+      [self sk_noteItemOf:vs subsection:subsection];
+      built |= [self sk_buildOpenedSections:vs.children context:C roots:roots subsection:YES];
+      _building_each_context = prev_context;
+      _building_each_index = prev_index;
+      continue;
+    }
+    if (!section.expanded) {
+      continue;
+    }
+    [_unbuilt removeObjectForKey:identifier];
+    /* Blender's panels in it take their place after its own, not after the whole tab's
+     * (#_blender_panels_built is in the host's order). */
+    const std::string &own = vs.desc->state_panel.empty() ? _panel_of[vs.desc->id] :
+                                                            vs.desc->state_panel;
+    auto place = std::find(_blender_panels_built.begin(), _blender_panels_built.end(), own);
+    if (place != _blender_panels_built.end()) {
+      ++place;
+    }
+    const std::vector<std::string> after(place, _blender_panels_built.end());
+    _blender_panels_built.erase(place, _blender_panels_built.end());
+    [self sk_addRowsOf:vs to:section context:C roots:roots subsection:subsection];
+    _blender_panels_built.insert(_blender_panels_built.end(), after.begin(), after.end());
+    built = YES;
+  }
+  return built;
+}
+
+/** A sub-section of an item keeps the item's context name (its operators act on that item, as
+ * Blender's sub-panels do). An item's own index, with or without a context name (Script
+ * Directories have none). */
+- (void)sk_noteItemOf:(const VisibleSection &)vs subsection:(BOOL)subsection
+{
+  if (!vs.desc->each_context.empty() || !subsection) {
+    _building_each_context = vs.desc->each_context;
+    _building_each_index = vs.item_index;
+  }
+  if (vs.item_index >= 0) {
+    _building_each_index = vs.item_index;
+  }
+}
+
+/** The Blender panels a section not built stands for, for the parity check (#_panel_of). */
+- (void)sk_notePanelsOf:(const std::vector<VisibleSection> &)sections
+{
+  for (const VisibleSection &vs : sections) {
+    _panel_of[vs.desc->id] = vs.desc->panel_id.empty() ? vs.desc->id : vs.desc->panel_id;
+    [self sk_notePanelsOf:vs.children];
+  }
 }
 
 - (SKSection *)sk_buildSection:(const VisibleSection &)vs
@@ -3723,8 +3901,7 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
                     subsection:(BOOL)subsection
 {
   const SectionDesc &sd = *vs.desc;
-  /* Per item (each modifier its own open sub-panels). */
-  NSString *identifier = ns(vs.item_key.empty() ? sd.id : sd.id + "@" + vs.item_key);
+  NSString *identifier = section_identifier(vs);
   /* An add-on's section says whose it is (add-on description files, Gate 2 design). */
   NSString *base_title = vs.item_title.empty() ? ns(sd.title) : ns(vs.item_title);
   NSString *title = sd.addon.empty() ?
@@ -3864,20 +4041,38 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
     }
   }
 
+  if ([self sk_buildsWhenOpened:section]) { /* -=S=- (usd, 12-23) */
+    _unbuilt[identifier] = section;
+    [self sk_notePanelsOf:vs.children];
+    SKSectionToggleHandler toggled = section.onToggle;
+    __weak SHPanelHost *weak_host = self;
+    section.onToggle = ^(SKSection *s, BOOL expanded) {
+      if (toggled) {
+        toggled(s, expanded);
+      }
+      SHPanelHost *host = weak_host;
+      if (expanded && host != nil && host->_unbuilt[s.identifier] == s) {
+        host_run(host, nullptr, [weak_host](bContext *C2) { [weak_host refreshWithContext:C2]; });
+      }
+    };
+    return section;
+  }
+  [self sk_addRowsOf:vs to:section context:C roots:roots subsection:subsection];
+  return section;
+}
+
+- (void)sk_addRowsOf:(const VisibleSection &)vs
+                  to:(SKSection *)section
+             context:(bContext *)C
+               roots:(const Roots &)roots
+          subsection:(BOOL)subsection
+{
+  const SectionDesc &sd = *vs.desc;
   RnaResolver resolver(roots, vs.data);
   std::string heading_shown;
   const std::string prev_each_context = _building_each_context;
   const int prev_each_index = _building_each_index;
-  /* A sub-section of an item keeps the item's context name (its operators act on that item, as
-   * Blender's sub-panels do). */
-  if (!sd.each_context.empty() || !subsection) {
-    _building_each_context = sd.each_context;
-    _building_each_index = vs.item_index;
-  }
-  /* An item's own index, with or without a context name (Script Directories have none). */
-  if (vs.item_index >= 0) {
-    _building_each_index = vs.item_index;
-  }
+  [self sk_noteItemOf:vs subsection:subsection];
   for (int i : vs.rows) {
     const RowDesc &rd = sd.rows[i];
     if (rd.kind == RowKind::Auto) {
@@ -3910,7 +4105,6 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
   }
   _building_each_context = prev_each_context;
   _building_each_index = prev_each_index;
-  return section;
 }
 
 - (UIView *)sk_buildRow:(const RowDesc &)rd
@@ -4741,10 +4935,12 @@ static NSString *icon_toggle_role(const TrailingDesc &td, const PropInfo &info)
       SKTextField *text = [[SKTextField alloc] init];
       text.accessibilityLabel = label ?: ns(info.name);
       __weak SHPanelHost *weak_self = self;
+      /* -=S=- (editors, 12-25, A90) Only when the text changed since typing began: the field
+       * shows line breaks as spaces, so a mere tap in it wrote three lines back as one. */
       [text addAction:[UIAction actionWithHandler:^(UIAction *action) {
-              [weak_self sk_textCommitted:row_index text:text.text ?: @""];
+              [weak_self sk_textCommitted:row_index text:text.text ?: @"" typed:YES];
             }]
-          forControlEvents:UIControlEventEditingDidEnd];
+          forControlEvents:UIControlEventValueChanged];
       [live.controls addObject:text];
       const PropertySubType path_kind = RNA_property_subtype(live.binding.prop);
       if (!ELEM(path_kind, PROP_FILEPATH, PROP_DIRPATH)) {
@@ -5028,9 +5224,9 @@ static NSString *icon_toggle_role(const TrailingDesc &td, const PropInfo &info)
     name.text = ns(item_name);
     __weak SKTextField *weak_name = name;
     [name addAction:[UIAction actionWithHandler:^(UIAction *) {
-            [weak_self sk_textCommitted:name_index text:weak_name.text ?: @""];
+            [weak_self sk_textCommitted:name_index text:weak_name.text ?: @"" typed:YES];
           }]
-        forControlEvents:UIControlEventEditingDidEnd];
+        forControlEvents:UIControlEventValueChanged]; /* -=S=- (editors, 12-25, A90) As above. */
     name_row.controls = [NSMutableArray arrayWithObject:name];
     _rows.push_back(std::move(name_row));
   }
@@ -5729,6 +5925,28 @@ static NSString *icon_toggle_role(const TrailingDesc &td, const PropInfo &info)
                            data:(const PointerRNA &)data
                     contextName:(const std::string &)context_name
 {
+  if (rd.op == "sharit.show_in_blenders_sidebar") {
+    /* -=S=- (interface, 12-20, the master's word) In the sidebar's Add-ons list, a panel the
+     * reader doesn't read whole: Blender's own sidebar at its category, where Blender draws it
+     * (no operator of Blender's: SHARiT's sidebar leaves the list for that category). */
+    std::string category;
+    for (const auto &[name, value] : rd.op_props) {
+      if (name == "category" && value.size() >= 2) {
+        category = value.substr(1, value.size() - 2);
+      }
+    }
+    SKButton *button = [SKButton buttonWithTitle:ns(rd.text)
+                                            icon:rd.icon.empty() ? nil : ns(rd.icon)
+                                           style:SKButtonStyleField];
+    button.accessibilityIdentifier = @"addons.show_in_blenders_sidebar";
+    [button addAction:[UIAction actionWithHandler:^(UIAction *) {
+              door::run(door::Where::window(), [category](bContext *C) {
+                view3d_sidebar_show_category(C, category);
+              });
+            }]
+          forControlEvents:UIControlEventPrimaryActionTriggered];
+    return button;
+  }
   wmOperatorType *ot = WM_operatortype_find(rd.op.c_str(), true);
   if (ot == nullptr) {
     return nil;
@@ -7236,12 +7454,24 @@ static UILabel *addon_value_label(NSString *text, UITraitCollection *traits)
     return;
   }
   const Binding b = s->active;
-  host_run(self, nullptr, [h = hold(b), index](bContext *C) {
+  __weak __typeof(self) weak_self = self;
+  host_run(self, nullptr, [h = hold(b), index, weak_self, list_index](bContext *C) {
     const std::optional<Binding> found = binding_now(C, h);
     if (!found) {
       return; /* (Its data is gone: nothing to edit.) */
     }
     const Binding &b = *found;
+    /* -=S=- (interface, 12-25) Another shape key makes the edit mesh again: not under a tool that
+     * is changing data. The list shows the active one again. */
+    if (STREQ(RNA_property_identifier(b.prop), "active_shape_key_index") &&
+        door::tool_is_changing_data(C))
+    {
+      if (ListRowState *held = [weak_self sk_list:list_index]) {
+        held->stamp.clear();
+      }
+      WM_event_add_notifier(C, NC_WINDOW, nullptr);
+      return;
+    }
     set_number(C, b, -1, index);
     finish_edit(C, b, -1);
   });
@@ -8163,7 +8393,16 @@ static UILabel *addon_value_label(NSString *text, UITraitCollection *traits)
       const uint32_t bits = info.animatable ? prop_state(C, live.binding, component) : 0;
       if ([view isKindOfClass:SKControl.class]) {
         ((SKControl *)view).propertyState = kit_state(bits, active);
-        ((SKControl *)view).enabled = editable;
+        /* -=S=- (editors, 12-25, A90) A field of one line is closed while its text has several:
+         * typing in it would join them (a text strip's, a String node's). */
+        const bool lines = [view isKindOfClass:SKTextField.class] &&
+                           holds_line_break(live.binding);
+        ((SKControl *)view).enabled = editable && !lines;
+        if ([view isKindOfClass:SKTextField.class]) {
+          ((SKTextField *)view).textField.accessibilityHint =
+              lines ? @"This text has several lines and cannot be edited here" :
+                      ((SKTextField *)view).tooltip;
+        }
       }
       else {
         view.userInteractionEnabled = editable;
@@ -8232,7 +8471,8 @@ static UILabel *addon_value_label(NSString *text, UITraitCollection *traits)
         for (SKToggleButton *t in ((SHEnumFlagList *)view).toggles) {
           t.value = (value & int(t.tag)) != 0;
           t.enabled = editable;
-          t.propertyState = kit_state(bits, live.active);
+          /* (-=S=- interface, 12-23: the row's own `active`, its leading check box counted.) */
+          t.propertyState = kit_state(bits, active);
         }
       }
       else if ([view isKindOfClass:SHEnumAdaptive.class]) {
@@ -8240,6 +8480,18 @@ static UILabel *addon_value_label(NSString *text, UITraitCollection *traits)
         for (const EnumItemInfo &item : info.items) {
           if (item.value == value && !item.separator) {
             [(SHEnumAdaptive *)view setSelectedIdentifier:ns(item.identifier)];
+          }
+        }
+        /* -=S=- (editors, 12-23, rule 25) Greyed as Blender's `active = False` (Puck Style with the
+         * puck off). The holder is no control, so the state above never reached its two forms.
+         * -=S=- (interface, 12-23) Nor Blender's keyed, animated and driven colors, nor a linked
+         * data-block's disabled look: both as any other control. */
+        for (SKControl *form in @[ ((SHEnumAdaptive *)view).segmented,
+                                   ((SHEnumAdaptive *)view).popup ])
+        {
+          form.propertyState = kit_state(bits, active);
+          if (form.enabled != editable) {
+            form.enabled = editable;
           }
         }
       }
@@ -8872,18 +9124,29 @@ static UILabel *addon_value_label(NSString *text, UITraitCollection *traits)
 
 - (void)sk_textCommitted:(size_t)row_index text:(NSString *)text
 {
+  [self sk_textCommitted:row_index text:text typed:NO];
+}
+
+/** \a typed: from a field of one line, which must not write over a text of several
+ * (#holds_line_break; the field may have been open when the text got them).
+ * -=S=- (editors, 12-25, A90) */
+- (void)sk_textCommitted:(size_t)row_index text:(NSString *)text typed:(BOOL)typed
+{
   const LiveRow *live = [self sk_row:row_index];
   if (live == nullptr) {
     return;
   }
   const Binding b = live->binding;
   const std::string value = text.UTF8String;
-  host_run(self, nullptr, [h = hold(b), value](bContext *C) {
+  host_run(self, nullptr, [h = hold(b), value, typed](bContext *C) {
     const std::optional<Binding> found = binding_now(C, h);
     if (!found) {
       return; /* (Its data is gone: nothing to edit.) */
     }
     const Binding &b = *found;
+    if (typed && holds_line_break(b)) {
+      return;
+    }
     set_string(C, b, value);
     finish_edit(C, b, -1);
   });
@@ -9162,6 +9425,7 @@ static UILabel *addon_value_label(NSString *text, UITraitCollection *traits)
   tools.alignment = UIStackViewAlignmentCenter;
   tools.translatesAutoresizingMaskIntoConstraints = NO;
   UIScrollView *tool_scroll = [[UIScrollView alloc] init];
+  tool_scroll.showsVerticalScrollIndicator = NO; /* -=S=- (sculpt, 12-24) Rule 35. */
   tool_scroll.showsHorizontalScrollIndicator = NO;
   tool_scroll.translatesAutoresizingMaskIntoConstraints = NO;
   [tool_scroll addSubview:tools];
@@ -9648,6 +9912,8 @@ std::map<keys::Place, SHPanelHost *> &blender::ed::sharit::panels_private::hosts
   return map;
 }
 
+extern "C" void GHOST_iosPointerOverNative(float screen_x, float screen_y); /* (-=S=- A92) */
+
 /** Passes touches through except on a native editor. */
 @interface SHPassthroughView : UIView
 @end
@@ -9656,6 +9922,16 @@ std::map<keys::Place, SHPanelHost *> &blender::ed::sharit::panels_private::hosts
 {
   UIView *hit = [super hitTest:point withEvent:event];
   return (hit == self) ? nil : hit;
+}
+/** -=S=- (interface, 12-25, A92) The pointer over a native view that is no canvas (the bench's
+ * hover comes by this name): kept for the next key (#GHOST_iosPointerOverNative). */
+- (int)sharitHoverAtScreen:(CGPoint)on_screen height:(CGFloat)height
+{
+  if (height > 0.0) {
+    return 0; /* The Pencil's. */
+  }
+  GHOST_iosPointerOverNative(float(on_screen.x), float(on_screen.y));
+  return 1;
 }
 @end
 
@@ -9666,6 +9942,67 @@ static bool g_way_partial = false;
 static std::vector<CGRect> g_way_rects;
 
 extern "C" void GHOST_iosCommitTextEntry(void);
+
+/* -=S=- (editors, 12-25, A12) Who holds the keyboard says so itself (an action to nobody goes to
+ * the key window's first responder). */
+static __weak UIResponder *g_keyboard_holder = nil;
+@interface UIResponder (SHKeyboardHolder)
+- (void)sh_nameKeyboardHolder:(id)sender;
+@end
+@implementation UIResponder (SHKeyboardHolder)
+- (void)sh_nameKeyboardHolder:(id)sender
+{
+  g_keyboard_holder = self;
+}
+@end
+
+/** The nearest view of the class `cls` that `view` is in, itself included. */
+static UIView *view_around(UIView *view, Class cls)
+{
+  while (view != nil && ![view isKindOfClass:cls]) {
+    view = view.superview;
+  }
+  return view;
+}
+
+/** -=S=- (editors, 12-25, A12) The text field of `window` whose typing a touch that begins on
+ * `touched`, in the same window, ends; null: none. As in Blender a click elsewhere ends an entry
+ * and keeps it: a name or a search went on holding a hardware keyboard after a tap on a tool or
+ * another editor's row, and X or Z was typed into it.
+ * Left alone: a touch in the field, or in the kit's control or color picker around it; a field or
+ * a touch in a popover, a menu or a search list, all in the kit's one overlay view (the number
+ * pad too, which is no text field); anything while UIKit presents a sheet here. The on-screen
+ * keyboard, the number pad over Blender's fields and system sheets have windows of their own,
+ * whose touches never come here. */
+static UITextField *typing_a_touch_ends(UIWindow *window, UIView *touched)
+{
+  g_keyboard_holder = nil;
+  [UIApplication.sharedApplication sendAction:@selector(sh_nameKeyboardHolder:)
+                                           to:nil
+                                         from:nil
+                                     forEvent:nil];
+  UIResponder *holder = g_keyboard_holder;
+  g_keyboard_holder = nil;
+  if (![holder isKindOfClass:UITextField.class] || touched == nil) {
+    return nil;
+  }
+  UITextField *field = (UITextField *)holder;
+  Class overlay = NSClassFromString(@"SKOverlayHostView");
+  if (field.window != window || window.rootViewController.presentedViewController != nil ||
+      overlay == nil || view_around(field, overlay) != nil || view_around(touched, overlay) != nil)
+  {
+    return nil;
+  }
+  UIView *control = view_around(field.superview, SKControl.class);
+  UIView *picker = view_around(field, SKColorPicker.class);
+  if ([touched isDescendantOfView:field] ||
+      (control != nil && [touched isDescendantOfView:control]) ||
+      (picker != nil && [touched isDescendantOfView:picker]))
+  {
+    return nil;
+  }
+  return field;
+}
 
 @interface SHOverlayWindow : UIWindow
 @end
@@ -9696,10 +10033,31 @@ extern "C" void GHOST_iosCommitTextEntry(void);
       }
     }
   }
+  if (event.type == UIEventTypeTouches) {
+    /* -=S=- (editors, 12-25, A12) */
+    for (UITouch *touch in event.allTouches) {
+      if (touch.window == self && touch.phase == UITouchPhaseBegan) {
+        if (UITextField *field = typing_a_touch_ends(self, touch.view)) {
+          /* After the touch has been handed on: ending the entry can change the views under it. */
+          dispatch_async(dispatch_get_main_queue(), ^{
+            if (field.isFirstResponder) {
+              [field resignFirstResponder];
+            }
+          });
+          break;
+        }
+      }
+    }
+  }
   [super sendEvent:event];
 }
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event
 {
+  /* -=S=- (sculpt, 12-25, rule 47) A tool begun by a key or a mouse has the pointer wherever it is,
+   * as in Blender: over a canvas or a native control its moves, clicks and wheel are the tool's. */
+  if (blender::ed::sharit::running_tool::blenders_way()) {
+    return nil;
+  }
   UIView *hit = [super hitTest:point withEvent:event];
   /* -=S=- (12-08, GitHub issue 1): on iPadOS 26 UIKit puts a plain UIView between the window's
    * drop-shadow view and the root view controller's view (iPadOS 27 has none). The root view lets
@@ -9782,7 +10140,14 @@ static void overlay_update_visibility()
   if (g_overlay_window == nil) {
     return;
   }
-  const bool empty = g_overlay_window.rootViewController.view.subviews.count == 0;
+  /* -=S=- (interface, 12-23) Hidden views count as none: a kept Properties host (#sync_hosts). */
+  bool empty = true;
+  for (UIView *v in g_overlay_window.rootViewController.view.subviews) {
+    if (!v.hidden) {
+      empty = false;
+      break;
+    }
+  }
   const BOOL hidden = (empty || g_give_way) ? YES : NO;
   if (g_overlay_window.hidden != hidden) {
     g_overlay_window.hidden = hidden;
@@ -9976,6 +10341,10 @@ UIView *native_container()
     g_overlay_window = [[SHOverlayWindow alloc] initWithWindowScene:blender.windowScene];
     g_overlay_window.backgroundColor = UIColor.clearColor;
     g_overlay_window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    /* -=S=- (usd, 12-22, the master's decision): our accent, as every other window of ours has
+     * it. iPadOS's own views in this window (the drawer's Files browser) take only the window's
+     * tint; UIKit controls here with no tint of their own follow it too. */
+    g_overlay_window.tintColor = SKTheme.accent;
     g_overlay_window.rootViewController = controller;
     trace("native overlay window created");
   }
@@ -10684,6 +11053,151 @@ std::vector<std::string> blender::ed::sharit::view3d_sidebar_categories(
   return out;
 }
 
+/* -=S=- (interface, 12-20, the user's top priority) The sidebar's Add-ons: one row per add-on
+ * with panels in the main 3D view's sidebar, by the panel class's module (`PanelType.owner_id`,
+ * the add-on's package), all its categories together, in registration order. */
+
+const std::string &blender::ed::sharit::view3d_addons_category()
+{
+  static const std::string marker = "\x01" "addons";
+  return marker;
+}
+
+/** The add-ons' rows as sections: each a closed section titled with the add-on's name (its
+ * manifest or `bl_info` name), its panels (with their sub-panels) as the reader reads them
+ * inside. A panel the reader doesn't read whole names where it is reached for now; an add-on
+ * whose panels all fail their poll here says so. `r_count`: the add-ons listed. */
+static std::string view3d_addons_sections(bContext *C,
+                                          wmWindow *win,
+                                          int *r_count,
+                                          ScrArea *in_area)
+{
+  *r_count = 0;
+  /* (The main 3D view's sidebar; -=S=- (interface, 12-20) or another editor's, `in_area`.) */
+  ScrArea *area = in_area;
+  ARegion *region = in_area ? BKE_area_find_region_type(in_area, RGN_TYPE_UI) :
+                              main_sidebar(win, &area);
+  if (C == nullptr || region == nullptr || region->runtime->type == nullptr ||
+      (in_area == nullptr && area->spacetype != SPACE_VIEW3D))
+  {
+    return {};
+  }
+  struct Addon {
+    std::string module;
+    std::string panels;
+    int shown = 0;
+  };
+  std::vector<Addon> addons;
+  with_region_context(C, win, area, region, [&]() {
+    const WorkSpace *workspace = CTX_wm_workspace(C);
+    for (PanelType &pt : region->runtime->type->paneltypes) {
+      if (pt.parent != nullptr || pt.owner_id[0] == '\0' || (pt.flag & PANEL_TYPE_INSTANCED)) {
+        continue;
+      }
+      if (workspace && !BKE_workspace_owner_id_check(workspace, pt.owner_id)) {
+        continue;
+      }
+      auto it = std::find_if(addons.begin(), addons.end(), [&](const Addon &a) {
+        return a.module == pt.owner_id;
+      });
+      if (it == addons.end()) {
+        addons.push_back({pt.owner_id, "", 0});
+        it = addons.end() - 1;
+      }
+      if (!sidebar_panel_in_mode(C, area, pt) || (pt.draw && pt.poll && !pt.poll(C, &pt))) {
+        continue;
+      }
+      const ReadPanel read = layout_reader_read_panel(
+          C, &pt, region->winx > 100 ? region->winx : 500);
+      std::string section;
+      if (read.whole && !read.section_json.empty()) {
+        section = read.section_json;
+      }
+      else if (!read.whole && in_area) {
+        /* -=S=- (interface, 12-20) Another editor's: Blender's own sidebar is never offered there
+         * in Touch (editors, 12-18), so the panel is named, as its Sidebar names none. */
+        section = "{\"id\": " + layout_reader_json_string(pt.idname) + ", \"title\": " +
+                  layout_reader_json_string(CTX_IFACE_(pt.translation_context, pt.label)) +
+                  ", \"rows\": [{\"label\": \"Not shown here yet\"}]}";
+      }
+      else if (!read.whole) {
+        /* (Not drawn by Blender inside a native row: where it is reached for now.) */
+        section = "{\"id\": " + layout_reader_json_string(pt.idname) + ", \"title\": " +
+                  layout_reader_json_string(CTX_IFACE_(pt.translation_context, pt.label)) +
+                  ", \"rows\": [{\"label\": \"Not shown here yet\"}, "
+                  "{\"operator\": \"sharit.show_in_blenders_sidebar\", \"text\": "
+                  "\"Show in Blender's Sidebar\", \"icon\": \"WINDOW\", \"props\": "
+                  "{\"category\": " + layout_reader_json_string(pt.category) + "}}]}";
+      }
+      if (!section.empty()) {
+        it->panels += std::string(it->panels.empty() ? "" : ", ") + section;
+        it->shown++;
+      }
+    }
+  });
+  static std::map<std::string, std::string> names;
+  std::string out;
+  for (const Addon &a : addons) {
+    auto found = names.find(a.module);
+    if (found == names.end()) {
+      found = names.emplace(a.module, addon_display_name(a.module)).first;
+    }
+    std::string section = "{\"id\": " + layout_reader_json_string("sharit.addon." + a.module) +
+                          ", \"title\": " + layout_reader_json_string(found->second) +
+                          ", \"closed\": true, ";
+    if (a.shown == 0) {
+      section += "\"rows\": [{\"label\": \"Nothing to show in this mode\"}]}";
+    }
+    else {
+      section += "\"rows\": [], \"children\": [" + a.panels + "]}";
+    }
+    out += std::string(out.empty() ? "" : ", ") + section;
+    (*r_count)++;
+  }
+  if (out.empty()) {
+    /* No add-on with panels here: one line, and the way to them. */
+    out = "{\"id\": \"sharit.addons.none\", \"title\": \"Add-ons\", \"hide_header\": true, "
+          "\"rows\": [{\"label\": \"No add-on has panels here\"}, "
+          "{\"operator\": \"screen.userpref_show\", \"text\": \"Add-ons in Preferences\", "
+          "\"icon\": \"PREFERENCES\", \"props\": {\"section\": \"ADDONS\"}}]}";
+  }
+  return out;
+}
+
+const char *blender::ed::sharit::area_addons_set_if_any(bContext *C, wmWindow *win, ScrArea *area)
+{
+  static const std::string set = std::string(k_area_sidebar_prefix) + k_area_addons_category;
+  return area && view3d_addons_count(C, win, area) > 0 ? set.c_str() : nullptr;
+}
+
+int blender::ed::sharit::view3d_addons_count(bContext *C, wmWindow *win, ScrArea *in_area)
+{
+  int count = 0;
+  ScrArea *area = in_area;
+  ARegion *region = in_area ? BKE_area_find_region_type(in_area, RGN_TYPE_UI) :
+                              main_sidebar(win, &area);
+  if (C == nullptr || region == nullptr || region->runtime->type == nullptr) {
+    return 0;
+  }
+  with_region_context(C, win, area, region, [&]() {
+    const WorkSpace *workspace = CTX_wm_workspace(C);
+    std::set<std::string> modules;
+    for (PanelType &pt : region->runtime->type->paneltypes) {
+      /* -=S=- (interface, 12-20) An add-on with a panel that shows now (its mode and its poll):
+       * a bundled add-on's panel that polls false here (glTF's and Pose Library's in the Dope
+       * Sheet) brings no Add-ons entry where nothing would show. */
+      if (pt.parent == nullptr && pt.owner_id[0] && !(pt.flag & PANEL_TYPE_INSTANCED) &&
+          (!workspace || BKE_workspace_owner_id_check(workspace, pt.owner_id)) &&
+          sidebar_panel_in_mode(C, area, pt) && !(pt.draw && pt.poll && !pt.poll(C, &pt)))
+      {
+        modules.insert(pt.owner_id);
+      }
+    }
+    count = int(modules.size());
+  });
+  return count;
+}
+
 std::string blender::ed::sharit::view3d_sidebar_category(wmWindow *win,
                                                         const std::vector<std::string> &categories)
 {
@@ -10912,9 +11426,40 @@ static void host_schedule_message_refresh(SHPanelHost *host)
   });
 }
 
+/** -=S=- (interface, 12-23) Removes a kept host: as #sync_hosts removes one (it is off the bus). */
+static void host_remove(SHPanelHost *host, const char *why)
+{
+  trace("panels: host removed (%s)", why);
+  [host sk_unsubscribe];
+  [host removeFromSuperview];
+  /* (The frame's list of native regions is by address: the one this host put there, read from
+   * no memory, so a freed region is fine.) */
+  frame_region_native_set(reinterpret_cast<const ARegion *>(host.nativeRegionAddress), false);
+}
+
+/** -=S=- (interface, 12-23) After a file load, the kept hosts go: their editor is the old file's,
+ * and the reopen builds from the new one. Run first by both #sync_hosts and
+ * #run_pending_refreshes, so no kept host is shown again across a load. */
+static void drop_kept_hosts()
+{
+  if (!g_kept_hosts_stale) {
+    return;
+  }
+  g_kept_hosts_stale = false;
+  for (auto it = hosts().begin(); it != hosts().end();) {
+    if (it->second.kept) {
+      host_remove(it->second, "kept across a file load");
+      it = hosts().erase(it);
+      continue;
+    }
+    ++it;
+  }
+}
+
 static void run_pending_refreshes()
 {
   g_refresh_scheduled = false;
+  drop_kept_hosts();
   std::vector<PendingRefresh> pending = std::move(g_pending_refreshes);
   g_pending_refreshes.clear();
   bContext *C = door::context();
@@ -10969,6 +11514,13 @@ static void run_pending_refreshes()
       }
       host.frame = region_frame(p.win, p.region, window);
       host.hidden = NO;
+      /* -=S=- (interface, 12-23) A kept host shown again: the refresh rebuilds only if its set of
+       * sections differs (the signature), else it updates the values; either way it is on the
+       * message bus again. */
+      host.inDrawer = p.area == frame_drawer_area(WM_window_get_active_screen(p.win), nullptr);
+      const bool was_kept = host.kept;
+      const int builds = host.buildCount;
+      host.kept = NO;
       if (host.nativeRegionAddress != 0 && host.nativeRegionAddress != uintptr_t(p.region)) {
         /* (Its place names another region now, an editor rebuilt: the old one is off the
          * frame's list; by its address, never read.) */
@@ -10978,6 +11530,12 @@ static void run_pending_refreshes()
       frame_region_native_set(p.region, true);
       host.nativeRegionAddress = uintptr_t(p.region);
       [host refreshWithContext:C];
+      if (was_kept) {
+        if (host.buildCount == builds) {
+          [host sk_subscribeWithContext:C];
+        }
+        trace("panels: kept host shown again (%s)", host.buildCount == builds ? "values" : "built");
+      }
       trace("panels: refreshed");
     });
   }
@@ -11003,7 +11561,53 @@ static void schedule_panel_refresh(wmWindow *win, ScrArea *area, ARegion *region
   }
 }
 
+/** -=S=- (interface, 12-23) Whether the drawer `host` was in shows another editor now, on the
+ * same screen: its Properties is an editor change away, as a pane closed in the dock is a tap
+ * away. Not when the window, its screen or the drawer is gone, nor when the drawer shows
+ * Properties again and this host's place is not it. */
+static bool host_drawer_turned(SHPanelHost *host)
+{
+  bContext *C = door::context();
+  wmWindowManager *wm = C ? CTX_wm_manager(C) : nullptr;
+  if (!host.inDrawer || wm == nullptr) {
+    return false;
+  }
+  const keys::Place &place = [host place];
+  for (wmWindow &win : wm->windows) {
+    if (win.winid != place.winid) {
+      continue;
+    }
+    const bScreen *screen = WM_window_get_active_screen(&win);
+    if (screen == nullptr || screen->id.session_uid != place.screen_uid) {
+      return false;
+    }
+    const ScrArea *drawer = frame_drawer_area(screen, nullptr);
+    return drawer != nullptr && drawer->spacetype != SPACE_PROPERTIES;
+  }
+  return false;
+}
+
 /** Hosts follow their regions (size, removal) and the self-test runs: outside Blender's loop. */
+/* -=S=- (sculpt, 12-23, UX rule 27) The hosts at their regions' places, now (#dock_moved): places
+ * only, the rest is #sync_hosts'. */
+void blender::ed::sharit::panel_hosts_follow()
+{
+  UIWindow *window = switch_on() ? key_window() : nil;
+  if (window == nil) {
+    return;
+  }
+  for (const auto &item : hosts()) {
+    SHPanelHost *host = item.second;
+    if (region_invalid_reason(host) != nullptr) {
+      continue; /* (Taken away at the next sync.) */
+    }
+    const CGRect frame = region_frame(host.wmWin, host.region, window);
+    if (!CGRectEqualToRect(frame, host.frame)) {
+      host.frame = frame;
+    }
+  }
+}
+
 static void sync_hosts()
 {
   g_sync_scheduled = false;
@@ -11013,16 +11617,43 @@ static void sync_hosts()
   }
   UIWindow *window = key_window();
   const bool on = switch_on();
+  drop_kept_hosts();
   for (auto it = hosts().begin(); it != hosts().end();) {
     SHPanelHost *host = it->second;
     const char *reason = on ? region_invalid_reason(host) : "switch off";
+    /* -=S=- (interface, 12-23, the master's decision 12-23 10:55: "a close from the toolbar hides
+     * Properties' SHPanelHost instead of removing it") Its region hidden, or not drawn, in an
+     * editor that is still Properties on the window's screen: the host stays, hidden and off
+     * the message bus, and does nothing a tick but this check. One host a region (the map is by
+     * place). So does the drawer's while the drawer shows another editor (#host_drawer_turned).
+     * Any other reason (the area gone or another editor, another screen or workspace,
+     * the window gone, a tab with no native version, the switch off) removes it, as before;
+     * a file load removes it too (#drop_kept_hosts). It keeps no pointer of Blender's (F2: its
+     * place by name), and what its rows are bound to is checked again before its next use
+     * (undo and load counts, bound IDs alive, the rebind). */
+    const bool turned = on && reason != nullptr && host_drawer_turned(host);
+    if (turned || (reason != nullptr && (STRPREFIX(reason, "region hidden") ||
+                                         STREQ(reason, "region runtime not visible"))))
+    {
+      if (turned && host.nativeRegionAddress != 0) {
+        /* (Blender may free the region while another editor shows: off the frame's list now, by
+         * its address; the reopen's refresh puts the region it finds then on it.) */
+        frame_region_native_set(reinterpret_cast<const ARegion *>(host.nativeRegionAddress),
+                                false);
+        host.nativeRegionAddress = 0;
+      }
+      if (!host.kept) {
+        trace("panels: host kept (%s)", reason);
+        [host sk_unsubscribe];
+        host.messagePending = NO;
+        host.hidden = YES;
+        host.kept = YES;
+      }
+      ++it;
+      continue;
+    }
     if (reason != nullptr) {
-      trace("panels: host removed (%s)", reason);
-      [host sk_unsubscribe];
-      [host removeFromSuperview];
-      /* (The frame's list of native regions is by address: the one this host put there, read
-       * from no memory, so a freed region is fine.) */
-      frame_region_native_set(reinterpret_cast<const ARegion *>(host.nativeRegionAddress), false);
+      host_remove(host, reason);
       if (!on && host.region != nullptr) {
         /* Switching off: Blender's panels come back on the next layout. */
         ED_region_tag_redraw(host.region);
@@ -11591,11 +12222,17 @@ const char *tool_tab_panel_set(bContext *C, wmWindow *win, ScrArea *area, ARegio
   return set;
 }
 
-bool redo_panel_wanted(bContext *C, std::string *r_name)
+bool redo_panel_wanted(bContext *C, std::string *r_name, const char **r_why_not)
 {
+  auto no = [&](const char *why) { /* -=S=- (usd, 12-25) */
+    if (r_why_not) {
+      *r_why_not = why;
+    }
+    return false;
+  };
   wmOperator *op = WM_operator_last_redo(C);
   if (op == nullptr || op->ptr == nullptr) {
-    return false;
+    return no("Nothing to adjust");
   }
   /* As Blender's own panel polls (`interface_region_hud.cc`, `last_redo_poll`), where the
    * operator ran. */
@@ -11606,18 +12243,18 @@ bool redo_panel_wanted(bContext *C, std::string *r_name)
   wmWindow *win = CTX_wm_window(C);
   bScreen *screen = win ? WM_window_get_active_screen(win) : nullptr;
   if (screen == nullptr || BKE_screen_find_big_area(screen, SPACE_VIEW3D, 0) == nullptr) {
-    return false;
+    return no("Adjust Last Operation needs a 3D Viewport on the screen");
   }
   if (ScrArea *area = CTX_wm_area(C)) {
     const ARegion *hud = BKE_area_find_region_type(area, RGN_TYPE_HUD);
     if (hud && (hud->flag & RGN_FLAG_HIDDEN_BY_USER)) {
-      return false;
+      return no("Adjust Last Operation is off in the View menu");
     }
   }
   if (!(WM_operator_repeat_check(C, op) && WM_operator_ui_poll(op->type, op->ptr) &&
         WM_operator_poll(C, op->type)))
   {
-    return false;
+    return no("Nothing to adjust");
   }
   if (r_name) {
     *r_name = WM_operatortype_name(op->type, op->ptr);
@@ -11803,7 +12440,10 @@ bool active_property_override(PointerRNA *r_ptr, PropertyRNA **r_prop, int *r_in
 LiveRow *blender::ed::sharit::panels_private::st_find_any(SHPanelHost *host, const char *identifier)
 {
   for (LiveRow &live : [host rows]) {
-    if (live.binding.valid() && live.info.identifier == identifier) {
+    /* (interface, 12-25: or by its whole path, `actions[0].type`.) */
+    if (live.binding.valid() && (live.info.identifier == identifier ||
+                                 (live.desc != nullptr && live.desc->prop == identifier)))
+    {
       return &live;
     }
   }

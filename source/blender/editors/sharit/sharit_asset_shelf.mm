@@ -27,6 +27,8 @@
 
 #import <UIKit/UIKit.h>
 
+#import "SKMisc.h" /* -=S=- (sculpt, 12-24) SKScrollCue. */
+
 #include <algorithm>
 #include <fnmatch.h>
 #include <map>
@@ -71,6 +73,7 @@
 
 #import "SKGlass.h"
 #import "SKImageViews.h"
+#import "SKTextField.h" /* -=S=- (interface, 12-24, A79) SKMovedTouchWatch. */
 #import "SKTheme.h"
 
 #if !__has_feature(objc_arc)
@@ -464,7 +467,7 @@ static constexpr CGFloat k_pad = 10.0;
 
 /** (editors, 12-07: F5 "small") A catalog chip: its capsule stays small (Apple's small button
  * size), its touch area is the full height of the bar's 44 pt glass it sits in. */
-@interface SHShelfChip : UIButton
+@interface SHShelfChip : SKPointerButton
 @end
 
 @implementation SHShelfChip
@@ -537,6 +540,7 @@ static constexpr CGFloat k_pad = 10.0;
   /* The bar: the catalogs as chips in a glass capsule, the catalogs menu, the search field. */
   _chips_glass = [[SKGlassView alloc] initWithStyle:SKGlassStyleRegular shape:SKGlassShapeCapsule];
   _chips_scroll = [[UIScrollView alloc] init];
+  _chips_scroll.showsVerticalScrollIndicator = NO; /* -=S=- (sculpt, 12-24) Rule 35. */
   _chips_scroll.showsHorizontalScrollIndicator = NO;
   _chips_scroll.alwaysBounceHorizontal = YES;
   _chips_scroll.delegate = self;
@@ -555,7 +559,8 @@ static constexpr CGFloat k_pad = 10.0;
   [_card addSubview:_chips_glass];
 
   _menu_glass = [[SKGlassView alloc] initWithStyle:SKGlassStyleRegular shape:SKGlassShapeCircle];
-  _catalogs = [UIButton buttonWithType:UIButtonTypeSystem];
+  _catalogs = [SKPointerButton buttonWithType:UIButtonTypeSystem];
+  _catalogs.pointerInteractionEnabled = YES; /* -=S=- (usd, 12-24, A47) */
   [_catalogs setImage:[UIImage systemImageNamed:@"folder"] forState:UIControlStateNormal];
   _catalogs.showsMenuAsPrimaryAction = YES;
   _catalogs.accessibilityLabel = @"Catalogs";
@@ -566,6 +571,7 @@ static constexpr CGFloat k_pad = 10.0;
   _search = [[UISearchTextField alloc] init];
   _search.placeholder = @"Search";
   _search.delegate = self;
+  [SKMovedTouchWatch attachTo:_search]; /* -=S=- (interface, 12-24, A79) */
   _search.returnKeyType = UIReturnKeySearch;
   _search.autocorrectionType = UITextAutocorrectionTypeNo;
   [_search addTarget:self
@@ -580,6 +586,7 @@ static constexpr CGFloat k_pad = 10.0;
   _layout.minimumLineSpacing = k_spacing;
   _layout.sectionInset = UIEdgeInsetsMake(0.0, k_inset, k_pad, k_inset);
   _grid = [[UICollectionView alloc] initWithFrame:CGRectZero collectionViewLayout:_layout];
+  [SKScrollCue attachTo:_grid]; /* -=S=- (sculpt, 12-24) Rules 35, 35c. */
   _grid.backgroundColor = UIColor.clearColor;
   _grid.dataSource = self;
   _grid.delegate = self;
@@ -835,6 +842,7 @@ static constexpr CGFloat k_pad = 10.0;
       config.baseForegroundColor = SKTheme.labelPrimary;
     }
     UIButton *chip = [SHShelfChip buttonWithConfiguration:config primaryAction:nil];
+    chip.pointerInteractionEnabled = YES; /* -=S=- (usd, 12-24, A47) */
     chip.tag = NSInteger(i);
     chip.accessibilityTraits |= tab.active ? UIAccessibilityTraitSelected : 0;
     [chip addTarget:self action:@selector(sk_chip:) forControlEvents:UIControlEventTouchUpInside];
@@ -932,6 +940,12 @@ static constexpr CGFloat k_pad = 10.0;
     }
   });
   _dirty = true;
+}
+
+/* -=S=- (interface, 12-24, A79) A swipe over the field is no tap. */
+- (BOOL)textFieldShouldBeginEditing:(UITextField *)field
+{
+  return ![SKMovedTouchWatch justMovedOn:field];
 }
 
 - (BOOL)textFieldShouldReturn:(UITextField *)text_field

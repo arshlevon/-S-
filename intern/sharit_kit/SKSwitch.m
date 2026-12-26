@@ -483,4 +483,21 @@ static UIColor *switch_on_fill(void)
   return YES;
 }
 
+/* -=S=- (usd, 12-24, A47) The pointer's effect: the switch itself, or its row
+ * (#SKControl.sk_pointerEffect). */
+- (SKPointerEffect)sk_pointerEffect
+{
+  return _label.length ? SKPointerEffectHover : SKPointerEffectLift;
+}
+
+- (CGRect)sk_pointerRectOf:(UIView *)part
+{
+  return (_label.length || _track.hidden) ? part.bounds : _track.frame;
+}
+
+- (CGFloat)sk_pointerCornerRadiusOf:(UIView *)part
+{
+  return (_label.length || _track.hidden) ? SKTheme.fieldCornerRadius : _track.layer.cornerRadius;
+}
+
 @end

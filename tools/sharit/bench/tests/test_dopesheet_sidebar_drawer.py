@@ -21,6 +21,7 @@ import time
 import test_channel_long_press as lp
 import test_drawer_headers as headers
 import workspace_steps as steps
+import workspace_steps
 
 SIDEBAR = headers.BAR + ".sidebar"
 HEADER = "SKSectionHeader"
@@ -49,8 +50,8 @@ def _open_sidebar(b):
 
 
 def _close(b):
-    """A touch outside the popover closes it (on the dock's Editors button's place)."""
-    b.tap(b.one(text="Editors", cls="SKButton").center)
+    """A touch outside the popover closes it (on the Drawer icon's place)."""
+    b.tap(workspace_steps.outside_point(b))
     time.sleep(0.6)
 
 

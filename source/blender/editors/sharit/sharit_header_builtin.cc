@@ -456,7 +456,7 @@ static const char *const k_header_file_browser = R"JSON(
     {
       "id": "asset_import", "side": "trailing", "when": "browse_mode == 'ASSETS' and params and params.asset_library_reference not in {'LOCAL', 'ESSENTIALS'}",
       "rows": [
-        {"kind": "popover", "popover": "ASSETBROWSER_PT_import_settings", "text": "Import Settings"}
+        {"kind": "popover", "popover": "ASSETBROWSER_PT_import_settings", "text": "Import Settings", "icon": "IMPORT"}
       ]
     },
     {
@@ -646,7 +646,9 @@ static const char *const k_header_image = R"JSON(
     {
       "id": "display", "side": "trailing",
       "rows": [
-        {"kind": "toggle_popover", "prop": "show_gizmo", "icon": "GIZMO", "popover": "IMAGE_PT_gizmo_display", "popover_set": "popover_image_gizmos", "popover_height": 160},
+        {"kind": "toggle", "prop": "show_gizmo", "icon": "GIZMO", "when": "not (image and image.type == 'COMPOSITING' and ui_mode in {'VIEW', 'MASK'})"},
+        {"kind": "toggle_popover", "prop": "show_gizmo", "icon": "GIZMO", "popover": "IMAGE_PT_gizmo_display", "popover_set": "popover_image_gizmos", "popover_height": 160,
+         "when": "image and image.type == 'COMPOSITING' and ui_mode in {'VIEW', 'MASK'}"},
         {"kind": "toggle_popover", "prop": "overlay.show_overlays", "icon": "OVERLAY", "popover": "IMAGE_PT_overlay", "popover_set": "popover_image_overlays", "popover_height": 480}
       ]
     },
@@ -711,7 +713,9 @@ static const char *const k_popover_image_proportional = R"JSON(
 }
 )JSON";
 
-/** `IMAGE_PT_gizmo_display`. */
+/** `IMAGE_PT_gizmo_display`, for the compositor's image only: without Navigate, which does nothing
+ * in Touch (sculpt, 12-25: `view2d_gizmo_navigate.cc`), it has no other row, and elsewhere the
+ * header shows the switch alone. */
 static const char *const k_popover_image_gizmos = R"JSON(
 {
   "root": "space",
@@ -721,7 +725,6 @@ static const char *const k_popover_image_gizmos = R"JSON(
       "rows": [
         {"label": "Viewport Gizmos", "active": "show_gizmo"},
         {"separator": true},
-        {"prop": "show_gizmo_navigate", "text": "Navigate", "active": "show_gizmo"},
         {"prop": "show_gizmo_active_node", "active": "show_gizmo", "when": "image and image.type == 'COMPOSITING' and ui_mode in {'VIEW', 'MASK'}"}
       ]
     }
@@ -799,7 +802,8 @@ static const char *const k_popover_image_overlays = R"JSON(
  * the view (Clip, Graph, Dopesheet); the editor's menus; the clip and mask pickers, the pivot and
  * the mask's proportional editing; in the Graph and Dopesheet views the tracking buttons, the
  * graph's filters and curves, the dopesheet's filters and sort; in the Clip view the solve
- * error, the selection lock and Clip Display; gizmos and overlays. */
+ * error, the selection lock and Clip Display; overlays. (No Gizmos button: the Clip Editor's only
+ * gizmos are the navigation circles, which Touch does not show; sculpt, 12-25.) */
 static const char *const k_header_clip = R"JSON(
 {
   "root": "space",
@@ -887,7 +891,6 @@ static const char *const k_header_clip = R"JSON(
     {
       "id": "display", "side": "trailing",
       "rows": [
-        {"kind": "toggle_popover", "prop": "show_gizmo", "icon": "GIZMO", "popover": "CLIP_PT_gizmo_display", "popover_set": "popover_clip_gizmos", "popover_height": 160},
         {"kind": "toggle_popover", "prop": "overlay.show_overlays", "icon": "OVERLAY", "when": "mode == 'MASK' or view == 'CLIP'",
          "popover": "CLIP_PT_overlay", "popover_set": "popover_clip_overlays", "popover_height": 480}
       ]
@@ -932,23 +935,6 @@ static const char *const k_popover_clip_display = R"JSON(
         {"prop": "use_manual_calibration", "text": "Calibration"},
         {"separator": true, "when": "clip"},
         {"prop": "clip.display_aspect", "text": "Aspect Ratio", "when": "clip"}
-      ]
-    }
-  ]
-}
-)JSON";
-
-/** `CLIP_PT_gizmo_display`. */
-static const char *const k_popover_clip_gizmos = R"JSON(
-{
-  "root": "space",
-  "sections": [
-    {
-      "id": "CLIP_PT_gizmo_display", "title": "Gizmos", "closed": false, "hide_header": true, "data": "space",
-      "rows": [
-        {"label": "Viewport Gizmos", "active": "show_gizmo"},
-        {"separator": true},
-        {"prop": "show_gizmo_navigate", "text": "Navigate", "active": "show_gizmo"}
       ]
     }
   ]
@@ -1003,9 +989,6 @@ StringRef header_set_builtin(StringRef name)
   }
   if (name == "popover_clip_display") {
     return k_popover_clip_display;
-  }
-  if (name == "popover_clip_gizmos") {
-    return k_popover_clip_gizmos;
   }
   if (name == "popover_clip_overlays") {
     return k_popover_clip_overlays;

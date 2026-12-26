@@ -22,6 +22,10 @@ enum [[host_shared]] OVERLAY_BackgroundType : uint32_t {
   BG_RADIAL = 3u,
   BG_SOLID_CHECKER = 4u,
   BG_MASK = 5u,
+  /** -=S=- As BG_GRADIENT and BG_RADIAL, dithered in the values shown: a dark gradient neither
+   * bands nor turns grainy (a mode's own background). */
+  BG_GRADIENT_FINE = 6u,
+  BG_RADIAL_FINE = 7u,
 };
 
 enum [[host_shared]] OVERLAY_UVLineStyle : uint32_t {

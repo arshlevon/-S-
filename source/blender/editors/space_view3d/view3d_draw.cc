@@ -1499,7 +1499,8 @@ static void view3d_draw_region_info_text(const bContext *C,
 
     const int font_id = BLF_default();
     float text_color[4], shadow_color[4];
-    ED_view3d_text_colors_get(scene, v3d, text_color, shadow_color);
+    ED_view3d_text_colors_get(
+        scene, v3d, ED_view3d_background_mode(C), text_color, shadow_color);
     BLF_color4fv(font_id, text_color);
     BLF_enable(font_id, BLF_SHADOW);
     BLF_shadow_offset(font_id, 0, 0);

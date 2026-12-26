@@ -517,6 +517,13 @@ typedef struct SKScopeDrag {
   [self sendActionsForControlEvents:UIControlEventValueChanged];
 }
 
+/* -=S=- (usd, 12-24, A47) The pointer's effect: none, the pointer works on what is
+ * drawn here (#SKControl.sk_pointerEffect). */
+- (SKPointerEffect)sk_pointerEffect
+{
+  return SKPointerEffectNone;
+}
+
 @end
 
 /* -------------------------------------------------------------------- */
@@ -879,6 +886,13 @@ static CGImageRef density_image(const SKPointCloud *d, float gain) CF_RETURNS_RE
 {
   self.yScale = _yScale - 0.1;
   [self sendActionsForControlEvents:UIControlEventValueChanged];
+}
+
+/* -=S=- (usd, 12-24, A47) The pointer's effect: none, the pointer works on what is
+ * drawn here (#SKControl.sk_pointerEffect). */
+- (SKPointerEffect)sk_pointerEffect
+{
+  return SKPointerEffectNone;
 }
 
 @end

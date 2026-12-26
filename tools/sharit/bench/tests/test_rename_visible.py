@@ -2,9 +2,9 @@
 #
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-"""The name is the orange S mark (plan decision 35, 12-05): as text it is -=S=-, exactly, and
-VoiceOver says "S". Design: notes/interface-rename-design-1205.md. Every place a person sees or
-hears the name, read as the app shows it:
+"""The name is the S mark (plan decision 35, 12-05; the red seal since 12-26): as text it is
+-=S=-, exactly, and VoiceOver says "S". Design: notes/interface-rename-design-1205.md. Every place
+a person sees or hears the name, read as the app shows it:
 
 - Touch's window bar: the app button is the S mark (VoiceOver "S"), its menu holds
   "About -=S=-", and no native view's text or VoiceOver label says the old name, nor reads the
@@ -14,7 +14,8 @@ hears the name, read as the app shows it:
 - the welcome sheet: its title is the S mark (VoiceOver "S", a heading), no text title;
 - Preferences, as Blender lays them out: Donate's heading and text, the Interface style row;
 - the app's own Info.plist: the Home Screen name and the spoken name;
-- the splash image: the S mark alone, no wordmark row.
+- the splash image: the S mark alone, no wordmark row;
+- Desktop's app menu button: the S mark, drawn by Blender's own button.
 """
 
 import glob
@@ -26,6 +27,7 @@ import zlib
 
 import bench
 import prefs_steps as prefs
+from test_list_row_toggles import _reach
 
 OLD = "SHARiT"
 NAME = "-=S=-"
@@ -60,19 +62,29 @@ def _texts(b):
     return [but.get("text") or "" for but in _buttons(b)]
 
 
-def _orange(p):
-    return p[0] > 200 and 90 < p[1] < 210 and p[2] < 120
+def _red(p):
+    """The mark's red: Display P3 0.918 0.2 0.137, #FF0000 in sRGB (its edges are darker)."""
+    return p[0] > 180 and p[1] < 80 and p[2] < 80
 
 
 def _shows_the_mark(b, view, name):
-    """The S mark's orange is drawn inside `view`'s frame (not the kit's stand-in, a "?" in the
+    """The S mark's red is drawn inside `view`'s frame (not the kit's stand-in, a "?" in the
     tint colour): read from the app's own picture of its window (2 pixels a point)."""
-    x, y, w, h = view.frame
+    return _marked(b, view.frame, name) > 20
+
+
+def _marked(b, frame, name):
+    """How many pixels in `frame` (screen points) have the mark's red."""
+    return len(_red_pixels(b, frame, name))
+
+
+def _red_pixels(b, frame, name):
+    """The pixels in `frame` (screen points) that have the mark's red, as (x, y)."""
+    x, y, w, h = frame
     path = b.shot(name)
     _, _, rows = _png_rgb(path, max_rows=int((y + h) * 2) + 2)
-    lit = sum(1 for py in range(int(y * 2), int((y + h) * 2))
-              for px in range(int(x * 2), int((x + w) * 2)) if _orange(rows[py][px]))
-    return lit > 20
+    return [(px, py) for py in range(int(y * 2), int((y + h) * 2))
+            for px in range(int(x * 2), int((x + w) * 2)) if _red(rows[py][px])]
 
 
 def test_the_app_button_is_the_s_mark_and_its_menu_names_about(b):
@@ -249,17 +261,53 @@ def _png_rgb(path, max_rows=None):
 
 def test_the_splash_is_the_s_mark_alone(b):
     """`release/datafiles/splash.png` (made by `release/ios/tools/make_splash.swift`): black with
-    the S mark's orange in the middle, and nothing below the mark (the old wordmark's row)."""
+    the S mark's red in the middle, and nothing below the mark (the old wordmark's row)."""
     w, h, rows = _png_rgb(os.path.join(REPO, "release", "datafiles", "splash.png"))
     assert (w, h) == (1000, 500)
 
-    lit_rows = [y for y in range(h) if any(_orange(rows[y][x]) for x in range(0, w, 2))]
-    assert lit_rows, "no orange in the splash"
+    lit_rows = [y for y in range(h) if any(_red(rows[y][x]) for x in range(0, w, 2))]
+    assert lit_rows, "no red in the splash"
     top, bottom = min(lit_rows), max(lit_rows)
     assert 40 < top and bottom < 460, "the mark is not centred: rows %d-%d" % (top, bottom)
     assert abs((top + bottom) / 2.0 - h / 2.0) < 12, "rows %d-%d" % (top, bottom)
     # One shape, top to bottom: the old splash's wordmark sat under the mark with black between.
     gaps = [y for y in range(top, bottom + 1) if y not in set(lit_rows)]
-    assert not gaps, "black rows between orange ones (a second row of drawing): %d" % len(gaps)
+    assert not gaps, "black rows between red ones (a second row of drawing): %d" % len(gaps)
     below = [rows[y][x] for y in range(bottom + 6, h) for x in range(0, w, 4)]
     assert all(max(p) < 24 for p in below), "something is drawn below the mark"
+
+
+def test_desktops_app_menu_button_draws_the_mark(b):
+    """Desktop's top bar: its first button (`TOPBAR_MT_blender`) draws the S mark from vectors
+    (`sharit_app_mark.cc`): red strokes, thin ones, not an empty button nor a filled one."""
+    b.reset("CLASSIC")
+    try:
+        def button():
+            return [but["f"] for but in _buttons(b) if but.get("menu") == "TOPBAR_MT_blender"]
+        b.wait_until(button, what="the app menu's button")
+        time.sleep(0.6)
+        frame = button()[0]
+        red = _marked(b, frame, "mark_desktop_button")
+        share = red / (frame[2] * frame[3] * 4.0)
+        print("DESKTOP BUTTON %s: %d red pixels, %.3f of it" % (frame, red, share), flush=True)
+        assert red > 60, "Desktop's app menu button doesn't draw the mark: %d red pixels" % red
+        assert share < 0.4, "Desktop's app menu button is filled with red: %.2f" % share
+    finally:
+        b.reset("TOUCH")
+
+
+def test_the_mark_in_touchs_bar_is_as_tall_as_its_neighbors(b):
+    """Touch's window bar: the seal's strokes are narrow and thin, so the mark is drawn in the same
+    square as the icons beside it, 24 pt tall with its faint ends (12-26). Its button is as large
+    as New's beside it, and a finger reaches it as far."""
+    b.reset()
+    app, new = b.one(text="S", cls="SKButton"), b.one(text="New", cls="SKButton")
+    ys = [y for _x, y in _red_pixels(b, app.frame, "mark_touch_button")]
+    assert ys, "no red in the app button"
+    tall = (max(ys) - min(ys) + 1) / 2.0
+    reach = _reach(b, [app, new])
+    print("TOUCH MARK %.1f pt tall in %s, New %s, a finger reaches %s" % (
+        tall, app.frame, new.frame, reach), flush=True)
+    assert 21.5 <= tall <= 25.0, "the mark is %.1f pt tall" % tall
+    assert tuple(app.frame[2:]) == tuple(new.frame[2:]), (app.frame, new.frame)
+    assert min(reach[0]) >= min(reach[1]), "S and New: a finger reaches %s" % reach

@@ -1214,7 +1214,8 @@ void Instance::draw(Manager &manager)
       ELEM(this->obact->type, OB_GREASE_PENCIL))
   {
     float3 background_color;
-    ED_view3d_background_color_get(this->scene, this->v3d, background_color);
+    ED_view3d_background_color_get(
+        this->scene, this->v3d, this->obact->mode, background_color);
     /* Blend color. */
     background_color = math::interpolate(
         background_color, float3(clear_cols[0]), this->fade_3d_object_opacity);

@@ -7,7 +7,11 @@
  */
 
 #import "SKControl.h"
+#import "SKGlass.h"
 #import "SKPanel.h"
+#import "SKTooltip.h"
+
+#import <objc/runtime.h>
 
 #if !__has_feature(objc_arc)
 #  error "sharit_kit must be compiled with -fobjc-arc"
@@ -18,7 +22,6 @@
 
 @implementation SKControl {
   UIContextMenuInteraction *_menu_interaction;
-  UIToolTipInteraction *_tooltip_interaction;
   BOOL _has_touch;
   /** The accessibility label set on the control (#accessibilityLabel). */
   NSString *_set_label;
@@ -144,6 +147,15 @@
 
 - (BOOL)beginTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event
 {
+  /* -=S=- (editors, 12-22, 1.06 M4/M6; the checklist's line 7) A mouse's right or middle button
+   * is no click on a control: it is the control's context menu (its interaction takes the
+   * secondary click), or nothing. The master's rule as Blender's window has it: the secondary or
+   * the third held is never the primary as well (UIKit sets the primary with them). */
+  if (touch.type == UITouchTypeIndirectPointer &&
+      (event.buttonMask & (UIEventButtonMaskSecondary | UIEventButtonMaskForButtonNumber(3))))
+  {
+    return NO;
+  }
   _lastTouchLocation = [touch locationInView:self];
   _has_touch = YES;
   return [super beginTrackingWithTouch:touch withEvent:event];
@@ -174,12 +186,20 @@
 - (void)setTooltip:(NSString *)tooltip
 {
   _tooltip = [tooltip copy];
-  if (_tooltip.length && _tooltip_interaction == nil) {
-    _tooltip_interaction = [[UIToolTipInteraction alloc] initWithDefaultToolTip:_tooltip];
-    [self addInteraction:_tooltip_interaction];
+  /* -=S=- (editors, 12-23, 1.06 M8) Shown by the kit's own tooltip when a pointer rests here
+   * (`SKTooltip`, #watchWindow:). Apple's interaction, used until now, is for macOS and visionOS. */
+  if (_tooltip.length) {
+    [SKTooltip watchWindow:self.window];
   }
-  _tooltip_interaction.defaultToolTip = _tooltip;
   self.accessibilityHint = _tooltip;
+}
+
+- (void)didMoveToWindow
+{
+  [super didMoveToWindow];
+  if (_tooltip.length) { /* -=S=- (editors, 12-23, M8) */
+    [SKTooltip watchWindow:self.window];
+  }
 }
 
 - (void)setContextMenuProvider:(SKContextMenuProvider)provider
@@ -226,17 +246,156 @@
 /* -------------------------------------------------------------------- */
 /* Pointer (trackpad, Pencil hover). */
 
+/* -=S=- (usd, 12-24, A47) The region is what a touch would take (#pointInside:withEvent:), so
+ * neighbours in a bar leave no gap where the highlight goes out; a control in parts has one for
+ * each part. */
+- (UIPointerRegion *)pointerInteraction:(UIPointerInteraction *)interaction
+                       regionForRequest:(UIPointerRegionRequest *)request
+                          defaultRegion:(UIPointerRegion *)defaultRegion
+{
+  UIView *part = [self sk_pointerPartAt:request.location];
+  if (part != self) {
+    return [UIPointerRegion regionWithRect:[self convertRect:part.bounds fromView:part]
+                                identifier:nil];
+  }
+  const CGSize size = self.bounds.size;
+  const CGFloat min = SKTheme.minimumHitSize;
+  return [UIPointerRegion
+      regionWithRect:CGRectInset(self.bounds,
+                                 -MAX(0.0, (min - size.width) * 0.5),
+                                 -MAX(0.0, (min - size.height) * 0.5))
+          identifier:nil];
+}
+
 - (UIPointerStyle *)pointerInteraction:(UIPointerInteraction *)interaction
                         styleForRegion:(UIPointerRegion *)region
 {
   if (!self.enabled) {
     return nil;
   }
-  UITargetedPreview *preview = [[UITargetedPreview alloc] initWithView:self];
-  const BOOL small = self.bounds.size.width <= 48.0 && self.bounds.size.height <= 48.0;
-  UIPointerEffect *effect = small ? [UIPointerLiftEffect effectWithPreview:preview] :
-                                    [UIPointerHighlightEffect effectWithPreview:preview];
-  return [UIPointerStyle styleWithEffect:effect shape:nil];
+  UIView *part = [self sk_pointerPartAt:CGPointMake(CGRectGetMidX(region.rect),
+                                                    CGRectGetMidY(region.rect))];
+  return SKPointerStyleFor(part,
+                           [self sk_pointerEffect],
+                           [self sk_pointerRectOf:part],
+                           [self sk_pointerCornerRadiusOf:part]);
+}
+
+- (SKPointerEffect)sk_pointerEffect
+{
+  const CGSize size = self.bounds.size;
+  return (size.width <= 48.0 && size.height <= 48.0) ? SKPointerEffectHighlight :
+                                                       SKPointerEffectHover;
+}
+
+- (UIView *)sk_pointerPartAt:(CGPoint)point
+{
+  return self;
+}
+
+- (CGRect)sk_pointerRectOf:(UIView *)part
+{
+  return part.bounds;
+}
+
+- (CGFloat)sk_pointerCornerRadiusOf:(UIView *)part
+{
+  return SKTheme.fieldCornerRadius;
+}
+
+- (BOOL)sk_inGlassGroup
+{
+  for (UIView *v = self.superview; v != nil; v = v.superview) {
+    if ([v isKindOfClass:SKGlassView.class]) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
+@end
+
+UIPointerStyle *SKPointerStyleFor(UIView *view, SKPointerEffect effect, CGRect rect, CGFloat radius)
+{
+  /* -=S=- (interface, 12-22) UIKit raises on a preview of a view in no window
+   * (UITargetedPreview.m:47), which ends the app: no style then, the system's plain pointer. */
+  if (effect == SKPointerEffectNone || view.window == nil || view.superview == nil ||
+      CGRectIsEmpty(rect))
+  {
+    return nil;
+  }
+  if (effect == SKPointerEffectBeam) {
+    UIPointerShape *beam = [UIPointerShape beamWithPreferredLength:MIN(rect.size.height * 0.7, 24.0)
+                                                              axis:UIAxisVertical];
+    return [UIPointerStyle styleWithShape:beam constrainedAxes:UIAxisVertical];
+  }
+  radius = MAX(0.0, MIN(radius, MIN(rect.size.width, rect.size.height) * 0.5));
+  UIPreviewParameters *params = [[UIPreviewParameters alloc] init];
+  params.backgroundColor = UIColor.clearColor;
+  params.visiblePath = [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:radius];
+  UITargetedPreview *preview = [[UITargetedPreview alloc] initWithView:view parameters:params];
+  if (effect == SKPointerEffectHover) {
+    UIPointerHoverEffect *hover = [UIPointerHoverEffect effectWithPreview:preview];
+    hover.preferredTintMode = UIPointerEffectTintModeOverlay;
+    hover.prefersShadow = NO;
+    hover.prefersScaledContent = NO;
+    return [UIPointerStyle styleWithEffect:hover shape:nil];
+  }
+  UIPointerEffect *own = effect == SKPointerEffectLift ?
+                             [UIPointerLiftEffect effectWithPreview:preview] :
+                             [UIPointerHighlightEffect effectWithPreview:preview];
+  /* (With an effect the shape is in the coordinates of the preview's container, the superview.) */
+  UIPointerShape *shape = [UIPointerShape
+      shapeWithRoundedRect:[view convertRect:rect toView:view.superview]
+              cornerRadius:radius];
+  return [UIPointerStyle styleWithEffect:own shape:shape];
+}
+
+/** The delegate of a pointer interaction on a view that is no SKControl; the view keeps it. */
+@interface SKPointerSource : NSObject <UIPointerInteractionDelegate>
+@property(nonatomic) SKPointerEffect effect;
+@property(nonatomic) CGFloat radius;
+@end
+
+@implementation SKPointerSource
+
+- (UIPointerStyle *)pointerInteraction:(UIPointerInteraction *)interaction
+                        styleForRegion:(UIPointerRegion *)region
+{
+  UIView *view = interaction.view;
+  if (view == nil || view.hidden ||
+      ([view isKindOfClass:UIControl.class] && !((UIControl *)view).enabled))
+  {
+    return nil;
+  }
+  return SKPointerStyleFor(view, _effect, view.bounds, _radius < 0.0 ? CGFLOAT_MAX : _radius);
+}
+
+@end
+
+void SKAddPointerEffect(UIView *view, SKPointerEffect effect, CGFloat radius)
+{
+  static char key;
+  SKPointerSource *source = objc_getAssociatedObject(view, &key);
+  if (source == nil) {
+    source = [[SKPointerSource alloc] init];
+    objc_setAssociatedObject(view, &key, source, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [view addInteraction:[[UIPointerInteraction alloc] initWithDelegate:source]];
+  }
+  source.effect = effect;
+  source.radius = radius;
+}
+
+/** (UIButton is its own pointer interaction's delegate; its header doesn't say so.) */
+@interface UIButton (SKPointerStyle) <UIPointerInteractionDelegate>
+@end
+
+@implementation SKPointerButton
+
+- (UIPointerStyle *)pointerInteraction:(UIPointerInteraction *)interaction
+                        styleForRegion:(UIPointerRegion *)region
+{
+  return self.window == nil ? nil : [super pointerInteraction:interaction styleForRegion:region];
 }
 
 @end

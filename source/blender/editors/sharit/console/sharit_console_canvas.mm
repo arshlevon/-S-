@@ -19,6 +19,8 @@
  */
 
 #import <UIKit/UIKit.h>
+
+#import "SKMisc.h" /* -=S=- (sculpt, 12-24) SKScrollCue. */
 #import <objc/runtime.h>
 
 #include <functional>
@@ -327,6 +329,7 @@ void make_view(const std::shared_ptr<ConsoleShared> &keep, ARegion *key)
   UIView *view = [[UIView alloc] initWithFrame:CGRectZero];
   view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
   UITextView *scroll = [[UITextView alloc] initWithFrame:CGRectZero];
+  [SKScrollCue attachTo:scroll]; /* -=S=- (sculpt, 12-24) Rules 35, 35c. */
   scroll.editable = NO;
   scroll.selectable = YES;
   scroll.alwaysBounceVertical = YES;

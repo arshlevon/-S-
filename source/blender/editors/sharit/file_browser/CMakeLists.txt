@@ -27,8 +27,11 @@ set(INC_SYS
 )
 
 set(SRC
+  sharit_asset_catalogs.mm
+  sharit_asset_scroll.mm
   sharit_file_browser.mm
   sharit_file_tools.mm
+  sharit_files_system.mm
 
   ../../include/ED_sharit_file_browser.hh
 )
@@ -57,6 +60,6 @@ add_dependencies(bf_editor_sharit_file_browser bf_rna)
 
 # ARC for the UIKit file, as the rest of SHARiT's Objective-C.
 set_source_files_properties(
-  sharit_file_browser.mm sharit_file_tools.mm
+  sharit_asset_catalogs.mm sharit_asset_scroll.mm sharit_file_browser.mm sharit_file_tools.mm sharit_files_system.mm
   PROPERTIES COMPILE_FLAGS
   "-fobjc-arc -Wno-unguarded-availability-new -Wno-unguarded-availability")

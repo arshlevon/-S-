@@ -633,16 +633,16 @@ static const CGFloat k_default_diameter = 170.0;
   [self sk_keyboardChanged];
 }
 
-/* Trackpad and Pencil hover: highlight the visible circle (or dot), not the square bounds. */
+/* Trackpad and Pencil hover: the visible circle (or dot), not the square bounds. */
 
 - (UIPointerStyle *)pointerInteraction:(UIPointerInteraction *)interaction
                         styleForRegion:(UIPointerRegion *)region
 {
-  UITargetedPreview *preview = [[UITargetedPreview alloc] initWithView:_glass];
-  UIPointerShape *shape = [UIPointerShape shapeWithRoundedRect:_glass.frame
-                                                  cornerRadius:_glass.frame.size.width * 0.5];
-  return [UIPointerStyle styleWithEffect:[UIPointerHighlightEffect effectWithPreview:preview]
-                                   shape:shape];
+  /* -=S=- (usd, 12-24, A47) A glass control standing alone lifts. (Nil in no window, as before.) */
+  return SKPointerStyleFor(_glass,
+                           SKPointerEffectLift,
+                           _glass.bounds,
+                           _glass.bounds.size.width * 0.5);
 }
 
 /* Hit testing: the circle, at least 44 pt across. */
@@ -917,10 +917,15 @@ static const CGFloat k_default_diameter = 170.0;
     [self layoutIfNeeded];
   };
   if (animated) {
-    [SKTheme animate:apply
-          completion:^(BOOL finished) {
-            [self keepOnScreenAnimated:YES];
-          }];
+    void (^done)(BOOL) = ^(BOOL finished) {
+      [self keepOnScreenAnimated:YES];
+    };
+    if (collapsed) {
+      [SKTheme animate:apply completion:done];
+    }
+    else {
+      [SKTheme animateArrival:apply completion:done]; /* (-=S=- interface, 12-23, A8) */
+    }
   }
   else {
     apply();

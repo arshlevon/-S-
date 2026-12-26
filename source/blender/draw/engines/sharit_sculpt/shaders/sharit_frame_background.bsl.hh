@@ -25,7 +25,8 @@ namespace sharit_frame::background {
 }
 
 struct Resources {
-  /** 0: solid, 1: linear gradient, 2: radial gradient (`TH_BACKGROUND_TYPE`). */
+  /** 0: solid, 1: linear gradient, 2: radial gradient (`TH_BACKGROUND_TYPE`);
+   * 3 and 4: the same two dithered in the values shown (`BG_GRADIENT_FINE`, `BG_RADIAL_FINE`). */
   [[push_constant]] const int bg_type;
   /** The theme's background and its gradient color, scene-linear (as the Overlay's globals). */
   [[push_constant]] const float3 color_high;
@@ -68,8 +69,12 @@ float3 overlay_encode(float3 v)
   if (srt.bg_type != 0) {
     const float3 col_high = pow(srt.color_high, float3(1.0f / 2.2f));
     const float3 col_low = pow(srt.color_low, float3(1.0f / 2.2f));
-    bg_col = (srt.bg_type == 1) ? mix(col_low, col_high, uv.y) :
+    bg_col = (srt.bg_type == 1 || srt.bg_type == 3) ? mix(col_low, col_high, uv.y) :
                                   mix(col_high, col_low, length(uv - 0.5f) * M_SQRT2);
+    if (srt.bg_type >= 3) {
+      frag_out.color = float4(max(bg_col + dither(co), float3(0.0f)), 1.0f);
+      return;
+    }
     bg_col = pow(bg_col, float3(2.2f)) + dither(co);
   }
   frag_out.color = float4(overlay_encode(bg_col), 1.0f);

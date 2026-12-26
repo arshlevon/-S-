@@ -161,18 +161,21 @@ class Bench:
                 if l.startswith(prefix)]
 
     @staticmethod
-    def _clear_plan(mount_points, app_running, open_files):
+    def _clear_plan(mount_points, app_running, open_files, last_try=False):
         """What to do about mounts still there after the wait: ("launch", []) with none;
         ("clear", mount points) when the copy isn't running and nothing has a file open on them
         (a mount lsd failed to remove: 12-06, errno 16 at the app's death); ("stop", why) when
-        the copy runs or something holds them (they are someone's, not left over)."""
+        the copy runs or something holds them (they are someone's, not left over).
+        -=S=- (sculpt, 12-22) `last_try`: the same leftover is "force"d (`diskutil unmount
+        force`): 12-22 copies 1 and 4 each kept one that the plain unmount refused three times
+        and force cleared at once. Never a mount in use: running or held is "stop" on any try."""
         if not mount_points:
             return "launch", []
         if app_running:
             return "stop", "the copy is running (%s)" % app_running
         if open_files:
             return "stop", "files are open on it: %s" % open_files
-        return "clear", list(mount_points)
+        return ("force" if last_try else "clear"), list(mount_points)
 
     # How long the copy must stay settled (no translocation mount, not running) before a launch:
     # lsd's removal of the last mount runs on past the mount's going (see below).
@@ -236,25 +239,39 @@ class Bench:
             left = list(what)
             # Up to three tries, 2 s apart (12-06: a mount that was busy for a moment, the last
             # instance's exit or lsd's own clean-up, was free by the next test's launch), the
-            # copy and the files open on it asked again before each.
+            # copy and the files open on it asked again before each. (12-22) The last try forces
+            # a leftover (#_clear_plan); a process running from the mount counts as running.
             for attempt in range(3):
+                plan = "clear"
                 if attempt:
                     time.sleep(2.0)
                     running = subprocess.run(["pgrep", "-f", PROCESS_MATCH], capture_output=True,
                                              text=True).stdout.split()
                     held = []
                     for point in left:
+                        running += subprocess.run(["pgrep", "-f", point], capture_output=True,
+                                                  text=True).stdout.split()
                         held += subprocess.run(["lsof", "-nP", "+f", "--", point],
                                                capture_output=True, text=True,
                                                timeout=30).stdout.splitlines()[1:]
-                    again, why = cls._clear_plan(left, " ".join(running), "; ".join(held[:3]))
-                    if again != "clear":
+                    plan, why = cls._clear_plan(left, " ".join(running), "; ".join(held[:3]),
+                                                last_try=attempt == 2)
+                    if plan not in ("clear", "force"):
                         what = why
                         break
                 for point in left:
-                    print("bench: clearing a leftover translocation mount of %s: %s (try %d)" % (
-                        APP, point, attempt + 1))
-                    subprocess.run(["/usr/sbin/diskutil", "unmount", point], capture_output=True)
+                    if plan == "force":
+                        print("bench: the plain unmount was refused twice: forcing the leftover "
+                              "translocation mount of %s: %s (try 3, `diskutil unmount force`; "
+                              "the copy isn't running, nothing runs from it or has a file open "
+                              "on it)" % (APP, point))
+                        subprocess.run(["/usr/sbin/diskutil", "unmount", "force", point],
+                                       capture_output=True)
+                    else:
+                        print("bench: clearing a leftover translocation mount of %s: %s "
+                              "(try %d)" % (APP, point, attempt + 1))
+                        subprocess.run(["/usr/sbin/diskutil", "unmount", point],
+                                       capture_output=True)
                     for name in wrapped:
                         subprocess.run([cls.LSREGISTER, "-u",
                                         os.path.join(point, "d", "Wrapper", name)],
@@ -265,7 +282,7 @@ class Bench:
                     subprocess.run([cls.LSREGISTER, "-f", APP], capture_output=True)
                     return
             else:
-                what = "diskutil could not unmount %s in three tries" % left[0]
+                what = "diskutil could not unmount %s in three tries, the last forced" % left[0]
         raise BenchError("a translocation mount of %s is still there (%s); launching into it "
                          "brings macOS's 'did not intend to run on this Mac' alert. Clear it with "
                          "`diskutil unmount <mount point>`, then `lsregister -u` its translocated "
@@ -800,11 +817,13 @@ def _sizes():
 
     def touch(self, samples, timeout=None):
         """Sends a touch script: (ms, finger, phase, x, y) with phase 'b', 'm', 'e' or 'c'; a
-        sixth value, a pressure from 0 to 1, makes it the Apple Pencil's touch. Returns the class
-        of the first view touched."""
+        sixth value, a pressure from 0 to 1, makes it the Apple Pencil's touch; a sixth value
+        "p<buttons>" makes it a mouse's touch holding those buttons (`MOUSE_BUTTONS`, -=S=-
+        sculpt 12-20). Returns the class of the first view touched."""
         token = self._token()
         lines = ["id " + token]
-        lines += [("%d %d %s %.2f %.2f" % tuple(s[:5])) + (" %.3f" % s[5] if len(s) > 5 else "")
+        lines += [("%d %d %s %.2f %.2f" % tuple(s[:5])) +
+                  ("" if len(s) < 6 else " " + s[5] if isinstance(s[5], str) else " %.3f" % s[5])
                   for s in samples]
         out = os.path.join(self.run, "sharit_touch.txt")
         self._remove(out)
@@ -829,12 +848,43 @@ def _sizes():
         self._check_alive()
         # (`lifted=1`: UIKit's drag took the touch over, its lift; the script ended there.)
         self.last_lifted = "lifted=1" in words[2].split()
+        # (interface, 12-24: when a popover was up during the script, ms from its start; -1: not.)
+        up = [w[8:].split(",") for w in words[2].split() if w.startswith("popover=")]
+        self.last_popover = tuple(int(v) for v in up[0]) if up else (-1, -1)
+        # (A mouse's touch: what UIKit made of it, its event's buttonMask and the touch's type.)
+        seen = dict(w.split("=", 1) for w in words[2].split() if w[:5] in ("mask=", "type="))
+        self.last_mouse = {k: int(v) for k, v in seen.items()} if seen else None
         hit = [w for w in words[2].split() if w.startswith("hit=")]
         return hit[0][4:] if hit else ""
 
     def tap(self, where, hold_ms=70, settle=0.25):
         x, y = self._point(where)
         hit = self.touch([(0, 1, "b", x, y), (hold_ms, 1, "e", x, y)])
+        time.sleep(settle)
+        return hit
+
+    # -=S=- (sculpt, 12-20, M0) A mouse's buttons, as UIKit's UIEventButtonMask has them.
+    MOUSE_BUTTONS = {"LEFT": 1, "RIGHT": 2, "MIDDLE": 4}
+    last_mouse = None
+
+    def mouse_click(self, where, button="LEFT", hold_ms=70, settle=0.25):
+        """A mouse's click at `where`: the button down and up, as UIKit hands a pointer's touch
+        (`UITouchTypeIndirectPointer`, the event's buttonMask) to the views and recognizers.
+        `self.last_mouse` says what UIKit made of it."""
+        x, y = self._point(where)
+        b = "p%d" % self.MOUSE_BUTTONS[button]
+        hit = self.touch([(0, 1, "b", x, y, b), (hold_ms, 1, "e", x, y, b)])
+        time.sleep(settle)
+        return hit
+
+    def mouse_drag(self, start, end, button="LEFT", ms=400, settle=0.3):
+        """A mouse moved from `start` to `end` with `button` held (pressed at the start, let go at
+        the end), as UIKit hands it over (see `mouse_click`)."""
+        p0, p1 = self._point(start), self._point(end)
+        b = "p%d" % self.MOUSE_BUTTONS[button]
+        samples = [s + (b,) for s in self._line(p0, p1, ms, 0, 1, 0)]
+        samples.append((ms + 30, 1, "e", p1[0], p1[1], b))
+        hit = self.touch(samples)
         time.sleep(settle)
         return hit
 
@@ -1437,18 +1487,143 @@ def _sizes():
         row = rows[y]
         return tuple(row[x * bpp + c * bpc] for c in range(3))
 
+    # ------------------------------------------------------------------ the panes' width
+
+    def editors_list_open(self, show=True):
+        """-=S=- (sculpt, 12-22, UX rule 17) Opens the Editors list, which Touch has no way to now
+        (the triangle is gone): a test's set-up; wait for its rows. `show=False` only asks.
+        Returns whether a tap on the Drawer icon would make a drawer (the workspace has nothing
+        for one: what dimmed the icon before)."""
+        token = self._token()
+        out = os.path.join(self.run, "sharit_editors_list.txt")
+        self._remove(out)
+        self._write(os.path.join(self.docs, "sharit_editors_list_request"),
+                    "id %s\n%s" % (token, "open\n" if show else ""))
+        end = time.time() + 10.0
+        while True:
+            self._wait_file(out, max(0.1, end - time.time()), "the Editors list")
+            with open(out) as f:
+                text = f.read()
+            if text.startswith("done %s" % token):
+                break
+            if time.time() > end:
+                raise BenchError("the Editors list was not answered")
+            time.sleep(0.02)
+        self._views = None
+        return " makes=1" in text
+
+    def dock_edge(self, default=False, ask=None):
+        """-=S=- (sculpt, 12-21, UX rule 14) The panes' column's leading edge
+        (`sharit_dock_edge.mm`): `default=True` first puts the default width back (a test's
+        set-up). Returns shown, x (the edge, screen points), top, bottom, width, default, line
+        (the grabber's middle x) and lit."""
+        token = self._token()
+        out = os.path.join(self.run, "sharit_dock_edge.txt")
+        self._remove(out)
+        self._write(os.path.join(self.docs, "sharit_dock_edge_request"),
+                    "id %s\n%s%s" % (token, "default\n" if default else "",
+                                       ask + "\n" if ask else ""))
+        end = time.time() + 10.0
+        while True:
+            self._wait_file(out, max(0.1, end - time.time()), "the dock edge")
+            with open(out) as f:
+                text = f.read()
+            if text.startswith("done %s " % token):
+                break
+            if time.time() > end:
+                raise BenchError("the dock edge was not answered")
+            time.sleep(0.02)
+        self._views = None
+        if ask == "seen":
+            head, *views = text.strip().split("|")
+            count = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", head)}
+            name = re.search(r"below_name=(\S+)", head)
+            count["below_name"] = name.group(1) if name else "-"
+            count["views"] = [(n, int(off), float(worst)) for n, off, worst in
+                              (v.strip().rsplit(":", 2) for v in views)]
+            return count
+        state = dict(re.findall(r"(\w+)=(\S+)", text))
+        return {k: (int(v) if k in ("shown", "lit", "flickers") else float(v)) for k, v in state.items()}
+
+    def dock_watch(self):
+        """-=S=- (sculpt, 12-23, UX rule 27) Starts a watch of every native view at the dock
+        column's left side, read each frame just before it is shown (`dock_seen` ends it)."""
+        return self.dock_edge(ask="watch")
+
+    def dock_seen(self):
+        """Ends `dock_watch`: frames, moves (frames in which the column moved) and views, each
+        (name, frames it stood more than 1 pt off the column, the worst in points)."""
+        return self.dock_edge(ask="seen")
+
+    # ------------------------------------------------------------------ the Pencil's battery
+
+    def pencil_battery_accepts(self, names):
+        """-=S=- (sculpt, 12-21) For each name, whether -=S=- would connect to a peripheral of that
+        name that the system has connected and that offers the Battery Service (only an Apple
+        Pencil). Returns a list in the same order: True, False, or None when not answered."""
+        token = self._token()
+        out = os.path.join(self.run, "sharit_pencil_battery.txt")
+        self._remove(out)
+        self._write(os.path.join(self.docs, "sharit_pencil_battery_request"),
+                    "\n".join(["id " + token] + [("accepts " + n).rstrip() for n in names]) + "\n")
+        end = time.time() + 10.0
+        while True:
+            self._wait_file(out, max(0.1, end - time.time()), "the Pencil battery")
+            with open(out) as f:
+                text = f.read()
+            if text.startswith("done %s " % token):
+                break
+            if time.time() > end:
+                raise BenchError("the Pencil battery was not answered")
+            time.sleep(0.02)
+        got = dict(re.findall(r"accept(\d+)=(\d)", text))
+        return [None if str(i) not in got else got[str(i)] == "1" for i in range(len(names))]
+
+    def pencil_battery(self, level=None):
+        """-=S=- (sculpt, 12-20, 1.06 C6) A made-up Apple Pencil battery level for the top row's
+        gauge (the Mac has no Pencil): 0 to 100, "unknown" (none read) or "off" (back to
+        Bluetooth); None only asks. Returns what the gauge shows: shown, small (Touch mode's),
+        fraction, color, symbol (the button's own glyph, "-" while the gauge is it), value (its
+        VoiceOver value), banners (warnings given) and last (the last one's text)."""
+        lines = [] if level is None else ["level %s" % level]
+        token = self._token()
+        out = os.path.join(self.run, "sharit_pencil_battery.txt")
+        self._remove(out)
+        self._write(os.path.join(self.docs, "sharit_pencil_battery_request"),
+                    "\n".join(["id " + token] + lines) + "\n")
+        end = time.time() + 10.0
+        while True:
+            self._wait_file(out, max(0.1, end - time.time()), "the Pencil battery")
+            with open(out) as f:
+                text = f.read()
+            if text.startswith("done %s " % token):
+                break
+            if time.time() > end:
+                raise BenchError("the Pencil battery was not answered")
+            time.sleep(0.02)
+        self._views = None
+        state = dict(re.findall(r'(\w+)=("[^"]*"|\S+)', text))
+        state = {k: v.strip('"') for k, v in state.items()}
+        for k in ("shown", "small", "banners"):
+            state[k] = int(state[k])
+        state["fraction"] = float(state["fraction"])
+        return state
+
     # ------------------------------------------------------------------ every frame of a change
 
-    def record_start(self, watch, ms=1500):
+    def record_start(self, watch, ms=1500, bar=None):
         """Starts the app's frame recorder (`sharit_dev_bench.mm`): for `ms` from now, where each
         view of the `watch` kinds (class names, accessibility identifiers or labels) is in every
-        frame. Do the change, then `record_result()`."""
+        frame. Do the change, then `record_result()`. (sculpt, 12-24) `bar`: a view's class name;
+        its scroll view shows iPadOS's scroll indicator while the recorder runs (none of ours does
+        otherwise), for a test that must see one."""
         started = os.path.join(self.run, "sharit_record_started.txt")
         self._remove(started)
         self._remove(os.path.join(self.run, "sharit_record.json"))
         self._record_ms = ms
         self._write(os.path.join(self.docs, "sharit_record_request"),
-                    "id rec\nms %d\n" % ms + "".join("watch %s\n" % w for w in watch))
+                    "id rec\nms %d\n" % ms + "".join("watch %s\n" % w for w in watch) +
+                    ("bar %s\n" % bar if bar else ""))
         self._wait_file(started, 5.0, "the frame recorder's start")
 
     def record_result(self):
@@ -1463,6 +1638,105 @@ def _sizes():
         if data.get("count", 0) < 10:
             raise BenchError("the frame recorder took %d samples only" % data.get("count", 0))
         return [(s["ms"], s["views"]) for s in data["samples"]]
+
+    # ------------------------------------------------------------------ a mouse and a trackpad
+
+    # -=S=- (sculpt and editors, 12-20, 1.06 M0) What no made touch can carry: a pointer's move
+    # without a button, a mouse's wheel, a trackpad's scroll and pinch. The app hands them to
+    # GHOST's pointer path (`GHOST_iosBenchPointer`, the methods UIKit's recognizers call with a
+    # real one), as `key()` does for keys. Phases for "scroll" and "pinch" go in flags' high bits.
+    POINTER_PHASES = {"began": 1, "changed": 2, "ended": 3}
+    _MOD_FLAGS = {"shift": 1 << 17, "ctrl": 1 << 18, "alt": 1 << 19, "cmd": 1 << 20}
+
+    def pointer(self, kind, where, buttons=0, a=0.0, b=0.0, mods=(), phase=None, settle=0.05):
+        """One pointer event through GHOST's pointer path: `kind` is "move", "down", "drag",
+        "up" (`buttons`: the UIEventButtonMask after it), "wheel" (`a`, `b`: lines, a mouse's
+        wheel), "scroll" (`a`, `b`: points, a trackpad's two-finger scroll) or "pinch" (`a`: the
+        scale since the last) or "rotate" (`a`: radians, clockwise positive). `where`: a view or a point. `mods`: "shift", "ctrl", "alt",
+        "cmd" held. Returns whether a Blender window took it (None: the app has no pointer path
+        yet)."""
+        x, y = self._point(where)
+        flags = 0
+        for m in mods:
+            flags |= self._MOD_FLAGS[m]
+        if phase:
+            flags |= self.POINTER_PHASES[phase] << 24
+        words = self._answered("sharit_pointer_request", "sharit_pointer.txt",
+                               ["ghost %s %.2f %.2f %d %.4f %.4f %d" % (kind, x, y, buttons, a, b,
+                                                                        flags)], "the pointer")
+        self._views = None
+        time.sleep(settle)
+        took = [w[5:] for w in words if w.startswith("took=")]
+        if not took or took[0] == "-":
+            return None
+        return took[0] == "1"
+
+    def show_input(self, pencil=None):
+        """-=S=- (usd, 12-25, rule 50) What Show Input shows now, as a dict (None: it is off);
+        `pencil`: the Pencil hovers at that point first."""
+        line = "show_input"
+        if pencil is not None:
+            line += " pencil %.2f %.2f" % self._point(pencil)
+        words = self._answered("sharit_pointer_request", "sharit_pointer.txt", [line],
+                               "Show Input's state")
+        said = [w[5:] for w in words if w.startswith("took=")][0]
+        if said == "off":
+            return None
+        out = dict(p.split(":", 1) for p in said.split(";")[1:])
+        words = ("keys", "mods", "keys_at", "sign_at")
+        return {k: v if k in words else int(v) for k, v in out.items()}
+
+    def finger_down(self):
+        """What Blender's own controls ask to look pressed (`WM_ios_touch_finger_down`): a finger
+        or the Pencil is pressing. (-=S=- sculpt, 12-24, A77)"""
+        words = self._answered("sharit_pointer_request", "sharit_pointer.txt", [], "the pointer")
+        return [w for w in words if w.startswith("press=")][0] == "press=1"
+
+    def mouse_move(self, where, settle=0.05):
+        """The mouse moved to `where` with no button held (a hover)."""
+        return self.pointer("move", where, settle=settle)
+
+    def mouse_hover(self, where, height=0.0, settle=0.05):
+        """-=S=- (sculpt, 12-25, rule 47) The pointer over `where` with no button held, by the way
+        UIKit's hover goes: GHOST's hover handler and SHARiT's input table, and over a native
+        canvas through that canvas (`mouse_move` gives Blender the move past both). `height`
+        above 0: the Pencil's hover. Returns whether Blender's cursor moved."""
+        return self.pointer("hover", where, a=height, settle=settle)
+
+    def wheel(self, where, steps=1, mods=(), settle=0.15):
+        """The mouse's wheel turned `steps` lines at `where`: positive away from you (scrolls up,
+        zooms in the 3D view)."""
+        return self.pointer("wheel", where, b=float(steps), mods=mods, settle=settle)
+
+    def trackpad_scroll(self, where, dx, dy, mods=(), steps=6, settle=0.2):
+        """A trackpad's two-finger scroll at `where` by (dx, dy) points, began, changed in
+        `steps` and ended, as UIKit gives a continuous scroll."""
+        took = [self.pointer("scroll", where, phase="began", mods=mods, settle=0.0)]
+        for _ in range(steps):
+            took.append(self.pointer("scroll", where, a=dx / steps, b=dy / steps, mods=mods,
+                                     phase="changed", settle=0.016))
+        took.append(self.pointer("scroll", where, phase="ended", mods=mods, settle=settle))
+        return took
+
+    def trackpad_pinch(self, where, scale, steps=6, mods=(), settle=0.2):
+        """A trackpad's pinch at `where` to `scale` in all (above 1 spreads the fingers)."""
+        each = scale ** (1.0 / steps)
+        took = [self.pointer("pinch", where, a=1.0, phase="began", mods=mods, settle=0.0)]
+        for _ in range(steps):
+            took.append(self.pointer("pinch", where, a=each, phase="changed", mods=mods,
+                                     settle=0.016))
+        took.append(self.pointer("pinch", where, a=1.0, phase="ended", mods=mods, settle=settle))
+        return took
+
+    def trackpad_rotate(self, where, radians, steps=6, mods=(), settle=0.2):
+        """-=S=- (sculpt, 12-24, M5) A trackpad's two-finger rotation at `where` by `radians` in all
+        (positive clockwise, as UIKit's)."""
+        took = [self.pointer("rotate", where, phase="began", mods=mods, settle=0.0)]
+        for _ in range(steps):
+            took.append(self.pointer("rotate", where, a=radians / steps, phase="changed", mods=mods,
+                                     settle=0.016))
+        took.append(self.pointer("rotate", where, phase="ended", mods=mods, settle=settle))
+        return took
 
     # ------------------------------------------------------------------ a hover
 
@@ -1561,13 +1835,22 @@ if _ui:
     # it when it makes the editor) and the app is started again. Only when one was kept.
     _PINCH_SCALE = re.compile(r'^\s*"?(sharit\.[A-Za-z_.]*scale[A-Za-z_.]*)"?\s*=', re.M)
 
+    # (sculpt, 12-25) The puck's place, kept the same way once a drag moved it: its dot, left near
+    # the 3D view's middle, took the finger of a later test (LAND69: two_fingers_in_tools.one_finger_
+    # during_a_transform_drives_the_tool_not_the_view dragged the dot and moved no selection). `reset(kept=False)` leaves it (a test that it is kept).
+    _PUCK_PLACE = re.compile(r'^\s*"?(sharit\.touch\.puck)"?\s*=\s*"?([^";]*)', re.M)
+
     def _prefs_domain(self):
         return os.path.join(os.path.dirname(self.docs), "Library", "Preferences", BUNDLE_ID)
 
-    def _reset_pinch_scales(self):
+    def _reset_pinch_scales(self, puck=True):
         domain = self._prefs_domain()
         kept = subprocess.run(["defaults", "read", domain], capture_output=True, text=True).stdout
         keys = sorted(set(self._PINCH_SCALE.findall(kept)))
+        place = self._PUCK_PLACE.search(kept) if puck else None
+        if place:
+            keys.append(place.group(1))
+            print("bench: the puck was left at %s: home again" % place.group(2), flush=True)
         if not keys:
             return
         self.quit()
@@ -1596,6 +1879,11 @@ if _ui:
         # from preferences of its own (`test_hidden_by_default.py`).
         ("view.show_touch_undo_redo", True),
         ("view.show_touch_puck", True),
+        # (sculpt, 12-24) Blender's own Orbit Method: with Trackball a drag turns the view about a
+        # sixth as far. Found: bench copy 3's Touch preferences kept Trackball, and
+        # three_finger_orbit.three_fingers_that_land_one_after_another_turn_and_do_not_zoom_or_pan
+        # failed there and passed on copy 2.
+        ("inputs.view_rotate_method", 'TURNTABLE'),
     )
 
     def _reset_kept_preferences(self):
@@ -1624,6 +1912,17 @@ if _ui:
         at the start of each gesture, so the next one follows it)."""
         self.py("import bpy\n_i = bpy.context.preferences.inputs\n"
                 "if _i.work_with != %r:\n    _i.work_with = %r\n" % (how, how), window=False)
+
+    # (usd, 12-25, rule 50) Preferences > Input > Show Input, which every test starts without; with
+    # `SHARIT_BENCH_SHOW_INPUT=1` the run has it on, sounds too: the same tests must pass, as it
+    # only looks. Not saved.
+    SHOW_INPUT = os.environ.get("SHARIT_BENCH_SHOW_INPUT") == "1"
+
+    def _reset_show_input(self):
+        self.py("import bpy\n_i = bpy.context.preferences.inputs\n"
+                "if getattr(_i, 'show_input', %r) != %r:\n"
+                "    _i.show_input = _i.use_show_input_sounds = %r\n" % ((self.SHOW_INPUT,) * 3),
+                window=False)
 
     def files_request(self, step, timeout=10.0):
         """One step of the native file selector's development request (`sharit_files.mm`):
@@ -1729,6 +2028,44 @@ result = _found
             self._views = None
         return state
 
+    # -=S=- (usd, 12-24) The dock's other panes. "reset closed" closes the Outliner and Properties
+    # only, and the app keeps an open pane for the session: when a new 3D view comes (the reset's
+    # file), its sidebar is opened again to match (sharit_touch_layout.mm, `_n_main_last`). So the N
+    # Panel a test left open was open in every later test (found by editors, 12-24, after
+    # keyboard.keys_go_to_the_editor_last_touched). Closed after the file, through the app's own
+    # switch, and named in the log.
+    _DOCK_PANES = (
+        "import bpy, ctypes\n"
+        "_f = ctypes.CDLL(None).SHARIT_benchDockPane\n"
+        "_f.argtypes, _f.restype = [ctypes.c_char_p, ctypes.c_int], ctypes.c_int\n"
+        "_open = [n for n in ('Outliner', 'Properties', 'NPanel', 'Addons')\n"
+        "         if _f(n.encode(), -1) == 1]\n"
+        "if %d:\n"
+        "    for _n in _open:\n"
+        "        _f(_n.encode(), 0)\n"
+        "    for a in bpy.context.window.screen.areas:\n"
+        "        if a.type == 'VIEW_3D' and a.spaces.active.show_region_ui:\n"
+        "            a.spaces.active.show_region_ui = False\n"
+        "_side = [1 for a in bpy.context.window.screen.areas if a.type == 'VIEW_3D'\n"
+        "         and a.spaces.active.show_region_ui]\n"
+        "result = [_open, len(_side)]\n")
+
+    def _reset_dock_panes(self):
+        left, side = self.py(self._DOCK_PANES % 0)
+        if not left and not side:
+            return
+        print("bench: dock panes left open, closed: %s" % (", ".join(left) or "the sidebar"),
+              flush=True)
+        end = time.time() + 5.0
+        while time.time() < end:
+            time.sleep(0.2)
+            if self.py(self._DOCK_PANES % 1) == [[], 0]:
+                break
+        else:
+            raise BenchError("the dock's panes did not close in 5 s: %r" %
+                             self.py(self._DOCK_PANES % 0))
+        self._views = None
+
     def reset(self, style="TOUCH", pie=True, tools=True, kept=True, keep_prompts=False):
         """Blender's factory startup file in the given interface style, popups closed, and (with
         `pie`) the pie system's pies as they come. A test that checks that a changed pie is kept
@@ -1754,10 +2091,11 @@ result = _found
         # centre, which steps to the next palette and saves it. Four such steps left bench copy
         # 1's pie on Cloth (12-03, 11:59), and every later test there that picks from the pie's
         # first palette failed.
-        self._reset_pinch_scales()
+        self._reset_pinch_scales(puck=kept)
         if kept:
             self._reset_kept_preferences()
             self.work_with(self.WORK_WITH)
+            self._reset_show_input()
         if pie:
             self.reset_pie()
         # A native menu or popup the test before left open (it failed with one open, or ended
@@ -1807,6 +2145,12 @@ result = _found
             # (the preferences are kept) left every later test's readouts without their lines.
             "bpy.context.preferences.view.show_view_name = True\n"
             "bpy.context.preferences.view.show_object_info = True\n"
+            # -=S=- (usd, 12-24) Load UI on, whatever it says now: its update (rna_userdef.cc,
+            # rna_userdef_load_ui_update) clears G_FILE_NO_UI. A file a test opened with
+            # `load_ui=False` leaves that set, and this read_homefile, with the factory's file,
+            # never touches it: every later test then began on the screens the one before it left
+            # (Properties on Material, the landing of 12-24 00:51).
+            "bpy.context.preferences.filepaths.use_load_ui = True\n"
             "bpy.ops.wm.read_homefile(use_factory_startup=True, use_empty=False)\n" % (style, style),
             timeout=60.0, window=False)
         # The dock closed, Blender's popups (the splash) closed and the frame's row of reports
@@ -1838,6 +2182,7 @@ result = _found
             # (interface 12-09: the Tools button, there in every mode; the Undo arrows waited for
             # before are hidden by default now.)
             self.wait_for(timeout=20.0, ident="tools-toggle")
+            self._reset_dock_panes()
             count, end = -1, time.time() + 10.0
             while time.time() < end:
                 now = len(self.views())

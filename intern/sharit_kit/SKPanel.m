@@ -334,6 +334,8 @@ static CGFloat sk_content_width(UIView *view, int depth)
   _accessories = @[];
   self.isAccessibilityElement = YES;
   self.accessibilityTraits = UIAccessibilityTraitButton | UIAccessibilityTraitHeader;
+  /* -=S=- (usd, 12-24, A47) */
+  SKAddPointerEffect(self, SKPointerEffectHover, SKTheme.fieldCornerRadius);
   return self;
 }
 

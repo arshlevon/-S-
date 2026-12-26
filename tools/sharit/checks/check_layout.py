@@ -19,6 +19,10 @@ may only go down, as `check_door.py` and `check_pointers.py`.
                                         lower it after fixes: tests not in the run keep theirs)
   check_layout.py [run.json] --gate     phase B's gate: none left, or each listed below
 
+-=S=- (interface, 12-25) The run file adds up what every run wrote, test by test, so it also holds
+results of tests renamed or removed since: those are left out, and said. Each finding shows when
+its test last gave a result (a test that fails gives none, so an older one stays).
+
 A test missing from the baseline counts as zero, so a new test must come without findings, or
 with its findings listed by `--update` and said in its hand-off.
 """
@@ -28,6 +32,7 @@ import json
 import os
 import pathlib
 import sys
+import time
 
 HERE = pathlib.Path(__file__).resolve().parent
 BASELINE = HERE / "layout_baseline.json"
@@ -44,6 +49,30 @@ def counts(findings):
     return out
 
 
+def tests_now():
+    """The bench tests that exist now, by name."""
+    sys.path.insert(0, str(HERE.parent / "bench"))
+    import run_tests
+    return {name for name, _ in run_tests.discover(None)}
+
+
+def dates_of(run_path):
+    """When each test's result was made, from the runner's list beside the run file; a result
+    older than that list (12-25), by its own file's date."""
+    folder = pathlib.Path(run_path).resolve().parent
+    try:
+        dates = json.load(open(folder / "layout_dates.json"))
+    except (OSError, ValueError):
+        dates = {}
+
+    def date(test):
+        own = folder / "layout" / (test + ".json")
+        if test not in dates and own.exists():
+            return time.strftime("%Y-%m-%d %H:%M", time.localtime(own.stat().st_mtime))
+        return dates.get(test, "date not known")
+    return date
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("run", nargs="?", default=str(DEFAULT_RUN))
@@ -52,6 +81,12 @@ def main():
     parser.add_argument("--gate", action="store_true")
     args = parser.parse_args()
     run = json.load(open(args.run))
+    date = dates_of(args.run)
+    now_there = tests_now()
+    gone = sorted(t for t in run if t not in now_there)
+    run = {t: f for t, f in run.items() if t in now_there}
+    if gone:
+        print("%d result(s) of tests that no longer exist left out" % len(gone))
     base = json.load(open(BASELINE)) if BASELINE.exists() else {}
 
     totals = {r: 0 for r in RULES}
@@ -84,11 +119,11 @@ def main():
             elif now.get(r, 0) < was.get(r, 0):
                 better += 1
         if args.list and findings:
-            print(test)
+            print("%s (%s)" % (test, date(test)))
             for r, what in findings:
                 print("    %-11s %s" % (r, what))
     for test, r, was, now in worse:
-        print("MORE   %-52s %s: %d, the baseline %d" % (test, r, now, was))
+        print("MORE   %-52s %s: %d, the baseline %d (%s)" % (test, r, now, was, date(test)))
     if better:
         print("%d count(s) below the baseline: lower it (--update)" % better)
     if args.gate:

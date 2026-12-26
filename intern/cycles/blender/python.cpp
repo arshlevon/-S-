@@ -146,6 +146,9 @@ static PyObject *init_func(PyObject * /*self*/, PyObject *args)
 
   BlenderSession::headless = headless;
 
+  /* -=S=- (render, 12-20): OpenImageDenoise's Metal device, before any device is listed. */
+  openimagedenoise_register_metal_ios();
+
   Py_RETURN_NONE;
 }
 

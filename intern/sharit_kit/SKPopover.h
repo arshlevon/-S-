@@ -41,6 +41,9 @@ typedef NS_OPTIONS(NSUInteger, SKPopoverOptions) {
   /** Don't dim or block anything outside (non-modal); a tap outside still closes it but also
    * reaches what is under it. Not used by the kit's own popovers. */
   SKPopoverOptionPassThrough = 1 << 3,
+  /** -=S=- (interface, 12-25, A92) Over the source: the content's point given with
+   * #presentContent:preferredSize:contentPoint:atPoint:inView:onDismiss: stands on it. */
+  SKPopoverOptionUnderPoint = 1 << 4,
 };
 
 /** Why a popover went away. */
@@ -73,7 +76,21 @@ typedef NS_ENUM(NSInteger, SKPopoverDismissReason) {
                options:(SKPopoverOptions)options
              onDismiss:(nullable void (^)(SKPopoverDismissReason reason))on_dismiss;
 
+/** -=S=- (interface, 12-25, A92) A popover whose `content_point` (in the content's coordinates at
+ * `size`) lies on `point` of `view`, moved only as far as it must to stay on the screen: a menu
+ * begun by a key, with its row under the pointer. */
++ (void)presentContent:(UIView *)content
+         preferredSize:(CGSize)size
+          contentPoint:(CGPoint)content_point
+               atPoint:(CGPoint)point
+                inView:(UIView *)view
+             onDismiss:(nullable void (^)(SKPopoverDismissReason reason))on_dismiss;
+
 + (void)dismissCurrentAnimated:(BOOL)animated;
+
+/** -=S=- (interface, 12-24) Asked when Esc is pressed with a popover shown: YES when something of
+ * the app's takes it first (a tool that runs), and the popover stays. */
+@property(class, nonatomic, copy, nullable) BOOL (^escapeElsewhere)(void);
 
 /** A menu's submenu: `content` in its own glass beside the popover that holds `owner` (the
  * current popover's content), level with `rect` (the owner's row, in `view`'s coordinates). To

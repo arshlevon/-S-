@@ -685,8 +685,15 @@ class ASSETBROWSER_MT_view(AssetBrowserMenu, Menu):
         st = context.space_data
         params = st.params
 
-        layout.prop(st, "show_region_toolbar", text="Source List")
+        # -=S=- (editors, 12-24, rule 36b) In Touch the drawer (as wide as the window) and the main
+        # editor have a button for the catalogs in their bar: no switch here. The narrow pane keeps it.
+        touch = context.preferences.view.interface_style == 'TOUCH'
+        if not touch or context.area.width * 2 < context.window.width:
+            layout.prop(st, "show_region_toolbar", text="Source List")
         layout.prop(st, "show_region_tool_props", text="Asset Details")
+        # -=S=- (usd, 12-23, rule 33b)
+        if touch:
+            layout.prop(context.preferences.view, "show_asset_catalog_colors")
         layout.operator("file.view_selected")
 
         layout.separator()
@@ -716,8 +723,14 @@ class ASSETBROWSER_MT_select(AssetBrowserMenu, Menu):
 class ASSETBROWSER_MT_library(AssetBrowserMenu, Menu):
     bl_label = "Library"
 
-    def draw(self, _context):
+    def draw(self, context):
         layout = self.layout
+
+        # -=S=- (interface, 12-24, rule 41) In Touch the library is chosen on top of the list of
+        # catalogs, and here, also while that list is hidden.
+        if context.preferences.view.interface_style == 'TOUCH':
+            layout.props_enum(context.space_data.params, "asset_library_reference")
+            layout.separator()
 
         layout.operator("asset.library_refresh", text="Refresh", icon='FILE_REFRESH')
         layout.operator("asset.library_reload_listing", text="Refresh Remote Listing")

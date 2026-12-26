@@ -290,12 +290,19 @@ const Row table[] = {
     {"canvas_finger_drag_empty", GHOST_kIOSPointerFinger, GHOST_kIOSGestureDrag, WM_IOS_REGION_CANVAS_EMPTY, S_ANY, STYLE_ANY, GHOST_kIOSInputPanOneFinger},
     {"canvas_finger_drag_item", GHOST_kIOSPointerFinger, GHOST_kIOSGestureDrag, WM_IOS_REGION_CANVAS_ITEM, S_ANY, STYLE_ANY, GHOST_kIOSInputLeftDrag},
     {"canvas_finger_drag_paint", GHOST_kIOSPointerFinger, GHOST_kIOSGestureDrag, WM_IOS_REGION_CANVAS_PAINT, S_ANY, STYLE_ANY, GHOST_kIOSInputPanOneFinger},
+    /* -=S=- (sculpt, 12-23, A36) The Asset Browser's grid: the finger scrolls it wherever the drag
+     * starts (`view2d.pan`), and nothing is pressed: with the left drag of the row below,
+     * `file.select_box` drew its box and the grid stood still. An asset is picked up by a hold and
+     * a drag (`finger_hold`, the user's G1); a mouse's and the Pencil's left drag stay as they
+     * are. */
+    {"finger_drag_asset_grid", GHOST_kIOSPointerFinger, GHOST_kIOSGestureDrag, WM_IOS_REGION_ASSET_GRID, S_ANY, STYLE_BLENDER, GHOST_kIOSInputPanOneFinger},
     /* LEFTMOUSE drag and TRACKPADPAN together: the control or tool under the finger takes the
      * drag, and `view2d.pan`, `ui.view_scroll`, `text.scroll` scroll what is under it. */
     {"finger_drag", GHOST_kIOSPointerFinger, GHOST_kIOSGestureDrag, K_ANY, S_ANY, STYLE_ANY, GHOST_kIOSInputLeftDragAndPan},
     /* Held still for half a second, then dragged (Desktop style: it picks the editor up). */
     /* Lifted fast over a list: TRACKPADPAN goes on, slowing down, as a scroll view does. */
     {"finger_flick_list", GHOST_kIOSPointerFinger, GHOST_kIOSGestureFlick, WM_IOS_REGION_LIST, S_ANY, STYLE_BLENDER, GHOST_kIOSInputPanMomentum},
+    {"finger_flick_asset_grid", GHOST_kIOSPointerFinger, GHOST_kIOSGestureFlick, WM_IOS_REGION_ASSET_GRID, S_ANY, STYLE_BLENDER, GHOST_kIOSInputPanMomentum},
 
     /* ---- Two fingers while an operator runs modally (the master's decisions of 12-04). ----
      * A transform in a 3D view navigates the view (R4), never its value: with the keyconfig's
@@ -315,6 +322,15 @@ const Row table[] = {
     /* TRACKPADPAN with the two-finger mark: `view3d.rotate` pans the view on it,
      * `view2d.pan`, `image.view_pan`, `clip.view_pan`. */
     {"two_finger_drag", ANY_POINTER, GHOST_kIOSGestureTwoFingerDrag, K_ANY, S_ANY, STYLE_ANY, GHOST_kIOSInputPanTwoFingers},
+    /* -=S=- (sculpt, 12-24, rule 43) Three fingers that land together, working with fingers, over a
+     * 3D view and nothing running: TRACKPADPAN from one finger, `view3d.rotate`, as one finger in
+     * Pencil mode. No row elsewhere, nor in Pencil mode: nothing. Off by the person's choice in
+     * Preferences > Input, and in a camera's view that is not locked to it (`wm_window.cc` asks
+     * both first). */
+    {"three_finger_drag_view3d_object", GHOST_kIOSPointerFinger, GHOST_kIOSGestureThreeFingerDrag, WM_IOS_REGION_VIEW3D_OBJECT, WM_IOS_INPUT_IDLE, STYLE_BLENDER, GHOST_kIOSInputPanOneFinger, PIE_ANY, -1, -1, -1, FINGERS},
+    {"three_finger_drag_view3d_select", GHOST_kIOSPointerFinger, GHOST_kIOSGestureThreeFingerDrag, WM_IOS_REGION_VIEW3D_SELECT, WM_IOS_INPUT_IDLE, STYLE_BLENDER, GHOST_kIOSInputPanOneFinger, PIE_ANY, -1, -1, -1, FINGERS},
+    {"three_finger_drag_view3d_paint", GHOST_kIOSPointerFinger, GHOST_kIOSGestureThreeFingerDrag, WM_IOS_REGION_VIEW3D_PAINT, WM_IOS_INPUT_IDLE, STYLE_BLENDER, GHOST_kIOSInputPanOneFinger, PIE_ANY, -1, -1, -1, FINGERS},
+    {"three_finger_drag_view3d_navigate", GHOST_kIOSPointerFinger, GHOST_kIOSGestureThreeFingerDrag, WM_IOS_REGION_VIEW3D_NAVIGATE, WM_IOS_INPUT_IDLE, STYLE_BLENDER, GHOST_kIOSInputPanOneFinger, PIE_ANY, -1, -1, -1, FINGERS},
     /* TRACKPADZOOM: `view3d.zoom`, `view2d.zoom`, `image.view_zoom`, `clip.view_zoom`. */
     {"pinch", ANY_POINTER, GHOST_kIOSGesturePinch, K_ANY, S_ANY, STYLE_ANY, GHOST_kIOSInputZoom},
     /* TOUCH_TWO_FINGER_TAP: `ed.undo`. */

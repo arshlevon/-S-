@@ -1,8 +1,8 @@
 """Small Markdown to HTML converter for the -=S=- guide (headings, paragraphs, lists,
 tables, block quotes, code, bold/italic/code/links, raw HTML lines passed through).
 Inline tags such as <mark> (what is new in the current release) and <kbd> pass through, and the
-Markdown inside them is still converted. A paragraph must not start with a tag: such a line is
-taken as raw HTML."""
+Markdown inside them is still converted. A paragraph may start with <mark> or <kbd>; a line that
+starts with any other tag is taken as raw HTML."""
 import html, re
 
 
@@ -93,7 +93,7 @@ def convert(md, link_map=None):
                 buf.append(lines[i][1:].strip()); i += 1
             out.append('<aside class="note">' + inline(' '.join(buf)) + '</aside>')
             continue
-        if L.startswith('<'):
+        if L.startswith('<') and not re.match(r'<(mark|kbd)>', L):
             buf = []
             while i < len(lines) and lines[i].strip():
                 buf.append(lines[i]); i += 1

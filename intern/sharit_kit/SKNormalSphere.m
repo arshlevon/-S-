@@ -378,4 +378,11 @@
   return [NSString stringWithFormat:@"X %.2f, Y %.2f, Z %.2f", _x, _y, _z];
 }
 
+/* -=S=- (usd, 12-24, A47) The pointer's effect: none, the pointer works on what is
+ * drawn here (#SKControl.sk_pointerEffect). */
+- (SKPointerEffect)sk_pointerEffect
+{
+  return SKPointerEffectNone;
+}
+
 @end

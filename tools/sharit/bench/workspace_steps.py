@@ -70,10 +70,31 @@ def switch_workspace(b, name):
     time.sleep(0.6)  # (The frame lays the new screen out over the next redraws.)
 
 
+def open_editors(b, settle=0.8):
+    """Opens the Editors list. (12-22, UX rule 17: Touch has no way to it now, the triangle is
+    gone; the bench opens it, from the Drawer icon, so the tests that set editors up through it
+    keep running.)"""
+    b.wait_gone(cls=MENU_ROW, timeout=5.0)
+    b.editors_list_open()
+    b.wait_at_rest(cls=MENU_ROW)
+    time.sleep(max(0.0, settle - 0.5))
+
+
+def drawer_made_on_tap(b):
+    """The workspace has nothing for a drawer, so a tap on the Drawer icon makes one (12-22, UX
+    rule 17: the icon was dimmed there before; tests that skip such workspaces ask this)."""
+    return b.editors_list_open(show=False)
+
+
+def outside_point(b):
+    """A place for a touch outside an open popover or list, which only closes it (UIKit's
+    popovers are modal): the Drawer icon's middle (where the Editors list hangs from)."""
+    return b.one(ident="strip.drawer").center
+
+
 def editors_list(b):
     """Opens the Editors list and returns its rows by heading, top to bottom."""
-    b.tap(b.one(text="Editors", cls="SKButton"))
-    b.wait_at_rest(cls=MENU_ROW)
+    open_editors(b, settle=0.5)
     sections, heading = {}, None
     for row in sorted(b.find(cls=MENU_ROW, refresh=False), key=lambda v: v.frame[1]):
         # (12-07: "Any Editor: General", "Any Editor: Animation"...: Blender's editor types for
@@ -89,9 +110,71 @@ def editors_list(b):
 def close_list(b):
     """Closes the open Editors list without a pick: a touch outside it (the list is modal: the
     touch only closes it, as on any iPad; here on its own button's place)."""
-    x, y, w, h = b.one(text="Editors", cls="SKButton").frame
-    b.tap((x + w / 2.0, y + h / 2.0))
+    b.tap(outside_point(b))
     b.wait_gone(cls=MENU_ROW)
+
+
+# -=S=- (interface, 12-21, the user's U6) The toolbar's N Panel and Add-ons: icons whose panes
+# open in the dock's column (the main editor's sidebar natively; the Add-ons list).
+NPANEL, ADDONS = "toolbar.npanel", "toolbar.addons"
+NPANEL_PANE, ADDONS_PANE = "view3d-sidebar", "addons-pane"
+
+
+def pane_icon(b, which):
+    """The N Panel's (`NPANEL`) or Add-ons' (`ADDONS`) icon in the toolbar."""
+    return b.wait_for(ident=which, timeout=6.0)
+
+
+def pane_live(b, which):
+    """The icon does something here (dimmed and inert while the main editor has nothing for
+    it)."""
+    return pane_icon(b, which).get("en", 1) != 0
+
+
+def pane_lit(b, which):
+    """The icon on (the toggle's value, as VoiceOver hears it: "1")."""
+    return (pane_icon(b, which).get("v") or "") == "1"
+
+
+def pane_views(b, which, **how):
+    """Views inside the pane while it shows (none while it is closed)."""
+    pane = NPANEL_PANE if which == NPANEL else ADDONS_PANE
+    found = [v for v in b.find(ident=pane) if v.visible[2] > 0]
+    return b.find(inside=found[0], shown=False, **how) if found else []
+
+
+def pane_shown(b, which):
+    pane = NPANEL_PANE if which == NPANEL else ADDONS_PANE
+    return any(v.visible[2] > 0 for v in b.find(ident=pane))
+
+
+def open_pane(b, which):
+    """The icon tapped unless its pane shows; the pane, at rest."""
+    pane = NPANEL_PANE if which == NPANEL else ADDONS_PANE
+    if not pane_shown(b, which):
+        b.tap(pane_icon(b, which), settle=0.6)
+    found = b.wait_until(lambda: [v for v in b.find(ident=pane) if v.visible[2] > 0],
+                         timeout=6.0, what="the %s pane shown" % which)
+    return found[0]
+
+
+def pane_contents(b, which):
+    """What the pane shows: its section titles and its texts (scrolled out of sight too)."""
+    pane = NPANEL_PANE if which == NPANEL else ADDONS_PANE
+    found = [v for v in b.find(ident=pane) if v.visible[2] > 0]
+    if not found:
+        return [], []
+    titles = [v.text for v in b.find(cls="SKSectionHeader", inside=found[0], shown=False)
+              if v.text]
+    texts = [v.text for v in b.find(inside=found[0], shown=False) if v.text]
+    return titles, texts
+
+
+def close_pane(b, which):
+    if pane_shown(b, which):
+        b.tap(pane_icon(b, which), settle=0.6)
+    b.wait_until(lambda: not pane_shown(b, which), timeout=6.0,
+                 what="the %s pane closed" % which)
 
 
 def toggle(b, text):

@@ -1,5 +1,7 @@
-// Renders -=S=-'s 1000x500 splash: the S mark alone, centred on black, in the mark's solid
-// yellow (#FFB02B, as release/ios/SHARiT.icon/icon.json fills it; the interface's yellow). The mark's shape is the icon's own (release/ios/SHARiT.icon/Assets/S.svg, 1024x1024,
+// Renders -=S=-'s 1000x500 splash: the mark alone, the red seal, centered on black. The splash is
+// sRGB, so the red is #FF0000 (the mark's own is Display P3 0.918 0.2 0.137, as
+// release/ios/SHARiT.icon/icon.json fills it). The mark's shape is the icon's own
+// (release/ios/SHARiT.icon/Assets/S.svg, 1024x1024,
 // used as a mask). Run from the repository root:
 //   swift release/ios/tools/make_splash.swift release/ios/SHARiT.icon/Assets/S.svg release/datafiles/splash.png
 import AppKit
@@ -7,7 +9,7 @@ import AppKit
 let args = CommandLine.arguments
 let (markPath, outPath) = (args[1], args[2])
 let W = 1000, H = 500
-/** The S.svg box's side on the splash: the mark itself fills about 75% of its height. */
+/** The S.svg box's side on the splash: the mark itself fills 73% of its height. */
 let box = 440
 let cs = CGColorSpace(name: CGColorSpace.sRGB)!
 
@@ -37,7 +39,7 @@ greyCtx.clip(to: CGRect(x: 0, y: 0, width: box, height: box), mask: maskImage)
 greyCtx.setFillColor(gray: 1, alpha: 1)
 greyCtx.fill(CGRect(x: 0, y: 0, width: box, height: box))
 ctx.clip(to: rect, mask: greyCtx.makeImage()!)
-ctx.setFillColor(CGColor(colorSpace: cs, components: [1.0, 0xB0 / 255.0, 0x2B / 255.0, 1])!)
+ctx.setFillColor(CGColor(colorSpace: cs, components: [1, 0, 0, 1])!)
 ctx.fill(rect)
 ctx.restoreGState()
 

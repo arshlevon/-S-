@@ -322,6 +322,15 @@ void Resources::update_theme_settings(const DRWContext *ctx, const State &state)
   ui::theme::get_color_4fv(TH_SKIN_ROOT, gb.colors.skinroot);
   ui::theme::get_color_4fv(TH_BACK, gb.colors.background);
   ui::theme::get_color_4fv(TH_BACK_GRAD, gb.colors.background_gradient);
+  if (state.v3d) {
+    /* The mode's own background, for all that is drawn against it too (grid, wires). */
+    const View3DBackground background = ED_view3d_background_get(
+        state.scene, state.v3d, state.object_mode);
+    if (background.from_mode) {
+      gb.colors.background = float4(float3(background.color), 1.0f);
+      gb.colors.background_gradient = float4(float3(background.gradient), 1.0f);
+    }
+  }
   ui::theme::get_color_4fv(TH_TRANSPARENT_CHECKER_PRIMARY, gb.colors.checker_primary);
   ui::theme::get_color_4fv(TH_TRANSPARENT_CHECKER_SECONDARY, gb.colors.checker_secondary);
   gb.sizes.checker = ui::theme::get_value_f(TH_TRANSPARENT_CHECKER_SIZE);

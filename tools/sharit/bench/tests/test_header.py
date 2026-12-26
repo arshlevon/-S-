@@ -46,7 +46,6 @@ POPUPS = {
     # (`VIEW3D_PT_shading_lighting`), since its own "Viewport Shading" line is also the button's name.
     "Viewport Shading": "Material Preview",
     "Shading": "Lighting",
-    "Editors": "Timeline",
 }
 
 STATE = ("result = [bpy.context.mode, sorted(o.name for o in bpy.data.objects), "

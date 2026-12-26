@@ -98,12 +98,23 @@ When the app's signing expires, repeat steps 4 and 5.
 
 ## Making an .ipa for others
 
-`release/ios/tools/package_ipa.sh` turns a built app into an unsigned `.ipa` (no signature, no
-provisioning profile, nothing naming the builder), the same way the beta's download was made:
+First package the app, with a bundle identifier of your own. This moves its libraries and Python
+modules to where sideloading tools sign them:
 
 ```bash
-zsh release/ios/tools/package_ipa.sh ../build_ios/bin/Release/Blender.app ~/Desktop/S.ipa
+python3 release/ios/tools/package_testflight.py ../build_ios/bin/Release/Blender.app ~/Desktop/S.xcarchive --bundle-id com.example.s --build 1
 ```
+
+Then `release/ios/tools/package_ipa.sh` turns the packaged app into an `.ipa` for sideloading:
+
+```bash
+zsh release/ios/tools/package_ipa.sh ~/Desktop/S.xcarchive/Products/Applications/Blender.app ~/Desktop/S.ipa
+```
+
+The `.ipa` has no provisioning profile and no certificate: whoever installs it signs it with their
+own Apple ID. Only the app's main executable has a signature, an ad-hoc one that names nobody and asks
+for the larger memory allowance. Whether a sideloaded app then gets it is not yet checked on an iPad.
+The bundle identifier stays in the app, so choose one that doesn't hold your team ID.
 
 ## Notes
 

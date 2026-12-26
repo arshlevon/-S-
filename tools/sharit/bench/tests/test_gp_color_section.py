@@ -155,6 +155,10 @@ def test_sculpt_paint_brush_colors_wheel_has_its_room(b):
     """And in Sculpt Mode with the Paint Hard brush (its Color: the same wheel)."""
     b.reset()
     assert b.py(SCULPT_PAINT, timeout=30.0) == ["SCULPT", "Paint Hard"]
+    # (usd, 12-25, the sweep) Sculpt Mode's Symmetry and Multires come above Properties in the right
+    # strip: a tap before they stood there opened Multires.
+    b.wait_for(ident="sculpt-symmetry")
+    time.sleep(0.5)
     _tool_tab(b)
     _check(b, "sculpt paint", palette=False)
 

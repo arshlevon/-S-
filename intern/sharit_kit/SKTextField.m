@@ -9,6 +9,7 @@
 #import "SKTextField.h"
 
 #import <GameController/GameController.h>
+#import <UIKit/UIGestureRecognizerSubclass.h> /* -=S=- (interface, 12-24, A79) */
 
 #import "SKItems.h"
 #import "SKMisc.h"
@@ -36,6 +37,100 @@ static void configure_text_input(id<UITextInputTraits> input)
   input.smartDashesType = UITextSmartDashesTypeNo;
   input.smartInsertDeleteType = UITextSmartInsertDeleteTypeNo;
 }
+
+/* -------------------------------------------------------------------- */
+/** \name A finger that moved is no tap (-=S=- interface, 12-24, A79)
+ * \{ */
+
+@implementation SKMovedTouchWatch {
+  CGPoint _from;
+  BOOL _down, _moved;
+  NSTimeInterval _lifted;
+}
+
++ (void)attachTo:(UIView *)field
+{
+  [field addGestureRecognizer:[[SKMovedTouchWatch alloc] init]];
+}
+
++ (BOOL)justMovedOn:(UIView *)field
+{
+  for (UIGestureRecognizer *g in field.gestureRecognizers) {
+    if ([g isKindOfClass:SKMovedTouchWatch.class]) {
+      return [(SKMovedTouchWatch *)g sk_justMoved];
+    }
+  }
+  return NO;
+}
+
+- (instancetype)init
+{
+  if ((self = [super initWithTarget:nil action:nil])) {
+    self.cancelsTouchesInView = NO;
+    self.delaysTouchesEnded = NO;
+    /* (A finger alone: a pointer's drag selects text, and the Pencil writes in the field.) */
+    self.allowedTouchTypes = @[ @(UITouchTypeDirect) ];
+  }
+  return self;
+}
+
+- (BOOL)canPreventGestureRecognizer:(UIGestureRecognizer *)other
+{
+  return NO;
+}
+
+- (BOOL)canBePreventedByGestureRecognizer:(UIGestureRecognizer *)other
+{
+  return NO;
+}
+
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
+{
+  if (!_down) {
+    /* (In the window: the field itself moves with the row under the finger.) */
+    _from = [touches.anyObject locationInView:nil];
+    _down = YES;
+    _moved = NO;
+  }
+}
+
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
+{
+  const CGPoint p = [touches.anyObject locationInView:nil];
+  /* (10 pt: where a scroll view's drag begins.) */
+  _moved = _moved || hypot(p.x - _from.x, p.y - _from.y) > 10.0;
+}
+
+- (void)sk_lifted
+{
+  _down = NO;
+  _lifted = NSProcessInfo.processInfo.systemUptime;
+  self.state = UIGestureRecognizerStateFailed;
+}
+
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
+{
+  [self sk_lifted];
+}
+
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
+{
+  [self sk_lifted];
+}
+
+- (void)reset
+{
+  [super reset];
+  _down = NO;
+}
+
+- (BOOL)sk_justMoved
+{
+  return _moved && (_down || NSProcessInfo.processInfo.systemUptime - _lifted < 0.5);
+}
+@end
+
+/** \} */
 
 /* -------------------------------------------------------------------- */
 /** \name Escape-aware text field and text view
@@ -101,6 +196,7 @@ static void configure_text_input(id<UITextInputTraits> input)
   if (!(self = [super initWithFrame:frame])) {
     return nil;
   }
+  [SKMovedTouchWatch attachTo:self]; /* -=S=- (interface, 12-24, A79) */
   self.backgroundColor = UIColor.clearColor;
   self.opaque = NO;
   self.contentMode = UIViewContentModeRedraw;
@@ -287,7 +383,8 @@ static void configure_text_input(id<UITextInputTraits> input)
    * that ends outside it does not. */
   [super endTrackingWithTouch:touch withEvent:event];
   const BOOL inside = touch != nil && CGRectContainsPoint(self.bounds, [touch locationInView:self]);
-  if (self.enabled && inside && !_field.isEditing) {
+  /* -=S=- (interface, 12-24, A79) Nor does a swipe that stays inside a wide one. */
+  if (self.enabled && inside && !_field.isEditing && ![SKMovedTouchWatch justMovedOn:self]) {
     [_field becomeFirstResponder];
   }
 }
@@ -367,6 +464,12 @@ static void configure_text_input(id<UITextInputTraits> input)
   [self sendActionsForControlEvents:UIControlEventEditingDidEnd];
 }
 
+/* -=S=- (usd, 12-24, A47) The pointer's effect (#SKControl.sk_pointerEffect). */
+- (SKPointerEffect)sk_pointerEffect
+{
+  return SKPointerEffectBeam;
+}
+
 @end
 
 /** \} */
@@ -398,6 +501,8 @@ static void configure_text_input(id<UITextInputTraits> input)
   self.isAccessibilityElement = NO;
 
   _view = [[SKKitTextView alloc] init];
+  _view.showsVerticalScrollIndicator = NO;
+  _view.showsHorizontalScrollIndicator = NO; /* -=S=- (sculpt, 12-24) Rule 35. */
   _view.backgroundColor = UIColor.clearColor;
   _view.delegate = self;
   configure_text_input(_view);
@@ -597,6 +702,12 @@ static void configure_text_input(id<UITextInputTraits> input)
     [self sendActionsForControlEvents:UIControlEventValueChanged];
   }
   [self sendActionsForControlEvents:UIControlEventEditingDidEnd];
+}
+
+/* -=S=- (usd, 12-24, A47) The pointer's effect (#SKControl.sk_pointerEffect). */
+- (SKPointerEffect)sk_pointerEffect
+{
+  return SKPointerEffectBeam;
 }
 
 @end
@@ -835,6 +946,12 @@ static void configure_text_input(id<UITextInputTraits> input)
   }
   [self sendActionsForControlEvents:UIControlEventPrimaryActionTriggered];
   return YES;
+}
+
+/* -=S=- (usd, 12-24, A47) The pointer's effect (#SKControl.sk_pointerEffect). */
+- (SKPointerEffect)sk_pointerEffect
+{
+  return SKPointerEffectBeam;
 }
 
 @end
@@ -1344,6 +1461,12 @@ static NSArray<NSString *> *modifier_tokens(UIKeyModifierFlags flags, BOOL spoke
     [self beginCapture];
   }
   return YES;
+}
+
+/* -=S=- (usd, 12-24, A47) The pointer's effect (#SKControl.sk_pointerEffect). */
+- (SKPointerEffect)sk_pointerEffect
+{
+  return SKPointerEffectHover;
 }
 
 @end

@@ -44,6 +44,10 @@ bool popup_event_held(bContext *C, ui::PopupBlockHandle *menu, const wmEvent *ev
  * a search SHARiT doesn't show natively): Blender's own ten. */
 int search_native_item_count(const bContext *C);
 
+/** -=S=- (interface, 12-25, A92) `wm_handlers_do_intern`: a key pressed with the pointer over the
+ * native N Panel or Add-ons pane isn't one of `keymap`, the editor's main region's behind it. */
+bool key_not_for_sidebar(const wmEvent *event, const ARegion *region, const char *keymap);
+
 /** Classic Touch, the last input a finger: the pointer move that leaves a highlighted button
  * also enters the button under it (`region_handler`), since a finger's tap is one move and a
  * press. False in the other interfaces and for a mouse, trackpad or Pencil. */

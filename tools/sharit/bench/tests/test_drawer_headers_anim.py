@@ -42,14 +42,6 @@ def _in_bar(b, **kw):
     return b.one(inside=b.one(ident=BAR), **kw)
 
 
-def _mode_button(b):
-    """The Dope Sheet's mode button (in its menus group; the bar's own name says the editor's name
-    too)."""
-    buttons = b.find(cls="SKButton", inside=b.one(ident="header:ds_menus"))
-    assert buttons, "no buttons in the Dope Sheet's menus group"
-    return min(buttons, key=lambda v: v.frame[0])
-
-
 def _menu_rows(b):
     """The open list's rows, top to bottom, without its title."""
     b.wait_at_rest(cls="SKMenuPopover")
@@ -75,17 +67,18 @@ def test_the_animation_workspaces_dope_sheet_has_its_header_in_the_bar(b):
     for want in ("header:ds_menus", "header:ds_filters", "header:ds_snapping",
                  "header:ds_proportional", "header:overlays"):
         assert want in ids, "no %s group in the bar: %r" % (want, sorted(ids))
-    assert _mode_button(b).text == "Dope Sheet", _mode_button(b)
+    # (-=S=- 12-24, rule 42: the mode is the tab's title, no second button.)
+    assert len(b.find(text="Dope Sheet", inside=b.one(ident=BAR), cls="SKButton")) <= 1
 
 
 def test_the_dope_sheets_mode_and_its_menus_in_the_bar(b):
-    """The mode button lists Blender's modes and a pick sets the drawer's Dope Sheet to it; in
+    """The tab's menu lists Blender's modes and a pick sets the drawer's Dope Sheet to it; in
     Action mode Menus lists Blender's View, Select, Marker, Key (Channel and Action only once an
     Action is there, as Blender's)."""
     steps.switch_workspace(b, "Animation")
     headers._pick_for_drawer(b, "Dope Sheet")
     _native(b, "Dope Sheet")
-    b.tap(_mode_button(b))
+    b.tap(b.one(ident="drawer.bar.name"))
     rows = _menu_rows(b)
     for want in ("Dope Sheet", "Action Editor", "Shape Key Editor", "Grease Pencil"):
         assert want in rows, "the mode list %r lacks %s" % (rows, want)

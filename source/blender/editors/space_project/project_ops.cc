@@ -393,7 +393,17 @@ static void project_new_ui(bContext *C, wmOperator *op)
   /* Name and path. */
   labeled_row(IFACE_("Name")).prop(ptr, "name", UI_ITEM_NONE, "", ICON_NONE);
 
-  if (new_project_use_existing_directory(bmain, ptr)) {
+  if (U.interface_style.style == USER_INTERFACE_STYLE_TOUCH) {
+    /* -=S=- (interface, 12-25) Plain settings, which Touch's native dialog shows: Blender's
+     * folder in two parts and its button that does nothing have no native counterpart. */
+    labeled_row(IFACE_("Project Root Folder"))
+        .prop(ptr,
+              new_project_use_existing_directory(bmain, ptr) ? "existing_directory" : "directory",
+              UI_ITEM_NONE,
+              "",
+              ICON_NONE);
+  }
+  else if (new_project_use_existing_directory(bmain, ptr)) {
     ui::Layout &row = labeled_row(IFACE_("Project Root Folder"));
     row.prop(ptr, "existing_directory", UI_ITEM_NONE, "", ICON_NONE);
 

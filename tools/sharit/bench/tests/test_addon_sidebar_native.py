@@ -7,11 +7,12 @@ editors, 12-08; the user's "Blender-drawn today, native after", the native half;
 12-13).
 
 Until 12-13 the category was a tab in the dock's tab rail and showed in the dock's Properties.
-The user, 12-12: the rail is for Properties' own tabs, not add-ons. The category is reached in
-the native 3D sidebar's More menu (interface, 12-09), which shows its panels natively in the
-sidebar when the reader (`sharit_layout_reader.cc`) reads every panel of it whole, read and run
-in the main 3D view's sidebar region, as Blender draws and runs them there; Default gives the
-sidebar's own tabs back.
+The user, 12-12: the rail is for Properties' own tabs, not add-ons. Since 12-20 the add-on is
+reached in the Add-ons list (the toolbar's Add-ons pane since 12-21; the More menu of 12-09 is
+gone, the master's word: one place for add-ons): its row, opened, shows its panels natively when
+the reader (`sharit_layout_reader.cc`) reads them whole, read and run in the main 3D view's
+sidebar region, as Blender draws and runs them there; the N Panel keeps the sidebar's own
+tabs.
 
 The add-on is the test's own (a legacy one-file add-on in the user's add-ons folder): one panel
 in a category of its own (`bl_region_type = 'UI'`, `bl_category`), the object's Pass Index and a
@@ -82,32 +83,39 @@ BUMPS = "result = bpy.context.scene.get('sharit_test_native_bump', 0)"
 
 
 def _side(b, **how):
-    """Views inside the native 3D sidebar."""
-    return b.find(inside=b.one(ident="view3d-sidebar"), shown=False, **how)
+    """Views inside the Add-ons pane (the toolbar's Add-ons, 12-21), none while it is closed."""
+    import workspace_steps as steps
+    return steps.pane_views(b, steps.ADDONS, **how)
 
 
-def test_an_add_ons_sidebar_category_read_whole_shows_natively_from_the_more_menu(b):
+def test_an_add_ons_sidebar_category_read_whole_shows_natively_in_the_add_ons_list(b):
+    import test_sidebar_addons_list as al
     b.py(sidebar.HIDE)
     sidebar._open_properties(b)
     try:
         assert b.py(ENABLE) is True, "the test's add-on is not enabled"
         sidebar.no_addon_in_rail(b, CATEGORY)
-        sidebar.more_pick(b, CATEGORY)
+        assert al.no_more_button(b), "a More menu at the sidebar's tabs"
+        al.open_row(b, "SHARiT Test Sidebar Native")
         b.wait_until(lambda: _side(b, text="SHARiT Native Panel", cls="SKSectionHeader"),
-                     timeout=6.0, what="the add-on's panel natively in the sidebar")
+                     timeout=6.0, what="the add-on's panel natively in the list")
         # Its button runs the add-on's operator, in the 3D view's sidebar (its poll passes).
         b.tap(_side(b, text="Bump", cls="SKButton")[0], settle=0.6)
         b.wait_until(lambda: b.py(BUMPS) == 1, timeout=5.0,
-                     what="the add-on's Bump run from the sidebar")
+                     what="the add-on's Bump run from the list")
         # Its Pass Index sets the object's.
         b.py("bpy.context.object.pass_index = 0\nresult = 0")
         pf._pad(b, _side(b, text="Pass Index", cls="SKNumberField")[0], ["4", "Done"])
         b.wait_until(lambda: b.py("result = bpy.context.object.pass_index") == 4,
-                     what="Pass Index 4 from the sidebar")
-        # Default: the sidebar's own tabs again.
-        b.system_menu(b.one(ident="view3d-sidebar.more"), pick="Default")
+                     what="Pass Index 4 from the list")
+        # The Add-ons pane closed: the panel goes with it; the N Panel shows the sidebar's own tabs.
+        import workspace_steps as steps
+        steps.close_pane(b, steps.ADDONS)
         b.wait_until(lambda: not _side(b, text="SHARiT Native Panel", cls="SKSectionHeader"),
-                     timeout=6.0, what="the sidebar's own tabs back")
+                     timeout=6.0, what="the add-on's panel gone with its pane")
+        steps.open_pane(b, steps.NPANEL)
+        b.wait_for(ident="view3d-sidebar.tabs", timeout=5.0)
+        assert al.no_more_button(b), "a More menu at the sidebar's tabs"
         sidebar.no_addon_in_rail(b, CATEGORY, settle=0.0)
     finally:
         b.py(REMOVE)

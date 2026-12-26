@@ -122,6 +122,11 @@ struct LiveRow {
 @property(nonatomic) double lastBuildMs;
 @property(nonatomic) int buildCount;
 @property(nonatomic) int refreshCount;
+/** -=S=- (interface, 12-23, the master's decision 12-23 10:55) Properties closed from the toolbar:
+ * the host is kept, hidden and off the message bus, for the reopen (#sync_hosts). */
+@property(nonatomic) BOOL kept;
+/** It was in the drawer at its last refresh: kept too while the drawer shows another editor. */
+@property(nonatomic) BOOL inDrawer;
 - (std::vector<panels_private::LiveRow> &)rows;
 /** Operator buttons built, as (section id, operator idname), for the parity check. */
 - (std::vector<std::pair<std::string, std::string>> &)operatorRows;

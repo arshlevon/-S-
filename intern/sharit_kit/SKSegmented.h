@@ -48,6 +48,10 @@ typedef NS_ENUM(NSInteger, SKSegmentContent) {
 
 /** Controls layer (headers): a glass capsule instead of the field fill. */
 @property(nonatomic) BOOL glassBackground;
+/** -=S=- (interface, 12-24, rule 37) A tap on the segment already chosen (single selection), which
+ * changes nothing: called with that segment (its menu opens from it). nil: such a tap does
+ * nothing. */
+@property(nonatomic, nullable, copy) void (^chosenTapped)(UIView *segment);
 /** Equal segment widths (Blender's aligned row). NO sizes each to its content. Default YES. */
 @property(nonatomic) BOOL equalWidths;
 

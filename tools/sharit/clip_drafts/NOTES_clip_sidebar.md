@@ -9,7 +9,7 @@ Blender's.
 | Piece | Where | Source in Blender |
 |---|---|---|
 | Header `header_clip_editor` (8 groups, 30 items) | `sharit_header_builtin.cc` | `CLIP_HT_header`, `space_clip.py:80` |
-| Popovers: Clip Display, Proportional Editing (mask), Gizmos, Overlays (Marker Display, Mask Display, Guides) | `sharit_header_builtin.cc` | `CLIP_PT_display`, `CLIP_PT_proportional_edit`, `CLIP_PT_gizmo_display`, `CLIP_PT_overlay*` |
+| Popovers: Clip Display, Proportional Editing (mask), Overlays (Marker Display, Mask Display, Guides) | `sharit_header_builtin.cc` | `CLIP_PT_display`, `CLIP_PT_proportional_edit`, `CLIP_PT_overlay*` |
 | Panels `tooltab_clip_editor` (33 sections, 199 rows) | generated: `clip_drafts/gen_clip_sidebar.py` → `tools/gen_props_drafts_builtin.py` → `sharit_props_drafts_builtin.cc` | the `CLIP_PT_*` panels of the TOOLS and UI regions, `properties_mask_common.py` |
 | Blender's tool region of a main clip editor closed (its panels are in the dock) | `sharit_screen_frame.cc` | |
 

@@ -90,6 +90,12 @@ int g_render_start = 1, g_render_end = 1, g_render_step = 1;
 UILabel *g_label = nil;
 /* The render's job ended with an error in its own reports (#render_wait_ended). */
 bool g_render_failed = false;
+/* -=S=- (usd, 12-21): the render's job has ended (#render_wait_ended), and how many turns of the
+ * main loop have seen the render over without it. Blender's render thread clears `G.is_rendering`
+ * at the end of an animation before its job ends on the main thread (where the failure is
+ * known): a wait taken down at the first of the two took a failed render as finished. */
+bool g_render_job_over = false;
+int g_render_over_ticks = 0;
 /* What the bench reads. */
 int g_begun = 0, g_shown = 0;
 std::string g_last_line;
@@ -148,7 +154,7 @@ void card_commit(NSString *line)
   window.backgroundColor = UIColor.clearColor;
   CGFloat level = UIWindowLevelAlert;
   for (UIWindow *w in scene.windows) {
-    if (!w.hidden) {
+    if (!w.hidden && w.userInteractionEnabled) { /* (Not Show Input's.) */
       level = MAX(level, w.windowLevel + 1.0);
     }
   }
@@ -254,6 +260,8 @@ void render_wait_begin(bContext *C,
   g_render_start = frame_start;
   g_render_end = std::max(frame_start, frame_end);
   g_render_step = std::max(1, int(scene->r.frame_step));
+  g_render_job_over = false;
+  g_render_over_ticks = 0;
   begin(C, nullptr, animation ? render_line(nullptr) : "Rendering", "Render finished");
   g_phase = Phase::Render;
   /* (An animation's wait lets touches through: the running job's own stop button stops the
@@ -301,8 +309,11 @@ void work_wait_tick(bContext *C)
     /* (Set where the render starts, cleared where its job ends: finished, stopped or failed,
      * `render_endjob`. A turn of the main loop comes only between an animation's frames and
      * after the render.) */
-    if (G.is_rendering) {
-      if (g_render_animation) {
+    /* -=S=- (usd, 12-21): over when its job has ended, not when `G.is_rendering` first reads
+     * false (#g_render_job_over); a job whose end never comes is let go after about 5 s. */
+    const bool over = !G.is_rendering && (g_render_job_over || ++g_render_over_ticks > 300);
+    if (!over) {
+      if (G.is_rendering && g_render_animation) {
         const std::string line = render_line(C);
         if (line != g_last_line) {
           g_last_line = line;
@@ -351,6 +362,7 @@ void render_wait_ended(const ReportList *reports)
   const Report *last = reports ? BKE_reports_last_displayable(const_cast<ReportList *>(reports)) :
                                  nullptr;
   g_render_failed = last != nullptr && last->type >= RPT_ERROR;
+  g_render_job_over = true;
 }
 
 std::string work_wait_read()

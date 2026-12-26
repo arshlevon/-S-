@@ -4712,14 +4712,14 @@
  },
  {
   "sheet": "icon-key-8-top-and-mode-rows.png",
-  "group": "Mode row (Sculpt)",
+  "group": "The toolbar on the right (Sculpt)",
   "tool": "Symmetry",
   "image": "SVG mod_mirror.svg",
   "src": "source/blender/editors/sharit/sharit_touch_layout.mm:7554 (MOD_MIRROR); release/datafiles/icons_svg/mod_mirror.svg (Blender's own; no entry in source/blender/editors/interface/interface_icons.cc:1131)"
  },
  {
   "sheet": "icon-key-8-top-and-mode-rows.png",
-  "group": "Mode row (Sculpt)",
+  "group": "The toolbar on the right (Sculpt)",
   "tool": "Subdivision",
   "image": "SF divide",
   "src": "source/blender/editors/sharit/sharit_touch_layout.mm:7541 (symbol)"
@@ -4730,5 +4730,40 @@
   "tool": "Mode Options",
   "image": "SF Symbol slider.horizontal.3",
   "src": "source/blender/editors/sharit/sharit_touch_layout.mm (OPTIONS); source/blender/editors/interface/interface_icons.cc (ICON_OPTIONS)"
+ },
+ {
+  "sheet": "",
+  "group": "The toolbar on the right",
+  "tool": "Outliner",
+  "image": "SVG outliner.svg",
+  "src": "source/blender/editors/sharit/sharit_touch_layout.mm (the toolbar on the right, beta 1.06)"
+ },
+ {
+  "sheet": "",
+  "group": "The toolbar on the right",
+  "tool": "Properties",
+  "image": "SVG properties.svg",
+  "src": "source/blender/editors/sharit/sharit_touch_layout.mm (the toolbar on the right, beta 1.06)"
+ },
+ {
+  "sheet": "",
+  "group": "The toolbar on the right",
+  "tool": "N Panel",
+  "image": "OWN n_panel.svg",
+  "src": "source/blender/editors/sharit/sharit_touch_layout.mm (the toolbar on the right, beta 1.06)"
+ },
+ {
+  "sheet": "",
+  "group": "The toolbar on the right",
+  "tool": "Add-ons",
+  "image": "SF plus",
+  "src": "source/blender/editors/sharit/sharit_touch_layout.mm (the toolbar on the right, beta 1.06)"
+ },
+ {
+  "sheet": "",
+  "group": "The toolbar on the right",
+  "tool": "Drawer",
+  "image": "OWN drawer.svg",
+  "src": "source/blender/editors/sharit/sharit_touch_layout.mm (the toolbar on the right, beta 1.06)"
  }
 ]

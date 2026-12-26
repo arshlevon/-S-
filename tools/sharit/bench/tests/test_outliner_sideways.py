@@ -151,7 +151,7 @@ def test_up_and_down_is_as_before_and_a_long_press_and_a_drag_still_work(b):
             b.tap((500, 620), settle=0.4)
         # The double tap: the name's field, in sight.
         b.double_tap(_name(b, DEEP))
-        field = b.wait_for(cls="UITextField", timeout=6.0)
+        field = b.wait_for(cls="SKKitTextField", timeout=6.0)
         row = _row(b, DEEP)
         assert field.frame[0] >= row.frame[0] - 0.5 and field.frame[2] > 60.0, (
             "the name's field is not in the row: %r in %r" % (field, row))

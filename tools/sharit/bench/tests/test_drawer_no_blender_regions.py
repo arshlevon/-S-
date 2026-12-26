@@ -45,7 +45,7 @@ def _blenders_regions(b, ui_type):
 def _sweep(name):
     def test(b):
         steps.switch_workspace(b, name)
-        if not b.one(text="Drawer", cls="SKToggleButton").get("en", 1):
+        if steps.drawer_made_on_tap(b):
             return  # (No editor for the drawer.)
         dt._open_drawer(b)
         rows = [r for r, _ in dt._drawer_rows(b)]
@@ -81,9 +81,8 @@ def test_every_editor_picked_for_layouts_drawer_shows_nothing_of_blenders(b):
     ident = {n: i for i, n in b.py(da.TYPES) if i}
     found = {}
     for name in names:
-        # As a person, waits until the Editors button is free (the last list still closing).
-        b.wait_until(lambda: [v for v in b.find(text="Editors", cls="SKButton") if v.reachable],
-                     timeout=5.0, what="the Editors button free")
+        # Waits until the last list is gone (still closing).
+        b.wait_gone(cls=steps.MENU_ROW, timeout=5.0)
         da._pick(b, name)
         # As a person, looks again once the picked editor is in the drawer (it was tapped on
         # while the drawer still changed: the list then did not open).

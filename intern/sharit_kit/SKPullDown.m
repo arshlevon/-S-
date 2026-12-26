@@ -520,6 +520,29 @@ static CGFloat visible_height(UITraitCollection *traits, BOOL glass)
   return NO;
 }
 
+/* -=S=- (usd, 12-24, A47) The pointer's effect (#SKControl.sk_pointerEffect). */
+- (SKPointerEffect)sk_pointerEffect
+{
+  if (_style == SKPullDownStylePlain) {
+    return SKPointerEffectHighlight;
+  }
+  if (_style == SKPullDownStyleGlass) {
+    return [self sk_inGlassGroup] ? SKPointerEffectHighlight : SKPointerEffectLift;
+  }
+  return SKPointerEffectHover;
+}
+
+- (CGRect)sk_pointerRectOf:(UIView *)part
+{
+  return _glass.frame;
+}
+
+- (CGFloat)sk_pointerCornerRadiusOf:(UIView *)part
+{
+  return _style == SKPullDownStyleField ? SKTheme.fieldCornerRadius :
+                                           _glass.effectiveCornerRadius;
+}
+
 @end
 
 /** \} */
@@ -712,6 +735,22 @@ static CGFloat visible_height(UITraitCollection *traits, BOOL glass)
   if (CGRectContainsPoint(CGRectInset(self.bounds, -24.0, -24.0), [touch locationInView:self])) {
     [self sendActionsForControlEvents:UIControlEventPrimaryActionTriggered];
   }
+}
+
+/* -=S=- (usd, 12-24, A47) The pointer's effect (#SKControl.sk_pointerEffect). */
+- (SKPointerEffect)sk_pointerEffect
+{
+  return SKPointerEffectHighlight;
+}
+
+- (CGRect)sk_pointerRectOf:(UIView *)part
+{
+  return _glass.frame;
+}
+
+- (CGFloat)sk_pointerCornerRadiusOf:(UIView *)part
+{
+  return _glass.effectiveCornerRadius;
 }
 
 @end

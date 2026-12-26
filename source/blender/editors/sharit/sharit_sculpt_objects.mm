@@ -44,6 +44,8 @@
 
 #import <UIKit/UIKit.h>
 
+#import "SKMisc.h" /* -=S=- (sculpt, 12-24) SKScrollCue. */
+
 #include <algorithm>
 #include <climits>
 #include <string>
@@ -53,6 +55,7 @@
 #import "SKGlass.h"
 #import "SKLabel.h"
 #import "SKItems.h"
+#import "SKTextField.h"
 #import "SKTheme.h"
 
 #include "DNA_ID.h"
@@ -776,6 +779,7 @@ static __weak SHSculptObjectsPanel *g_objects_panel = nil;
     /* (The undo brings it back, so it asks nothing first: Apple's "Delete" without an alert.) */
     _delete.destructive = YES;
     _table = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
+    [SKScrollCue attachTo:_table]; /* -=S=- (sculpt, 12-24) Rules 35, 35c. */
     _table.backgroundColor = UIColor.clearColor;
     _table.separatorStyle = UITableViewCellSeparatorStyleNone;
     _table.dataSource = self;
@@ -1010,7 +1014,13 @@ static __weak SHSculptObjectsPanel *g_objects_panel = nil;
   _rename_key = _rows[size_t(i)].key;
   UILabel *label = cell.row.name;
   CGRect frame = [_table convertRect:label.frame fromView:label.superview];
-  _rename = [[UITextField alloc] initWithFrame:CGRectInset(frame, -4.0, 2.0)];
+  SKKitTextField *field = [[SKKitTextField alloc] initWithFrame:CGRectInset(frame, -4.0, 2.0)];
+  /* -=S=- (editors, 12-23, A40) Esc cancels, as in Blender's own text entry. */
+  __weak __typeof(self) weak_self = self;
+  field.escapeHandler = ^{
+    [weak_self cancelRename];
+  };
+  _rename = field;
   _rename.text = [NSString stringWithUTF8String:_rows[size_t(i)].name.c_str()] ?: @"";
   _rename.font = label.font;
   _rename.textColor = SKTheme.labelPrimary;
@@ -1025,6 +1035,29 @@ static __weak SHSculptObjectsPanel *g_objects_panel = nil;
   label.alpha = 0.0; /* (The field stands in for the name while it is typed.) */
   [_rename becomeFirstResponder];
   [_rename selectAll:nil];
+}
+
+/** -=S=- (editors, 12-23, A40) The name being typed is put away and renames nothing; the row shows
+ * its name again. */
+- (void)cancelRename
+{
+  UITextField *field = _rename;
+  if (field == nil) {
+    return;
+  }
+  _rename = nil;
+  field.delegate = nil; /* (Its end would rename.) */
+  [field resignFirstResponder];
+  [field removeFromSuperview];
+  for (size_t i = 0; i < _rows.size(); i++) {
+    if (_rows[i].key == _rename_key) {
+      NSIndexPath *path = [NSIndexPath indexPathForRow:NSInteger(i) inSection:0];
+      SHSculptObjectsCell *cell = (SHSculptObjectsCell *)[_table cellForRowAtIndexPath:path];
+      cell.row.name.alpha = 1.0;
+      break;
+    }
+  }
+  sculpt_rail::refresh_soon(); /* (The list took no changes while the name was typed.) */
 }
 
 - (BOOL)textFieldShouldReturn:(UITextField *)field

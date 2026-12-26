@@ -748,6 +748,34 @@ static const CGFloat k_release_slop = 24.0;
   return [super contextMenuInteraction:interaction configurationForMenuAtLocation:location];
 }
 
+/* -=S=- (usd, 12-24, A47) The pointer's effect (#SKControl.sk_pointerEffect). */
+- (SKPointerEffect)sk_pointerEffect
+{
+  switch (_style) {
+    case SKButtonStyleGlass:
+    case SKButtonStyleProminent:
+      return [self sk_inGlassGroup] ? SKPointerEffectHighlight : SKPointerEffectLift;
+    case SKButtonStyleBareIcon:
+    case SKButtonStyleLink:
+      return SKPointerEffectHighlight;
+    case SKButtonStyleField:
+      break;
+  }
+  /* (No lift, however small: axis locks stand edge to edge, and one that grows covers its
+   * neighbours.) */
+  return SKPointerEffectHover;
+}
+
+- (CGRect)sk_pointerRectOf:(UIView *)part
+{
+  return _glass.frame;
+}
+
+- (CGFloat)sk_pointerCornerRadiusOf:(UIView *)part
+{
+  return _style == SKButtonStyleField ? SKTheme.fieldCornerRadius : _glass.effectiveCornerRadius;
+}
+
 @end
 
 /** \} */

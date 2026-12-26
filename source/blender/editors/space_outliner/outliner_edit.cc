@@ -18,6 +18,7 @@
 #include "DNA_collection_types.h"
 #include "DNA_object_types.h"
 #include "DNA_scene_types.h"
+#include "DNA_userdef_types.h"
 
 #include "BLI_listbase.hh"
 #include "BLI_path_utils.hh"
@@ -781,6 +782,12 @@ static wmOperatorStatus outliner_id_remap_exec(bContext *C, wmOperator *op)
   const uint32_t new_session_uid = RNA_int_get(op->ptr, "new_id");
   ID *old_id = BKE_libblock_find_session_uid(bmain, id_type, old_session_uid);
   ID *new_id = BKE_libblock_find_session_uid(bmain, id_type, new_session_uid);
+  /* -=S=- (interface, 12-25) Picked in Touch's native dialog (#outliner_id_remap_ui). */
+  if (RNA_struct_property_is_set(op->ptr, "new_choice")) {
+    if (ListBaseT<ID> *ids = which_libbase(bmain, id_type)) {
+      new_id = static_cast<ID *>(BLI_findlink(ids, RNA_enum_get(op->ptr, "new_choice")));
+    }
+  }
 
   /* check for invalid states */
   if (space_outliner == nullptr) {
@@ -821,6 +828,31 @@ static wmOperatorStatus outliner_id_remap_exec(bContext *C, wmOperator *op)
   return OPERATOR_FINISHED;
 }
 
+/** -=S=- (interface, 12-25) The file's data-blocks of the remap's type, by their place in its
+ * list: Touch's native choice (#outliner_id_remap_ui). */
+static const EnumPropertyItem *outliner_id_remap_itemf(bContext *C,
+                                                       PointerRNA *ptr,
+                                                       PropertyRNA * /*prop*/,
+                                                       bool *r_free)
+{
+  if (C == nullptr) {
+    return rna_enum_dummy_NULL_items;
+  }
+  EnumPropertyItem *items = nullptr;
+  int totitem = 0, index = 0;
+  if (ListBaseT<ID> *ids = which_libbase(CTX_data_main(C), short(RNA_enum_get(ptr, "id_type")))) {
+    for (const ID &id : *ids) {
+      EnumPropertyItem item = {};
+      item.identifier = item.name = id.name + 2;
+      item.value = index++;
+      RNA_enum_item_add(&items, &totitem, &item);
+    }
+  }
+  RNA_enum_item_end(&items, &totitem);
+  *r_free = true;
+  return items;
+}
+
 static bool outliner_id_remap_find_tree_element(bContext *C,
                                                 wmOperator *op,
                                                 ListBaseT<TreeElement> *tree,
@@ -856,6 +888,16 @@ static wmOperatorStatus outliner_id_remap_invoke(bContext *C, wmOperator *op, co
     outliner_id_remap_find_tree_element(C, op, &space_outliner->runtime->tree, fmval[1]);
   }
 
+  if (U.interface_style.style == USER_INTERFACE_STYLE_TOUCH) {
+    const short id_type = short(RNA_enum_get(op->ptr, "id_type"));
+    const uint32_t uid = uint32_t(RNA_int_get(op->ptr, "new_id"));
+    ListBaseT<ID> *ids = which_libbase(CTX_data_main(C), id_type);
+    ID *id = BKE_libblock_find_session_uid(CTX_data_main(C), id_type, uid);
+    if (ids != nullptr && id != nullptr) {
+      RNA_enum_set(op->ptr, "new_choice", BLI_findindex(ids, id));
+    }
+  }
+
   return WM_operator_props_dialog_popup(C, op, 400, IFACE_("Remap Data ID"), IFACE_("Remap"));
 }
 
@@ -863,6 +905,11 @@ static void outliner_id_remap_ui(bContext *C, wmOperator *op)
 {
   ui::Layout &layout = *op->layout;
   layout.use_property_split_set(true);
+  if (U.interface_style.style == USER_INTERFACE_STYLE_TOUCH) {
+    /* -=S=- (interface, 12-25) As Replace Action's (`anim_ops.cc`): a native menu of the names. */
+    layout.prop(op->ptr, "new_choice", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    return;
+  }
   ui::template_ID_session_uid(layout, C, op->ptr, "new_id", RNA_enum_get(op->ptr, "id_type"));
 }
 
@@ -902,6 +949,15 @@ void OUTLINER_OT_id_remap(wmOperatorType *ot)
                          "New ID's session uid to remap all selected IDs' users to",
                          0,
                          0);
+
+  prop = RNA_def_enum(ot->srna,
+                      "new_choice",
+                      rna_enum_dummy_NULL_items,
+                      0,
+                      "New ID",
+                      "The data-block to use instead");
+  RNA_def_enum_funcs(prop, outliner_id_remap_itemf);
+  RNA_def_property_flag(prop, PROP_HIDDEN | PROP_SKIP_SAVE);
 }
 
 void id_remap_fn(bContext *C, TreeStoreElem *tselem)

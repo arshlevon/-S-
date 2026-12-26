@@ -84,9 +84,11 @@
 #include "wm.hh"
 #if (WITH_APPLE_CROSSPLATFORM)
 #  include "ED_sharit_frame.hh"
+#  include "ED_sharit_popups.hh"
 #endif
 #include "wm_event_system.hh"
 #include "wm_event_types.hh"
+#include "wm_ios_hand.hh"
 #include "wm_surface.hh"
 #include "wm_window.hh"
 #include "wm_window_private.hh"
@@ -3592,6 +3594,12 @@ static eHandlerActionFlag wm_handlers_do_intern(bContext *C,
         const bool event_is_timer = ISTIMER(event->type);
         for (int km_index = 0; km_index < km_result.keymaps_len; km_index++) {
           wmKeyMap *keymap = km_result.keymaps[km_index];
+#if (WITH_APPLE_CROSSPLATFORM)
+          /* -=S=- (interface, 12-25, A92) */
+          if (ed::sharit::key_not_for_sidebar(event, CTX_wm_region(C), keymap->idname)) {
+            continue;
+          }
+#endif
           action_iter |= wm_handlers_do_keymap_with_keymap_handler(
               C, event, handlers, handler, keymap, do_debug_handler);
           if (action_iter & WM_HANDLER_BREAK) {
@@ -4325,6 +4333,18 @@ void wm_event_do_handlers(bContext *C)
       if (wm->runtime->break_events_handling) {
         break;
       }
+
+#if (WITH_APPLE_CROSSPLATFORM)
+      /* -=S=- (render, 12-25, UX rule 49) */
+      if (event->type == EVT_IOS_HAND) {
+        const int value = event->val;
+        BLI_remlink(&win.runtime->event_queue, event);
+        wm_event_free(event);
+        CTX_wm_window_set(C, &win);
+        wm_ios_hand_event(C, &win, value);
+        continue;
+      }
+#endif
 
       eHandlerActionFlag action = WM_HANDLER_CONTINUE;
 
@@ -6315,16 +6335,28 @@ void wm_event_add_ghostevent(wmWindowManager *wm,
         event.flag |= WM_EVENT_MULTITOUCH_THREE_FINGERS;
       }
 #if (WITH_APPLE_CROSSPLATFORM)
+      /* -=S=- (sculpt, 12-24, M5) */
+      if (pd->fromTrackpad) {
+        event.flag |= WM_EVENT_TRACKPAD;
+      }
       /* SHARiT: this one event is read with Alt held (two fingers while a transform runs: its
        * navigation, `WM_ios_input_action`); the window's held modifiers stay as they are. */
       if (pd->holdAlt) {
         event.modifier = wmEventModifierFlag(uint8_t(event.modifier) | KM_ALT);
       }
 #endif
-#if !defined(WIN32) && !defined(__APPLE__)
+#if (!defined(WIN32) && !defined(__APPLE__)) || defined(WITH_APPLE_CROSSPLATFORM)
       /* Ensure "auto" is used when supported. */
       char trackpad_scroll_direction = U.trackpad_scroll_direction;
-      if ((WM_capabilities_flag() & WM_CAPABILITY_TRACKPAD_PHYSICAL_DIRECTION) == 0) {
+      bool use_preference = (WM_capabilities_flag() &
+                             WM_CAPABILITY_TRACKPAD_PHYSICAL_DIRECTION) == 0;
+#  ifdef WITH_APPLE_CROSSPLATFORM
+      /* -=S=- (sculpt, 12-24, M5) A trackpad's scroll only, never fingers on the screen. An app
+       * can't read iPadOS's Natural Scrolling, so the person says it here, as on Wayland. */
+      use_preference = use_preference && pd->fromTrackpad &&
+                       pd->subtype == GHOST_kTrackpadEventScroll;
+#  endif
+      if (use_preference) {
         switch (eUserpref_TrackpadScrollDir(trackpad_scroll_direction)) {
           case USER_TRACKPAD_SCROLL_DIR_TRADITIONAL: {
             event.flag &= ~WM_EVENT_SCROLL_INVERT;
@@ -6380,6 +6412,18 @@ void wm_event_add_ghostevent(wmWindowManager *wm,
       event.val = KM_PRESS;
       wm_event_add_intern(win, &event);
       break;
+    case GHOST_kEventHand:
+      /* -=S=- (render, 12-25, UX rule 49) */
+      event.type = EVT_IOS_HAND;
+      event.val = short(*static_cast<const int32_t *>(customdata));
+      wm_event_add_intern(win, &event);
+      break;
+    case GHOST_kEventContactOver:
+      /* -=S=- (sculpt, 12-24, A77) No event of Blender's: keymaps and tools see nothing of it. */
+#if (WITH_APPLE_CROSSPLATFORM)
+      WM_ios_touch_note_contact_over();
+#endif
+      break;
     /* Mouse button. */
     case GHOST_kEventButtonDown:
     case GHOST_kEventButtonUp: {
@@ -6396,6 +6440,11 @@ void wm_event_add_ghostevent(wmWindowManager *wm,
       wm_tablet_data_from_ghost(&bd->tablet, &event.tablet);
 #if (WITH_APPLE_CROSSPLATFORM)
       WM_ios_touch_note_button(event.tablet.ios_touch, event.val == KM_PRESS);
+      if (event.type == LEFTMOUSE && event.val == KM_PRESS &&
+          event.tablet.active == EVT_TABLET_STYLUS)
+      {
+        WM_ios_touch_note_pencil_press(); /* -=S=- (sculpt, 12-24, A77) */
+      }
       /* -=S=- (12-16): a button the Pencil's squeeze holds, chosen by Shift (middle) or Ctrl
        * (right): the keymap sees the button alone, as Emulate 3 Button Mouse takes Alt off
        * (`wm_eventemulation`): Shift and the middle button would pan, not orbit. Other

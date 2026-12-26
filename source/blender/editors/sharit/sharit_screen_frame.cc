@@ -10,6 +10,8 @@
  */
 
 #include "BKE_global.hh"
+#include "BKE_idprop.hh"
+#include "BKE_layer.hh"
 #include "BKE_main.hh"
 #include "BKE_screen.hh"
 #include "BKE_wm_runtime.hh"
@@ -26,10 +28,13 @@
 
 #include "UI_resources.hh"
 
+#include "DNA_layer_types.h"
+#include "DNA_object_types.h"
 #include "DNA_screen_types.h"
 #include "DNA_space_types.h"
 #include "DNA_userdef_types.h"
 #include "DNA_view2d_types.h"
+#include "DNA_view3d_types.h"
 #include "DNA_windowmanager_types.h"
 #include "DNA_workspace_types.h"
 
@@ -55,19 +60,286 @@
 #include "DNA_theme_types.h"
 
 #include "ED_asset_shelf.hh"
+#include "ED_fileselect.hh"
 #include "ED_screen.hh"
 #include "ED_sharit_frame.hh"
+#include "ED_view3d.hh"
 
 #include "sharit_internal.hh"
 
 namespace blender::ed::sharit {
 
-/** The dock's two editors, each opened on its own (one button each). */
-static bool g_dock_outliner = false;
-static bool g_dock_properties = false;
+/** -=S=- (editors, 12-21, U6) The dock's panes (#DockPane), each opened on its own (one toolbar
+ * icon each), when each was opened (a count: the 240 pt rule closes the oldest), and each open
+ * one's place in the main window now (window pixels; empty while closed). */
+static bool g_pane_open[DOCK_PANE_NUM] = {};
+static uint64_t g_pane_opened_at[DOCK_PANE_NUM] = {};
+static uint64_t g_pane_clock = 0;
+static rcti g_pane_px[DOCK_PANE_NUM] = {};
+/** Closed by the 240 pt rule since last asked (#frame_dock_pane_closed_by_room). */
+static bool g_pane_closed_by_room[DOCK_PANE_NUM] = {};
+/** The main window's top edge (window pixels), for a pane's place in points. */
+static int g_pane_window_top_px = 0;
+/** The main window's dock column's height and gap now (window pixels; 0: not laid out yet): the
+ * 240 pt rule asks it when a pane opens. */
+static int g_dock_height_px = 0;
+static int g_dock_gap_px = 0;
+/** -=S=- (editors, 12-21, U6 rule 14) The dock column's width as asked (points; dragged by the
+ * person), and as laid out now after the clamp. */
+static float g_dock_width_pt = 340.0f;
+/** -=S=- (sculpt, 12-23, UX rule 27) The width and the drawer's height the layout uses: as asked when
+ * the last full layout began (#frame_layout_begin). */
+static float g_dock_width_laid_pt = 340.0f;
+static float g_drawer_height_laid_pt = 0.0f;
+/** The tool column's right edge (points; 0: none): the viewport's 400 pt start there. */
+static float g_viewport_left_pt = 0.0f;
+static float g_dock_width_now_pt = 340.0f;
+/** -=S=- (interface, 12-24, UX rule 28; editors' plan) The heights a person gave the dock's panes,
+ * as shares of the column, kept per set of open panes (a bit each): by set, not by pair, or with
+ * three open one pair's share would contradict the other's. */
+struct DockShares {
+  uint8_t set = 0;
+  float share[DOCK_PANE_NUM] = {};
+};
+static std::vector<DockShares> g_dock_shares;
+/** The open set's, as the last full layout began (#frame_layout_begin; set 0: none given). */
+static DockShares g_dock_shares_laid;
+/** The panes' shares until a person changes them. */
+static const float g_dock_default_shares[DOCK_PANE_NUM] = {
+    35.0f, 65.0f, 50.0f, 50.0f};
+
+static uint8_t dock_open_set()
+{
+  uint8_t set = 0;
+  for (int i = 0; i < DOCK_PANE_NUM; i++) {
+    set |= g_pane_open[i] ? uint8_t(1 << i) : uint8_t(0);
+  }
+  return set;
+}
+
+static bool pane_open(const DockPane pane)
+{
+  return g_pane_open[int(pane)];
+}
+/** An editor by key, never by address: its screen's `session_uid`, its type and its place among all
+ * of the screen's editors (Touch adds its editors at the list's end, so a place stays). */
+struct PaneAreaKey {
+  uint32_t screen_uid = 0;
+  short spacetype = 0;
+  int index = -1;
+  bool operator==(const PaneAreaKey &o) const
+  {
+    return screen_uid == o.screen_uid && spacetype == o.spacetype && index == o.index;
+  }
+};
+
+/* -=S=- (interface, 12-24, the user's rule 37) The frame's own marks on a screen, so in the file,
+ * by the editors' places in its list (Touch adds its editors at the list's end, so a place stays).
+ * Each starts with how many editors there were: fewer now (joined on the desktop), and the places
+ * say nothing. */
+static constexpr const char *k_drawer_tabs_prop = "sharit_drawer_tabs";
+/** -=S=- (usd, 12-24, rule 41) In files of the builds that had an Asset Browser's pane in the dock:
+ * the editor made for it (#area_old_assets_pane). Not written any more. */
+static constexpr const char *k_assets_pane_prop = "sharit_assets_pane";
+/** -=S=- (usd, 12-24) The workspace's own main editor, from before Touch's first split of it. */
+static constexpr const char *k_main_editor_prop = "sharit_main_editor";
+
+/* -=S=- (usd, 12-24) A mark's place has its editor's type beside it (0: a file of a build before;
+ * the whole mark -1: its editor is gone). A join and a split on the desktop leave as many editors
+ * at other places, an area swap other editors at the same ones. In a file opened, the types tell:
+ * do they not fit, the marks say nothing. After that the marks follow their editors (#MarksSeen),
+ * so that they are right in the file whatever was done on the desktop side in between. */
+static int mark_place(const int32_t mark)
+{
+  return mark < 0 ? -1 : (mark & 0xffff);
+}
+static int32_t mark_of(const bScreen *screen, const int place)
+{
+  const ScrArea *area = static_cast<const ScrArea *>(BLI_findlink(&screen->areabase, place));
+  return place | (area ? int32_t(area->spacetype) << 16 : 0);
+}
+/** A screen's editor as last seen: its area and what the area showed. The addresses are only
+ * compared with those in the screen's list now, never read through, and all are taken anew at each
+ * reading (but none while an editor is maximized). (No key can name it: type and place are what a
+ * join and a swap change.) What remains: an editor freed and another of the same type made at both
+ * its addresses between two readings, which puts a mark on the wrong editor and does no other
+ * harm. */
+struct SeenEditor {
+  const ScrArea *area = nullptr;
+  const SpaceLink *space = nullptr;
+  int type = 0;
+};
+struct MarksSeen {
+  bool fit = false;
+  /** All of the screen's, by place. */
+  std::vector<SeenEditor> editors;
+};
+/** By the screen's `session_uid` and the mark's name (one of the constants above). */
+static std::map<std::pair<uint32_t, const char *>, MarksSeen> g_marks_seen;
+
+/** Whether `area` is still the one that showed `was`: an editor turned into another type stays in
+ * its area's list behind the new one, a swap of two areas puts copies in both. */
+static bool area_keeps(const ScrArea &area, const SeenEditor &was)
+{
+  if (&area != was.area) {
+    return false;
+  }
+  for (const SpaceLink &space : area.spacedata) {
+    if (&space == was.space) {
+      return space.spacetype == was.type;
+    }
+  }
+  return false;
+}
+
+/** Where the editor that was at `place` when `seen` was filled is now; -1: joined away. Swapped
+ * with another, it is where that one was; but the main editor is -1 then, as the sizes say which
+ * of the two is the main one now (as in a file). */
+static int seen_editor_place(const bScreen *screen,
+                             const MarksSeen &seen,
+                             const int place,
+                             const bool is_main)
+{
+  if (place < 0 || place >= seen.editors.size()) {
+    return -1;
+  }
+  const SeenEditor &was = seen.editors[place];
+  const int now = BLI_findindex(&screen->areabase, was.area);
+  const ScrArea *area = static_cast<const ScrArea *>(BLI_findlink(&screen->areabase, now));
+  if (area == nullptr || is_main || area_keeps(*area, was)) {
+    return (area && area_keeps(*area, was)) ? now : -1;
+  }
+  int i = 0;
+  for (const ScrArea &other : screen->areabase) {
+    if (&other != area && other.spacetype == was.type) {
+      for (const SeenEditor &before : seen.editors) {
+        if (before.area == &other && before.type == area->spacetype && !area_keeps(other, before)) {
+          return i;
+        }
+      }
+    }
+    i++;
+  }
+  return -1;
+}
+
+static bool screen_marks_fit(const bScreen *screen, const char *name, MutableSpan<int32_t> v)
+{
+  const auto [it, first] = g_marks_seen.try_emplace({screen->id.session_uid, name});
+  MarksSeen &seen = it->second;
+  const int from = name == k_drawer_tabs_prop ? 3 : 1;
+  bool maximized = false;
+  std::vector<SeenEditor> editors;
+  for (const ScrArea &area : screen->areabase) {
+    maximized |= area.full != nullptr;
+    editors.push_back(
+        {&area, static_cast<const SpaceLink *>(area.spacedata.first()), area.spacetype});
+  }
+  if (first) {
+    seen.fit = editors.size() >= v[0];
+    for (int i = from; i < v.size() && seen.fit; i++) {
+      const ScrArea *area = static_cast<const ScrArea *>(
+          BLI_findlink(&screen->areabase, mark_place(v[i])));
+      const int type = v[i] >> 16;
+      /* (Maximized, an editor's place holds another for the while.) */
+      if (v[i] >= 0 && type != 0 &&
+          (area == nullptr || (area->full == nullptr && area->spacetype != type)))
+      {
+        seen.fit = false;
+      }
+    }
+  }
+  if (!seen.fit || maximized) {
+    return seen.fit;
+  }
+  v[0] = editors.size();
+  for (int i = from; i < v.size(); i++) {
+    int place = mark_place(v[i]);
+    if (place >= 0 && !seen.editors.empty()) {
+      place = seen_editor_place(screen, seen, place, name == k_main_editor_prop);
+    }
+    /* (The old pane's mark has no type, for the builds that know only that form.) */
+    v[i] = (place < 0 || name == k_assets_pane_prop) ? place : mark_of(screen, place);
+  }
+  seen.editors = std::move(editors);
+  return true;
+}
+
+static Span<int32_t> screen_marks(const bScreen *screen, const char *name)
+{
+  const IDProperty *group = screen ? IDP_GetProperties(const_cast<ID *>(&screen->id)) : nullptr;
+  const IDProperty *prop = group ? IDP_GetPropertyFromGroup(group, name) : nullptr;
+  if (prop == nullptr || prop->type != IDP_ARRAY || prop->subtype != IDP_INT || prop->len < 2) {
+    return {};
+  }
+  const MutableSpan<int32_t> v(
+      static_cast<int32_t *>(IDP_array_voidp_get(const_cast<IDProperty *>(prop))), prop->len);
+  if (!screen_marks_fit(screen, name, v)) {
+    return {};
+  }
+  return v;
+}
+
+static void screen_marks_set(bScreen *screen, const char *name, const Span<int32_t> v)
+{
+  IDP_ReplaceInGroup(IDP_EnsureProperties(&screen->id), bke::idprop::create(name, v).release());
+  g_marks_seen[{screen->id.session_uid, name}] = {true, {}};
+}
+
+static int area_place(const bScreen *screen, const ScrArea *area)
+{
+  return (screen && area) ? BLI_findindex(&screen->areabase, area) : -1;
+}
+
+static ScrArea *area_at_place(const bScreen *screen, const int place)
+{
+  return place < 0 ? nullptr :
+                     static_cast<ScrArea *>(BLI_findlink(&screen->areabase, place));
+}
+
+/** -=S=- (usd, 12-24, the user's rule 41: "remove the asset library icon from the right tool bar.
+ * Users can use the drawer") Whether `area` is the editor that the dock's Asset Browser pane made
+ * for itself, in a file saved while there was one: it stays hidden, never the frame's own choice of
+ * main or drawer editor nor a tab by itself, until the person picks the Asset Browser. */
+static bool area_old_assets_pane(const bScreen *screen, const ScrArea &area)
+{
+  if (area.spacetype != SPACE_FILE) {
+    return false;
+  }
+  const Span<int32_t> v = screen_marks(screen, k_assets_pane_prop);
+  return !v.is_empty() && area_at_place(screen, mark_place(v[1])) == &area;
+}
+
+/** The key of `area` (unset: no screen of the main database holds it). */
+static PaneAreaKey pane_area_key(const ScrArea &area)
+{
+  PaneAreaKey key;
+  if (G_MAIN == nullptr) {
+    return key;
+  }
+  for (bScreen &screen : G_MAIN->screens) {
+    int index = 0;
+    for (const ScrArea &a : screen.areabase) {
+      if (&a == &area) {
+        key.screen_uid = screen.id.session_uid;
+        key.spacetype = area.spacetype;
+        key.index = index;
+        return key;
+      }
+      index++;
+    }
+  }
+  return key;
+}
+
 static bool dock_any()
 {
-  return g_dock_outliner || g_dock_properties;
+  for (const bool open : g_pane_open) {
+    if (open) {
+      return true;
+    }
+  }
+  return false;
 }
 /** The drawer: one more of the workspace's editors (the Timeline first), floating along the
  * bottom of the main editor. Which editor (the user's pick; else the first timeline-type one)
@@ -270,30 +542,217 @@ static bool area_left_out(const bScreen *screen, const ScrArea &area)
   return false;
 }
 
+/** -=S=- (editors, 12-22, the user's rule 18) Blender's File Browser (not the Asset Browser) is
+ * in Touch only where the person puts it: the drawer's name button. It is never the frame's own
+ * choice of main or drawer editor. A file the interim build of 12-21 saved with a File Browser pane
+ * has that area, made by Touch's split at the main editor's foot: it stays hidden. */
+static bool area_file_browser(const ScrArea &area)
+{
+  if (area.spacetype != SPACE_FILE) {
+    return false;
+  }
+  const SpaceFile *sfile = reinterpret_cast<const SpaceFile *>(area.spacedata.first());
+  return sfile && sfile->browse_mode == FILE_BROWSE_MODE_FILES;
+}
+
+/** -=S=- (editors, 12-22) The drawer's editor as the frame last laid it out: its screen and its
+ * place among the screen's editors (not its type: an editor the person turns into a File Browser
+ * in the drawer, by Blender's editor-type menu or a script, stays the drawer's). */
+struct DrawerKey {
+  uint32_t screen_uid = 0;
+  int index = -1;
+  bool operator==(const DrawerKey &o) const
+  {
+    return screen_uid == o.screen_uid && index == o.index;
+  }
+};
+static DrawerKey g_drawer_last;
+
+static DrawerKey drawer_key(const bScreen *screen, const ScrArea *area)
+{
+  DrawerKey key;
+  if (screen != nullptr && area != nullptr) {
+    const int index = BLI_findindex(&screen->areabase, area);
+    if (index >= 0) {
+      key.screen_uid = screen->id.session_uid;
+      key.index = index;
+    }
+  }
+  return key;
+}
+
+/** -=S=- (interface, 12-24, the user's rule 37) An Asset Browser that no mark says is a pane's or a
+ * tab's: no workspace of Blender's has one, and a file saved before the marks may hold the one the
+ * dock's pane made. It is not the drawer's by itself, only while nothing else is. */
+static bool area_asset_browser(const ScrArea &area)
+{
+  return area.spacetype == SPACE_FILE && !area_file_browser(area);
+}
+
+/** The drawer's tabs once the person changed them (none before: #frame_drawer_tabs), as places in
+ * the screen's list of editors. */
+struct DrawerTabs {
+  std::vector<int> tabs;
+  int showing = 0;
+  /** Tabs closed whose editors no tab took since, the last one last. */
+  std::vector<int> spare;
+};
+
+static DrawerTabs drawer_tabs_read(const bScreen *screen)
+{
+  DrawerTabs out;
+  const Span<int32_t> v = screen_marks(screen, k_drawer_tabs_prop);
+  if (v.size() < 3) {
+    return out;
+  }
+  /* The number of editors, the tab showing, the number of tabs, the tabs, the spare ones. */
+  const int num = std::clamp(v[2], 0, DRAWER_TABS_MAX);
+  for (int i = 3; i < v.size(); i++) {
+    const int place = mark_place(v[i]);
+    const ScrArea *area = area_at_place(screen, place);
+    std::vector<int> &to = i < 3 + num ? out.tabs : out.spare;
+    /* (Only an editor that can be the drawer's, and each once.) */
+    if (area == nullptr || area->spacetype == SPACE_VIEW3D || area_left_out(screen, *area) ||
+        std::find(out.tabs.begin(), out.tabs.end(), place) != out.tabs.end())
+    {
+      continue;
+    }
+    if (i - 3 == v[1]) {
+      out.showing = int(to.size());
+    }
+    to.push_back(place);
+  }
+  /* -=S=- (usd, 12-24) Never past the tabs, whatever the file says. */
+  out.showing = std::clamp(out.showing, 0, std::max(int(out.tabs.size()) - 1, 0));
+  return out;
+}
+
+static void drawer_tabs_write(bScreen *screen, const DrawerTabs &tabs)
+{
+  std::vector<int32_t> v = {
+      BLI_listbase_count(&screen->areabase), tabs.showing, int(tabs.tabs.size())};
+  for (const int place : tabs.tabs) {
+    v.push_back(mark_of(screen, place));
+  }
+  for (const int place : tabs.spare) {
+    v.push_back(mark_of(screen, place));
+  }
+  screen_marks_set(screen, k_drawer_tabs_prop, Span<int32_t>(v.data(), v.size()));
+}
+
+/** The editor the drawer shows by the person's pick on `screen` (null: the workspace's own). */
+static const ScrArea *drawer_pick(const bScreen *screen, const DrawerTabs &tabs)
+{
+  if (area_place(screen, g_drawer_pick) >= 0) {
+    return g_drawer_pick;
+  }
+  if (tabs.tabs.empty()) {
+    return nullptr;
+  }
+  const ScrArea *showing = area_at_place(screen, tabs.tabs[tabs.showing]);
+  for (int i = 0; showing == g_main_pick && i < int(tabs.tabs.size()); i++) {
+    showing = area_at_place(screen, tabs.tabs[i]); /* (Its editor fills the screen: another.) */
+  }
+  return showing;
+}
+
+/** -=S=- (usd, 12-24) The main editor a mark names (#frame_main_area_keep), or null. */
+static ScrArea *marked_main_area(const bScreen *screen)
+{
+  const Span<int32_t> v = screen_marks(screen, k_main_editor_prop);
+  ScrArea *area = v.is_empty() ? nullptr : area_at_place(screen, mark_place(v[1]));
+  return (area && !area_left_out(screen, *area) && !area_file_browser(*area) &&
+          !area_old_assets_pane(screen, *area)) ?
+             area :
+             nullptr;
+}
+
+/** -=S=- (usd, 12-24) The editors' sizes in Blender's layout, by place, with Touch's own splits
+ * undone: each made the list's last editor of the lower quarter of another (`area_split`, 0.25).
+ * Taken back from the last one, they give the sizes the workspace had, also in a file saved
+ * without a mark. None of the workspaces Blender comes with has such a pair of its own; a person's
+ * or an add-on's stays one, in a workspace without any of the frame's marks. */
+static std::vector<int> area_sizes_unsplit(const bScreen *screen)
+{
+  struct Side {
+    const ScrArea *area;
+    rcti rect;
+    bool merged;
+  };
+  const IDProperty *group = IDP_GetProperties(const_cast<ID *>(&screen->id));
+  const bool touched = group && (IDP_GetPropertyFromGroup(group, k_drawer_tabs_prop) ||
+                                 IDP_GetPropertyFromGroup(group, k_assets_pane_prop) ||
+                                 IDP_GetPropertyFromGroup(group, k_main_editor_prop));
+  std::vector<Side> all;
+  for (const ScrArea &area : screen->areabase) {
+    all.push_back({&area, vert_rect(area), false});
+  }
+  for (int i = touched ? int(all.size()) - 1 : 0; i > 0; i--) {
+    const rcti &low = all[i].rect;
+    for (int j = 0; j < i; j++) {
+      rcti &high = all[j].rect;
+      if (low.xmin != high.xmin || low.xmax != high.xmax || low.ymax != high.ymin) {
+        continue;
+      }
+      const int whole = high.ymax - low.ymin;
+      if (std::abs(4 * (low.ymax - low.ymin) - whole) <= whole * 3 / 100 + 8) {
+        high.ymin = low.ymin;
+        all[i].merged = true;
+      }
+      break;
+    }
+  }
+  std::vector<int> sizes;
+  for (const Side &side : all) {
+    sizes.push_back(side.merged ? 0 : BLI_rcti_size_x(&side.rect) * BLI_rcti_size_y(&side.rect));
+  }
+  return sizes;
+}
+
 static ScreenRoles screen_roles(const bScreen *screen, const bool picks)
 {
   ScreenRoles roles;
+  const DrawerTabs tabs = picks ? drawer_tabs_read(screen) : DrawerTabs();
+  const ScrArea *pick = picks ? drawer_pick(screen, tabs) : nullptr;
   ScrArea *best_view = nullptr, *best_any = nullptr;
+  /* -=S=- (usd, 12-24) The workspace's own main editor: each editor Touch makes takes a quarter of
+   * it, and by size alone another one took its place (Compositing: after one). */
+  ScrArea *own_main = marked_main_area(screen);
+  const std::vector<int> sizes = area_sizes_unsplit(screen);
+  int best_view_size = 0, best_any_size = 0, place = -1;
   for (ScrArea &area : const_cast<bScreen *>(screen)->areabase) {
+    place++;
     if (area_left_out(screen, area)) {
       continue; /* -=S=- (editors, 12-19) */
     }
     if (picks && &area == g_main_pick) {
       roles.main = &area; /* The editor the user put full screen (this workspace's). */
     }
-    if (area.spacetype == SPACE_VIEW3D && (!best_view || vert_area(area) > vert_area(*best_view))) {
+    if (own_main) {
+      continue;
+    }
+    const int size = sizes[place];
+    if (area.spacetype == SPACE_VIEW3D && (!best_view || size > best_view_size)) {
       best_view = &area;
+      best_view_size = size;
     }
-    if (!best_any || vert_area(area) > vert_area(*best_any)) {
+    if (area_file_browser(area) || area_old_assets_pane(screen, area)) {
+      continue; /* -=S=- (editors, 12-22) Full screen only as the person's pick (above). */
+    }
+    if (!best_any || size > best_any_size) {
       best_any = &area;
+      best_any_size = size;
     }
+  }
+  if (roles.main == nullptr) {
+    roles.main = own_main;
   }
   if (roles.main == nullptr) {
     /* The workspace's largest 3D view, unless Blender gives it less than half the room of the
      * workspace's largest editor: then that editor fills the screen (Scripting: the Text Editor
      * has half of Blender's window, the 3D view a tenth; the user's decision 26). The 3D view is
      * then one of the Editors list's Full Screen rows. */
-    roles.main = (best_view && int64_t(vert_area(*best_view)) * 2 >= int64_t(vert_area(*best_any))) ?
+    roles.main = (best_view && int64_t(best_view_size) * 2 >= int64_t(best_any_size)) ?
                      best_view :
                      best_any;
   }
@@ -301,7 +760,10 @@ static ScreenRoles screen_roles(const bScreen *screen, const bool picks)
     if (&area == roles.main) {
       continue; /* An Outliner or Properties put full screen isn't in the dock too. */
     }
-    if (picks && &area == g_drawer_pick) {
+    if (&area == pick || std::find(tabs.tabs.begin(),
+                                   tabs.tabs.end(),
+                                   area_place(screen, &area)) != tabs.tabs.end())
+    {
       /* (editors, 12-07) The drawer's editor made an Outliner or Properties from the Editors
        * list stays the drawer's: the dock keeps its own. */
       continue;
@@ -314,22 +776,45 @@ static ScreenRoles screen_roles(const bScreen *screen, const bool picks)
     }
   }
   ScrArea *largest = nullptr;
+  ScrArea *assets = nullptr;
+  int largest_size = 0; /* -=S=- (usd, 12-24) (An editor Touch made counts as nothing.) */
+  place = -1;
   for (ScrArea &area : const_cast<bScreen *>(screen)->areabase) {
+    place++;
     /* -=S=- (editors, 12-19) A left-out area is never the drawer's. */
     if (ELEM(&area, roles.main, roles.outliner, roles.properties) ||
         area.spacetype == SPACE_VIEW3D || area_left_out(screen, area))
     {
       continue;
     }
-    if (picks && &area == g_drawer_pick) {
+    if (&area == pick) {
       roles.drawer = &area;
     }
-    if (!largest || vert_area(area) > vert_area(*largest)) {
-      largest = &area;
+    if (area_file_browser(area) && !(drawer_key(screen, &area) == g_drawer_last)) {
+      /* -=S=- (editors, 12-22) The drawer's only as the person's pick (above), or as the drawer's
+       * editor turned into one. */
+      continue;
     }
+    if (area_old_assets_pane(screen, area)) {
+      continue; /* -=S=- (usd, 12-24, rule 41) The drawer's only as the person's pick (above). */
+    }
+    if (area_asset_browser(area)) {
+      assets = assets ? assets : &area; /* -=S=- (interface, 12-24, rule 37) */
+      continue;
+    }
+    if (!largest || sizes[place] > largest_size) {
+      largest = &area;
+      largest_size = sizes[place];
+    }
+  }
+  if (largest == nullptr) {
+    largest = assets;
   }
   if (roles.drawer == nullptr) {
     roles.drawer = largest;
+  }
+  if (picks && roles.drawer != nullptr) {
+    g_drawer_last = drawer_key(screen, roles.drawer);
   }
   if (largest != nullptr && roles.main != nullptr) {
     int64_t total = 0;
@@ -345,6 +830,19 @@ static ScreenRoles screen_roles(const bScreen *screen, const bool picks)
     roles.drawer_left = shared * 2 > lower && BLI_rcti_cent_x(&d) < m.xmin + 4;
   }
   return roles;
+}
+
+/* -=S=- (usd, 12-24) See the header. */
+void frame_main_area_keep(bScreen *screen)
+{
+  if (screen == nullptr || marked_main_area(screen) != nullptr) {
+    return;
+  }
+  const int place = area_place(screen, screen_roles(screen, false).main);
+  if (place >= 0) {
+    const int32_t v[2] = {BLI_listbase_count(&screen->areabase), mark_of(screen, place)};
+    screen_marks_set(screen, k_main_editor_prop, Span<int32_t>(v, 2));
+  }
 }
 
 ScrArea *frame_default_main_area(const bScreen *screen)
@@ -456,6 +954,134 @@ static int shelf_rows(const AssetShelf *shelf)
   return std::clamp(int(shelf->preferred_row_count), 1, 12);
 }
 
+/**
+ * -=S=- (editors, 12-21, the user's toolbar, U6) The dock's open panes stacked in its column
+ * `dock` (window pixels), in the toolbar's order, `gap` apart, into `r_panes` (empty for a closed
+ * one). Their heights share the column by weight, the Outliner and Properties alone as before
+ * (35 % and the rest), the others even, none under 240 pt. A column made shorter by something
+ * else (the drawer shown, a smaller window) closes nothing: the panes share what there is, evenly,
+ * and have their room again when it comes back (the 240 pt rule closes a pane only when one more
+ * is opened, #frame_dock_pane_set).
+ */
+static void dock_stack_layout(
+    const rcti &dock, const int gap, const float s, const bool main, rcti r_panes[DOCK_PANE_NUM])
+{
+  for (int i = 0; i < DOCK_PANE_NUM; i++) {
+    r_panes[i] = rcti{0, 0, 0, 0};
+  }
+  const int height = BLI_rcti_size_y(&dock);
+  const int min_px = int(240.0f * s);
+  if (main) {
+    g_dock_height_px = height;
+    g_dock_gap_px = gap;
+  }
+  bool open[DOCK_PANE_NUM];
+  std::copy(g_pane_open, g_pane_open + DOCK_PANE_NUM, open);
+  int count = 0;
+  for (const bool o : open) {
+    count += o ? 1 : 0;
+  }
+  if (count == 0) {
+    return;
+  }
+  const bool squashed = count * min_px + (count - 1) * gap > height;
+  /* -=S=- (interface, 12-24, rule 28) The heights the person gave these panes. */
+  const bool given = g_dock_shares_laid.set != 0 && g_dock_shares_laid.set == dock_open_set();
+  /* Today's two: the Outliner above, 35 % of the column. */
+  if (!given && count == 2 && open[int(DockPane::Outliner)] && open[int(DockPane::Properties)]) {
+    const int split = dock.ymax - int(float(height) * 0.35f);
+    r_panes[int(DockPane::Outliner)] = dock;
+    r_panes[int(DockPane::Outliner)].ymin = split + gap / 2;
+    r_panes[int(DockPane::Properties)] = dock;
+    r_panes[int(DockPane::Properties)].ymax = split - gap / 2;
+    return;
+  }
+  const float *weights = given ? g_dock_shares_laid.share : g_dock_default_shares;
+  const int room = height - (count - 1) * gap;
+  if (squashed) {
+    /* (Too short for them all at 240 pt: even shares, nothing closed.) */
+    int top = dock.ymax, last = -1;
+    for (int i = 0; i < DOCK_PANE_NUM; i++) {
+      if (open[i]) {
+        r_panes[i] = dock;
+        r_panes[i].ymax = top;
+        r_panes[i].ymin = top - room / count;
+        top = r_panes[i].ymin - gap;
+        last = i;
+      }
+    }
+    r_panes[last].ymin = dock.ymin;
+    return;
+  }
+  /* By weight; one that would be under the least gets the least, the rest share what is left. */
+  int heights[DOCK_PANE_NUM] = {};
+  bool fixed[DOCK_PANE_NUM] = {};
+  for (int pass = 0; pass < DOCK_PANE_NUM; pass++) {
+    float weight = 0.0f;
+    int left = room;
+    for (int i = 0; i < DOCK_PANE_NUM; i++) {
+      if (open[i]) {
+        if (fixed[i]) {
+          left -= min_px;
+        }
+        else {
+          weight += weights[i];
+        }
+      }
+    }
+    bool more = false;
+    for (int i = 0; i < DOCK_PANE_NUM; i++) {
+      if (open[i] && !fixed[i]) {
+        const float round = given ? 0.5f : 0.0f;
+        heights[i] = weight > 0.0f ? int(float(left) * weights[i] / weight + round) : 0;
+        if (heights[i] < min_px) {
+          fixed[i] = true;
+          heights[i] = min_px;
+          more = true;
+        }
+      }
+    }
+    if (!more) {
+      break;
+    }
+  }
+  int top = dock.ymax;
+  int last = -1;
+  for (int i = 0; i < DOCK_PANE_NUM; i++) {
+    if (!open[i]) {
+      continue;
+    }
+    r_panes[i] = dock;
+    r_panes[i].ymax = top;
+    r_panes[i].ymin = top - heights[i];
+    top = r_panes[i].ymin - gap;
+    last = i;
+  }
+  r_panes[last].ymin = dock.ymin; /* (The last one down to the column's foot.) */
+}
+
+void frame_layout_begin(const wmWindow *win)
+{
+  if (is_main_window(win)) {
+    g_dock_width_laid_pt = g_dock_width_pt;
+    g_drawer_height_laid_pt = g_drawer_height_pt;
+    /* -=S=- (interface, 12-24, rule 28) */
+    g_dock_shares_laid = DockShares{};
+    for (const DockShares &shares : g_dock_shares) {
+      if (shares.set == dock_open_set()) {
+        g_dock_shares_laid = shares;
+      }
+    }
+  }
+}
+
+void frame_layout_end(const wmWindow *win)
+{
+  if (frame_active() && is_main_window(win) && dock_any()) {
+    dock_moved();
+  }
+}
+
 void frame_area_rect(const bScreen *screen, ScrArea *area, const rcti *window_rect)
 {
   if (!frame_active() || screen == nullptr) {
@@ -488,9 +1114,19 @@ void frame_area_rect(const bScreen *screen, ScrArea *area, const rcti *window_re
   /* Right of the dock: the right column of dock buttons (16 pt margin, 52 pt, 10 pt gap). */
   /* The dock fills the room between the native controls with the groups' own spacing (10 pt):
    * under the floating groups, left of the right column, above Blender's status bar. */
-  const int spacing = int(10.0f * s), width = int(340.0f * s), gap = int(8.0f * s);
+  const int spacing = int(10.0f * s), gap = int(8.0f * s);
   const int dock_right = g_dock_right_pt > 0.0f ? int(g_dock_right_pt * s) :
                                                   main.xmax - int(78.0f * s);
+  /* -=S=- (editors, 12-21, U6 rule 14) The column's width: as dragged, from 280 pt to as wide as
+   * leaves the viewport 400 pt beside the tool column (its right edge, #frame_set_chrome's left;
+   * the window's left edge without one), 340 pt until dragged. */
+  const int view_left = g_viewport_left_pt > 0.0f ? int(g_viewport_left_pt * s) : main.xmin;
+  const int width = std::clamp(int(g_dock_width_laid_pt * s),
+                               int(280.0f * s),
+                               std::max(int(280.0f * s), dock_right - view_left - int(400.0f * s)));
+  if (is_main_window(win)) {
+    g_dock_width_now_pt = float(width) / s;
+  }
   const int dock_top = g_dock_top_pt > 0.0f ? full.ymax - int(g_dock_top_pt * s) :
                                               main.ymax - int(116.0f * s);
   /* The drawer: the whole width, flush on the status bar (the user: "timeline should
@@ -518,8 +1154,8 @@ void frame_area_rect(const bScreen *screen, ScrArea *area, const rcti *window_re
     g_drawer_rect_px = rcti{0, 0, 0, 0};
   }
   const int drawer_room = dock_top - main.ymin;
-  int drawer_height = g_drawer_height_pt > 0.0f ?
-                          int(g_drawer_height_pt * s) :
+  int drawer_height = g_drawer_height_laid_pt > 0.0f ?
+                          int(g_drawer_height_laid_pt * s) :
                           int(float(drawer_room) * detents[std::clamp(g_drawer_detent, 0, 2)]);
   int drawer_max = drawer_room * 2 / 3;
   if (g_main_view_floor_pt > 0.0f) {
@@ -552,7 +1188,8 @@ void frame_area_rect(const bScreen *screen, ScrArea *area, const rcti *window_re
      * and the open dock, or the Properties' tab rail that stands left of it, 52 pt.) */
     int right_edge = main.xmax;
     if (dock_any()) {
-      right_edge = dock_right - width - spacing - (g_dock_properties ? int(52.0f * s) : 0);
+      right_edge = dock_right - width - spacing -
+                   (pane_open(DockPane::Properties) ? int(52.0f * s) : 0);
     }
     w = std::min(w, std::max(min_w, right_edge - main.xmin - min_w - int(78.0f * s)));
     const float top_pt = g_drawer_side_top_pt > 0.0f ? g_drawer_side_top_pt :
@@ -583,6 +1220,14 @@ void frame_area_rect(const bScreen *screen, ScrArea *area, const rcti *window_re
   /* The dock ends above the drawer's slot while it shows something. */
   BLI_rcti_init(&dock, dock_right - width, dock_right,
                 (slot_top > 0 ? slot_top : main.ymin) + spacing, dock_top);
+  /* -=S=- (editors, 12-21, U6) Its panes' places, in the toolbar's order. */
+  rcti panes[DOCK_PANE_NUM];
+  dock_stack_layout(dock, gap, s, is_main_window(win), panes);
+  if (is_main_window(win)) {
+    std::copy(panes, panes + DOCK_PANE_NUM, g_pane_px);
+    g_pane_window_top_px = full.ymax;
+    g_dock_rect_px = dock_any() ? dock : rcti{0, 0, 0, 0};
+  }
   if (role == Role::Main) {
     /* The 3D view stays the whole window: the dock floats over it (the viewport
      * runs on behind the dock). Events over the dock go to the dock only, and the dock is drawn
@@ -663,23 +1308,13 @@ void frame_area_rect(const bScreen *screen, ScrArea *area, const rcti *window_re
     set_rect(area, r);
     return;
   }
-  const bool open = role == Role::DockOutliner ? g_dock_outliner : g_dock_properties;
-  if (!open) {
+  const DockPane pane = role == Role::DockOutliner ? DockPane::Outliner : DockPane::Properties;
+  if (!pane_open(pane) || BLI_rcti_size_y(&panes[int(pane)]) <= 0) {
     set_rect(area, hidden_rect());
     return;
   }
-  g_dock_rect_px = dock;
-  /* One editor open: it has the dock. Both: Outliner above Properties. */
-  rcti r = dock;
-  if (g_dock_outliner && g_dock_properties) {
-    const int split = dock.ymax - int(float(BLI_rcti_size_y(&dock)) * 0.35f);
-    if (role == Role::DockOutliner) {
-      r.ymin = split + gap / 2;
-    }
-    else {
-      r.ymax = split - gap / 2;
-    }
-  }
+  /* -=S=- (editors, 12-21, U6) Its place in the stack (#dock_stack_layout). */
+  rcti r = panes[int(pane)];
   if (role == Role::DockProperties) {
     r.ymax -= int(g_dock_properties_top_pt * s);
   }
@@ -715,12 +1350,97 @@ bool frame_drawer_sidebar_read(const int spacetype)
   return ELEM(spacetype, SPACE_NLA, SPACE_GRAPH, SPACE_NODE);
 }
 
+/* -=S=- (editors, 12-24, rule 36b) See `ED_sharit_frame.hh`. */
+bool frame_catalogs_region(const ScrArea *area, const ARegion *region)
+{
+  if (!frame_active() || area == nullptr || region == nullptr || ED_area_is_global(area) ||
+      area->spacetype != SPACE_FILE || region->regiontype != RGN_TYPE_TOOLS)
+  {
+    return false;
+  }
+  const SpaceFile *sfile = reinterpret_cast<const SpaceFile *>(area->spacedata.first());
+  return sfile && sfile->browse_mode == FILE_BROWSE_MODE_ASSETS;
+}
+
+/* -=S=- (editors, 12-24, A62) See `ED_sharit_frame.hh`. */
+bool frame_catalogs_narrow(const ScrArea *area)
+{
+  return area && BLI_rcti_size_x(&area->totrct) + 1 <
+                     int((frame_catalogs_width_min + frame_catalogs_rest_min) * UI_SCALE_FAC);
+}
+
+/** The catalogs' region that is over its assets, by its serial (never given again); 0: none. */
+static uint32_t g_catalogs_over = 0;
+
+bool frame_catalogs_over(const ScrArea *area)
+{
+  const ARegion *region = (area && g_catalogs_over && frame_active()) ?
+                              BKE_area_find_region_type(area, RGN_TYPE_TOOLS) :
+                              nullptr;
+  if (region == nullptr || region->runtime->serial != g_catalogs_over) {
+    return false;
+  }
+  if (!frame_catalogs_narrow(area)) {
+    g_catalogs_over = 0; /* (Wide again: narrow the next time, it starts closed.) */
+    return false;
+  }
+  return true;
+}
+
+void frame_catalogs_over_set(bContext *C, ScrArea *area, const bool over)
+{
+  ARegion *region = area ? BKE_area_find_region_type(area, RGN_TYPE_TOOLS) : nullptr;
+  g_catalogs_over = (over && region) ? region->runtime->serial : 0;
+  if (frame_catalogs_region(area, region)) {
+    ED_region_visibility_change_update_ex(C, area, region, !over, true);
+  }
+}
+
+/* -=S=- (editors, 12-24) See `ED_sharit_frame.hh`. */
+void frame_file_unlight(ScrArea *area, const ARegion *region)
+{
+  if (!frame_active() || area == nullptr || area->spacetype != SPACE_FILE ||
+      (region && region->regiontype != RGN_TYPE_WINDOW))
+  {
+    return;
+  }
+  const SpaceFile *sfile = reinterpret_cast<const SpaceFile *>(area->spacedata.first());
+  FileSelectParams *params = sfile ? ED_fileselect_get_active_params(sfile) : nullptr;
+  if (params && params->highlight_file != -1) {
+    params->highlight_file = -1;
+    ED_area_tag_redraw(area);
+  }
+}
+
+/* -=S=- (editors, 12-24, A75) See `ED_sharit_frame.hh`. */
+bool frame_file_lit()
+{
+  if (!frame_active() || WM_ios_touch_last_is_hover() || WM_ios_touch_finger_down()) {
+    return true;
+  }
+  /* A mouse or trackpad comes as neither: not a finger, and no tablet, which the Pencil has. */
+  const wmWindowManager *wm = G_MAIN ? static_cast<wmWindowManager *>(G_MAIN->wm.first()) :
+                                       nullptr;
+  const wmWindow *win = wm ? static_cast<const wmWindow *>(wm->windows.first()) : nullptr;
+  return win && win->runtime->eventstate && !WM_ios_touch_last_is_finger() &&
+         !win->runtime->eventstate->tablet.is_motion_absolute;
+}
+
 bool frame_region_hidden(const ScrArea *area, const ARegion *region)
 {
   if (!frame_active() || area == nullptr || region == nullptr || ED_area_is_global(area)) {
     return false;
   }
   const int type = region->regiontype;
+  if (type != RGN_TYPE_WINDOW && frame_area_system_view(area)) {
+    /* -=S=- (editors, 12-22, rule 19) A system view over the editor (usd's browser): nothing else
+     * of the editor's shows, its header included (the bar over it has no groups for it). */
+    return true;
+  }
+  if (frame_catalogs_region(area, region)) {
+    /* -=S=- (editors, 12-24, rule 36b) No reopen arrow. (A62) Nor a list too narrow to read. */
+    return frame_catalogs_narrow(area) ? !frame_catalogs_over(area) : blender_hides(region);
+  }
   if (type == RGN_TYPE_HUD) {
     /* Blender's redo panel ("Adjust Last Operation"), in whichever editor the operator ran: the
      * touch layout's capsule and its native popover stand in for it (`redo_panel_wanted`). */
@@ -1104,30 +1824,259 @@ bool frame_dock_open()
 
 void frame_dock_set(const bool open)
 {
-  if (open == g_dock_outliner && open == g_dock_properties) {
+  /* (The Outliner's and Properties' panes, as the dock's two parts were; closed, every pane.) */
+  if (!open) {
+    for (int i = 0; i < DOCK_PANE_NUM; i++) {
+      frame_dock_pane_set(DockPane(i), false);
+    }
     return;
   }
-  g_dock_outliner = g_dock_properties = open;
-  refresh_main_screen();
+  frame_dock_pane_set(DockPane::Outliner, true);
+  frame_dock_pane_set(DockPane::Properties, true);
 }
 
 bool frame_dock_part_open(const int spacetype)
 {
-  return spacetype == SPACE_OUTLINER    ? g_dock_outliner :
-         spacetype == SPACE_PROPERTIES ? g_dock_properties :
+  return spacetype == SPACE_OUTLINER    ? pane_open(DockPane::Outliner) :
+         spacetype == SPACE_PROPERTIES ? pane_open(DockPane::Properties) :
                                          false;
 }
 
 void frame_dock_part_set(const int spacetype, const bool open)
 {
-  bool *part = spacetype == SPACE_OUTLINER    ? &g_dock_outliner :
-               spacetype == SPACE_PROPERTIES ? &g_dock_properties :
-                                               nullptr;
-  if (part == nullptr || *part == open) {
+  if (ELEM(spacetype, SPACE_OUTLINER, SPACE_PROPERTIES)) {
+    frame_dock_pane_set(spacetype == SPACE_OUTLINER ? DockPane::Outliner : DockPane::Properties,
+                        open);
+  }
+}
+
+void frame_dock_pane_set(const DockPane pane, const bool open)
+{
+  const int i = int(pane);
+  if (i < 0 || i >= DOCK_PANE_NUM || g_pane_open[i] == open) {
     return;
   }
-  *part = open;
+  g_pane_open[i] = open;
+  g_pane_closed_by_room[i] = false;
+  if (open) {
+    g_pane_opened_at[i] = ++g_pane_clock;
+    /* The 240 pt rule: one more that would not fit closes the one opened longest ago. */
+    const int min_px = int(240.0f * g_pixels_per_point);
+    for (;;) {
+      int count = 0, oldest = -1;
+      for (int j = 0; j < DOCK_PANE_NUM; j++) {
+        if (g_pane_open[j]) {
+          count++;
+          if (j != i && (oldest < 0 || g_pane_opened_at[j] < g_pane_opened_at[oldest])) {
+            oldest = j;
+          }
+        }
+      }
+      if (g_dock_height_px <= 0 || oldest < 0 ||
+          count * min_px + (count - 1) * g_dock_gap_px <= g_dock_height_px)
+      {
+        break;
+      }
+      g_pane_open[oldest] = false; /* (Its icon reads it: off.) */
+      g_pane_closed_by_room[oldest] = true;
+      g_pane_px[oldest] = rcti{0, 0, 0, 0};
+    }
+  }
+  else {
+    g_pane_px[i] = rcti{0, 0, 0, 0};
+  }
   refresh_main_screen();
+}
+
+bool frame_dock_pane_closed_by_room(const DockPane pane)
+{
+  const int i = int(pane);
+  if (i < 0 || i >= DOCK_PANE_NUM || !g_pane_closed_by_room[i]) {
+    return false;
+  }
+  g_pane_closed_by_room[i] = false;
+  return true;
+}
+
+void frame_set_dock_width(const float width_pt)
+{
+  if (width_pt != g_dock_width_pt && width_pt > 0.0f) {
+    g_dock_width_pt = width_pt;
+    refresh_main_screen();
+  }
+}
+
+void frame_set_viewport_left(const float left_pt)
+{
+  if (fabsf(left_pt - g_viewport_left_pt) > 0.25f) {
+    g_viewport_left_pt = left_pt;
+    refresh_main_screen();
+  }
+}
+
+float frame_dock_width()
+{
+  return g_dock_width_now_pt;
+}
+
+float frame_dock_default_width()
+{
+  return 340.0f;
+}
+
+bool frame_dock_pane_open(const DockPane pane)
+{
+  const int i = int(pane);
+  return i >= 0 && i < DOCK_PANE_NUM && g_pane_open[i];
+}
+
+bool frame_dock_pane_slot(const DockPane pane, DockSlot *r_slot)
+{
+  const int i = int(pane);
+  if (!frame_active() || i < 0 || i >= DOCK_PANE_NUM || !g_pane_open[i] ||
+      BLI_rcti_size_y(&g_pane_px[i]) <= 0 || r_slot == nullptr)
+  {
+    return false;
+  }
+  const float s = g_pixels_per_point > 0.0f ? g_pixels_per_point : 2.0f;
+  const rcti &r = g_pane_px[i];
+  r_slot->x = float(r.xmin) / s;
+  r_slot->width = float(r.xmax - r.xmin + 1) / s;
+  r_slot->y = float(g_pane_window_top_px - r.ymax) / s;
+  r_slot->height = float(r.ymax - r.ymin + 1) / s;
+  return true;
+}
+
+/* -------------------------------------------------------------------- */
+/** \name -=S=- (interface, 12-24, UX rule 28) The heights of the dock's panes, given by hand
+ * \{ */
+
+int frame_dock_gaps(DockGap r_gaps[DOCK_PANE_NUM - 1])
+{
+  const float s = g_pixels_per_point > 0.0f ? g_pixels_per_point : 2.0f;
+  const int min_px = int(240.0f * s);
+  int count = 0, above = -1;
+  for (int i = 0; i < DOCK_PANE_NUM; i++) {
+    if (!g_pane_open[i]) {
+      continue;
+    }
+    DockSlot upper, lower;
+    if (!frame_dock_pane_slot(DockPane(i), &lower)) {
+      return -1;
+    }
+    if (above >= 0 && frame_dock_pane_slot(DockPane(above), &upper)) {
+      DockGap &gap = r_gaps[count++];
+      gap.upper = DockPane(above);
+      gap.lower = DockPane(i);
+      gap.x = lower.x;
+      gap.width = lower.width;
+      gap.upper_foot = upper.y + upper.height;
+      gap.lower_top = lower.y;
+      gap.y = (gap.upper_foot + gap.lower_top) / 2.0f;
+      gap.upper_height = upper.height;
+      gap.lower_height = lower.height;
+      gap.movable = (g_pane_px[above].ymax - g_pane_px[above].ymin) +
+                        (g_pane_px[i].ymax - g_pane_px[i].ymin) >
+                    2 * min_px;
+    }
+    above = i;
+  }
+  return count;
+}
+
+/** The pane above given `upper_px` of the two neighbors' height, the pane below the rest, neither
+ * under 240 pt; every open pane's height kept as a share for this set of panes. */
+static void dock_gap_set(const int upper, const int lower, const int upper_px)
+{
+  const uint8_t set = dock_open_set();
+  int heights[DOCK_PANE_NUM] = {};
+  int room = 0, between = 0;
+  for (int i = 0; i < DOCK_PANE_NUM; i++) {
+    if (g_pane_open[i]) {
+      heights[i] = g_pane_px[i].ymax - g_pane_px[i].ymin;
+      if (heights[i] <= 0) {
+        return; /* (Not placed yet.) */
+      }
+      room += heights[i];
+      between += (i > upper && i < lower) ? 1 : 0;
+    }
+  }
+  if (upper < 0 || lower <= upper || lower >= DOCK_PANE_NUM || heights[upper] == 0 ||
+      heights[lower] == 0 || between > 0)
+  {
+    return; /* (A pane was opened or closed during the drag.) */
+  }
+  const int min_px = int(240.0f * g_pixels_per_point);
+  const int both = heights[upper] + heights[lower];
+  if (both <= 2 * min_px) {
+    return;
+  }
+  heights[upper] = std::clamp(upper_px, min_px, both - min_px);
+  heights[lower] = both - heights[upper];
+  DockShares shares;
+  shares.set = set;
+  for (int i = 0; i < DOCK_PANE_NUM; i++) {
+    shares.share[i] = float(heights[i]) / float(room);
+  }
+  std::erase_if(g_dock_shares, [set](const DockShares &s) { return s.set == set; });
+  g_dock_shares.push_back(shares);
+  refresh_main_screen();
+}
+
+void frame_dock_gap_move(const DockPane upper, const DockPane lower, const float y_pt)
+{
+  const int i = int(upper);
+  if (i >= 0 && i < DOCK_PANE_NUM && g_pane_open[i]) {
+    const int y_px = g_pane_window_top_px - int(y_pt * g_pixels_per_point);
+    dock_gap_set(i, int(lower), g_pane_px[i].ymax - y_px - g_dock_gap_px / 2);
+  }
+}
+
+void frame_dock_gap_reset(const DockPane upper, const DockPane lower)
+{
+  const uint8_t set = dock_open_set();
+  const int i = int(upper), j = int(lower);
+  if (i < 0 || j <= i || j >= DOCK_PANE_NUM || !g_pane_open[i] || !g_pane_open[j]) {
+    return;
+  }
+  if (set == uint8_t((1 << i) | (1 << j))) {
+    /* The only two: as if never changed. */
+    if (std::erase_if(g_dock_shares, [set](const DockShares &s) { return s.set == set; }) > 0) {
+      refresh_main_screen();
+    }
+    return;
+  }
+  const int both = (g_pane_px[i].ymax - g_pane_px[i].ymin) +
+                   (g_pane_px[j].ymax - g_pane_px[j].ymin);
+  dock_gap_set(i, j,
+               int(float(both) * g_dock_default_shares[i] /
+                       (g_dock_default_shares[i] + g_dock_default_shares[j]) +
+                   0.5f));
+}
+
+void frame_dock_heights_forget()
+{
+  if (!g_dock_shares.empty()) {
+    g_dock_shares.clear();
+    refresh_main_screen();
+  }
+}
+
+/** \} */
+
+/** Development (the bench's dock tests): a pane by its name ("Outliner", "Properties",
+ * "NPanel", "Addons") opened (1) or closed (0), or only read (-1);
+ * returns whether it is open now, -1 for an unknown name. */
+static int bench_dock_pane(const char *name)
+{
+  static const char *names[DOCK_PANE_NUM] = {
+      "Outliner", "Properties", "NPanel", "Addons"};
+  for (int i = 0; i < DOCK_PANE_NUM; i++) {
+    if (name && STREQ(name, names[i])) {
+      return i;
+    }
+  }
+  return -1;
 }
 
 void frame_set_dock_bounds(const float top_pt, const float right_pt)
@@ -1150,6 +2099,7 @@ void frame_drawer_set(const bool open)
     g_drawer_open = open;
     g_drawer_collapsed = false; /* Shown by its button: unfolded. */
     if (!open) {
+      g_catalogs_over = 0; /* -=S=- (editors, 12-24, A68) Opened again, the assets show. */
       g_drawer_rect_px = rcti{0, 0, 0, 0};
     }
     refresh_main_screen();
@@ -1166,6 +2116,7 @@ void frame_drawer_collapsed_set(const bool collapsed)
   if (collapsed != g_drawer_collapsed) {
     g_drawer_collapsed = collapsed;
     if (collapsed) {
+      g_catalogs_over = 0; /* -=S=- (editors, 12-24, A68) */
       g_drawer_rect_px = rcti{0, 0, 0, 0};
     }
     refresh_main_screen();
@@ -1395,12 +2346,213 @@ void frame_drawer_detent_set(const int detent)
   }
 }
 
+/** The main window's screen. */
+static bScreen *drawer_screen()
+{
+  wmWindowManager *wm = G_MAIN ? static_cast<wmWindowManager *>(G_MAIN->wm.first()) : nullptr;
+  wmWindow *win = wm ? wm->windows.first() : nullptr;
+  return win ? WM_window_get_active_screen(win) : nullptr;
+}
+
+/** The tabs as the bar shows them now, to be changed. */
+static DrawerTabs drawer_tabs_now(const bScreen *screen)
+{
+  DrawerTabs out = drawer_tabs_read(screen);
+  ScrArea *areas[DRAWER_TABS_MAX];
+  const int num = frame_drawer_tabs(screen, areas);
+  if (out.tabs.empty()) {
+    for (int i = 0; i < num; i++) {
+      out.tabs.push_back(area_place(screen, areas[i]));
+    }
+  }
+  const int drawer = area_place(screen, frame_drawer_area(screen, nullptr));
+  const auto at = std::find(out.tabs.begin(), out.tabs.end(), drawer);
+  if (at != out.tabs.end()) {
+    out.showing = int(at - out.tabs.begin());
+  }
+  return out;
+}
+
 void frame_drawer_area_set(const ScrArea *area)
 {
+  bScreen *screen = drawer_screen();
+  if (screen != nullptr && area == nullptr) {
+    /* -=S=- (interface, 12-24, rule 37) The workspace's own drawer again. */
+    if (IDProperty *group = IDP_GetProperties(&screen->id)) {
+      if (IDProperty *prop = IDP_GetPropertyFromGroup(group, k_drawer_tabs_prop)) {
+        IDP_FreeFromGroup(group, prop);
+      }
+    }
+  }
+  else if (const int place = area_place(screen, area); place >= 0) {
+    /* The tab showing: another of them, or this editor in the showing one's place. */
+    DrawerTabs tabs = drawer_tabs_now(screen);
+    const auto at = std::find(tabs.tabs.begin(), tabs.tabs.end(), place);
+    if (at != tabs.tabs.end()) {
+      tabs.showing = int(at - tabs.tabs.begin());
+    }
+    else if (tabs.tabs.empty()) {
+      tabs.tabs.push_back(place);
+      tabs.showing = 0;
+    }
+    else {
+      tabs.tabs[tabs.showing] = place;
+    }
+    std::erase(tabs.spare, place);
+    drawer_tabs_write(screen, tabs);
+  }
   if (area != g_drawer_pick) {
     g_drawer_pick = area;
     refresh_main_screen();
   }
+}
+
+/** -=S=- (editors, 12-24, rule 42) Whether two editors' tabs would read the same (#tab_editor_of
+ * in `sharit_touch_layout.mm`): one editor, and one mode where the mode names it. */
+static bool area_same_tab_title(const ScrArea &a, const ScrArea &b)
+{
+  if (a.spacetype != b.spacetype) {
+    return false;
+  }
+  const SpaceLink *sa = a.spacedata.first(), *sb = b.spacedata.first();
+  if (sa == nullptr || sb == nullptr) {
+    return true;
+  }
+  switch (a.spacetype) {
+    case SPACE_ACTION:
+      return reinterpret_cast<const SpaceAction *>(sa)->mode ==
+             reinterpret_cast<const SpaceAction *>(sb)->mode;
+    case SPACE_SEQ:
+      return reinterpret_cast<const SpaceSeq *>(sa)->view ==
+             reinterpret_cast<const SpaceSeq *>(sb)->view;
+    case SPACE_GRAPH:
+      return reinterpret_cast<const SpaceGraph *>(sa)->mode ==
+             reinterpret_cast<const SpaceGraph *>(sb)->mode;
+    case SPACE_FILE:
+      return reinterpret_cast<const SpaceFile *>(sa)->browse_mode ==
+             reinterpret_cast<const SpaceFile *>(sb)->browse_mode;
+    case SPACE_NODE:
+      return STREQ(reinterpret_cast<const SpaceNode *>(sa)->tree_idname,
+                   reinterpret_cast<const SpaceNode *>(sb)->tree_idname);
+    case SPACE_IMAGE:
+      return (reinterpret_cast<const SpaceImage *>(sa)->mode == SI_MODE_UV) ==
+             (reinterpret_cast<const SpaceImage *>(sb)->mode == SI_MODE_UV);
+  }
+  return true;
+}
+
+int frame_drawer_tabs(const bScreen *screen, ScrArea *r_tabs[DRAWER_TABS_MAX])
+{
+  ScrArea *drawer = frame_drawer_area(screen, nullptr);
+  if (drawer == nullptr) {
+    return 0;
+  }
+  const ScrArea *main = frame_main_area(screen);
+  int num = 0;
+  bool has_drawer = false;
+  auto add = [&](ScrArea *area) {
+    if (area == nullptr || area == main || num == DRAWER_TABS_MAX) {
+      return;
+    }
+    has_drawer |= area == drawer;
+    r_tabs[num++] = area;
+  };
+  const DrawerTabs tabs = drawer_tabs_read(screen);
+  if (tabs.tabs.empty()) {
+    /* The workspace's own editors for the drawer. */
+    ScrArea *all[64];
+    const int all_num = frame_drawer_areas(screen, all, 64);
+    for (int i = 0; i < all_num; i++) {
+      /* -=S=- (editors, 12-24, rule 42) No title twice: the drawer's own editor, else the first,
+       * stands for all of its name; another is a "+" away. */
+      bool again = all[i] != drawer && area_same_tab_title(*all[i], *drawer);
+      for (int j = 0; j < num && !again; j++) {
+        again = all[i] != drawer && area_same_tab_title(*all[i], *r_tabs[j]);
+      }
+      if (all[i] == drawer || !(again || area_asset_browser(*all[i]) ||
+                                area_old_assets_pane(screen, *all[i])))
+      {
+        add(all[i]);
+      }
+    }
+    if (!has_drawer) {
+      r_tabs[num == DRAWER_TABS_MAX ? num - 1 : num++] = drawer;
+    }
+    return num;
+  }
+  for (const int place : tabs.tabs) {
+    add(area_at_place(screen, place));
+  }
+  if (!has_drawer) {
+    r_tabs[0] = drawer;
+    return 1;
+  }
+  return num;
+}
+
+/* -=S=- (editors, 12-24, A78) See `ED_sharit_frame.hh`. */
+void frame_drawer_tabs_keep(const ScrArea *area)
+{
+  const bScreen *screen = frame_active() ? drawer_screen() : nullptr;
+  ScrArea *tabs[DRAWER_TABS_MAX];
+  if (screen && area && area == frame_drawer_area(screen, nullptr) &&
+      drawer_tabs_read(screen).tabs.empty() && frame_drawer_tabs(screen, tabs) > 1)
+  {
+    frame_drawer_area_set(area);
+  }
+}
+
+void frame_drawer_tab_add(bScreen *screen, ScrArea *area)
+{
+  DrawerTabs tabs = drawer_tabs_now(screen);
+  const int place = area_place(screen, area);
+  /* -=S=- (usd, 12-24) A tab whose editor fills the window is not in the bar, whose "+" then
+   * stands beside two: it gives the new one its place (it took the showing tab's). */
+  const int main = area_place(screen, frame_main_area(screen));
+  if (const auto full = std::find(tabs.tabs.begin(), tabs.tabs.end(), main);
+      tabs.tabs.size() >= DRAWER_TABS_MAX && full != tabs.tabs.end())
+  {
+    tabs.spare.push_back(main);
+    tabs.tabs.erase(full);
+  }
+  if (tabs.tabs.empty() || tabs.tabs.size() >= DRAWER_TABS_MAX || place < 0 ||
+      std::find(tabs.tabs.begin(), tabs.tabs.end(), place) != tabs.tabs.end())
+  {
+    frame_drawer_area_set(area);
+    return;
+  }
+  tabs.showing = int(tabs.tabs.size());
+  tabs.tabs.push_back(place);
+  std::erase(tabs.spare, place);
+  drawer_tabs_write(screen, tabs);
+  g_drawer_pick = area;
+  refresh_main_screen();
+}
+
+void frame_drawer_tab_close(bScreen *screen)
+{
+  DrawerTabs tabs = drawer_tabs_now(screen);
+  if (tabs.tabs.size() < 2) {
+    return;
+  }
+  tabs.spare.push_back(tabs.tabs[tabs.showing]);
+  tabs.tabs.erase(tabs.tabs.begin() + tabs.showing);
+  tabs.showing = std::max(tabs.showing - 1, 0);
+  drawer_tabs_write(screen, tabs);
+  g_drawer_pick = area_at_place(screen, tabs.tabs[tabs.showing]);
+  refresh_main_screen();
+}
+
+ScrArea *frame_drawer_tab_spare(const bScreen *screen)
+{
+  const DrawerTabs tabs = drawer_tabs_read(screen);
+  for (int i = int(tabs.spare.size()) - 1; i >= 0; i--) {
+    ScrArea *area = area_at_place(screen, tabs.spare[i]);
+    if (area && area_role(screen, area) == Role::Hidden) {
+      return area;
+    }
+  }
+  return nullptr;
 }
 
 void frame_main_area_set(const ScrArea *area)
@@ -1476,7 +2628,8 @@ int frame_other_areas(const bScreen *screen, ScrArea **r_areas, const int areas_
   for (ScrArea &area : const_cast<bScreen *>(screen)->areabase) {
     const Role role = area_role(screen, &area);
     if (area_left_out(screen, area)) {
-      continue; /* -=S=- (editors, 12-19) No row of the Editors list, no drawer tab. */
+      /* -=S=- (editors, 12-19) No row of the Editors list, no drawer tab. */
+      continue;
     }
     if (ELEM(role, Role::Drawer, Role::Hidden) && n < areas_num) {
       r_areas[n++] = &area;
@@ -1701,6 +2854,57 @@ static bool region_exists(const ARegion *region)
     }
   }
   return false;
+}
+
+/** -=S=- (editors, 12-22, rule 19) The editors a system view covers
+ * (#frame_region_system_view_set), by key: a screen of a new file, or an editor become another
+ * type, is another key, so a key outlives nothing it named. */
+static std::vector<PaneAreaKey> g_system_views;
+
+/** The key of the editor `region` is a region of (index -1: none found). */
+static PaneAreaKey region_area_key(const ARegion *region)
+{
+  if (region != nullptr && G_MAIN != nullptr) {
+    for (bScreen &screen : G_MAIN->screens) {
+      for (ScrArea &area : screen.areabase) {
+        for (ARegion &r : area.regionbase) {
+          if (&r == region) {
+            return pane_area_key(area);
+          }
+        }
+      }
+    }
+  }
+  return PaneAreaKey{};
+}
+
+void frame_region_system_view_set(const ARegion *region, const bool on)
+{
+  const PaneAreaKey key = region_area_key(region);
+  if (key.index < 0 || region->regiontype != RGN_TYPE_WINDOW) {
+    return;
+  }
+  const auto found = std::find(g_system_views.begin(), g_system_views.end(), key);
+  if ((found != g_system_views.end()) == on) {
+    return;
+  }
+  if (on) {
+    g_system_views.push_back(key);
+  }
+  else {
+    g_system_views.erase(found);
+  }
+  refresh_main_screen();
+}
+
+bool frame_area_system_view(const ScrArea *area)
+{
+  if (area == nullptr || g_system_views.empty() || !frame_active()) {
+    return false;
+  }
+  const PaneAreaKey key = pane_area_key(*area);
+  return key.index >= 0 &&
+         std::find(g_system_views.begin(), g_system_views.end(), key) != g_system_views.end();
 }
 
 static void native_regions_prune()
@@ -2175,6 +3379,18 @@ void frame_draw_gaps(wmWindow *win)
   const ScrArea *main = frame_main_area(screen);
   ui::theme::get_color_type_4fv(
       TH_BACK, (main && frame_area_rounded(main)) ? int(main->spacetype) : SPACE_VIEW3D, color);
+  if (main && main->spacetype == SPACE_VIEW3D && main->spacedata.first()) {
+    /* A mode's own background (Sculpt Mode's) runs on too. */
+    ViewLayer *view_layer = WM_window_get_active_view_layer(win);
+    const Object *ob = view_layer ? BKE_view_layer_active_object_get(view_layer) : nullptr;
+    const View3DBackground background = ED_view3d_background_get(
+        WM_window_get_active_scene(win),
+        reinterpret_cast<const View3D *>(main->spacedata.first()),
+        ob ? int(ob->mode) : int(OB_MODE_OBJECT));
+    if (background.from_mode) {
+      ED_view3d_background_border_color(background, color);
+    }
+  }
   color[3] = 1.0f;
   GPUVertFormat *format = immVertexFormat();
   const uint pos = GPU_vertformat_attr_add(
@@ -2718,3 +3934,67 @@ void frame_check_tick(bContext *C)
 /** \} */
 
 }  // namespace blender::ed::sharit
+
+/** -=S=- (editors, 12-21, U6) Development: the dock's panes from the bench (`ctypes`), until their
+ * toolbar icons are made: `SHARIT_benchDockPane(name, 1|0|-1)` opens, closes or reads one;
+ * `SHARIT_benchDockSlot(name, out[4])` gives its place (x, y, width, height in points). */
+extern "C" __attribute__((used, visibility("default"))) int SHARIT_benchDockPane(const char *name,
+                                                                                const int open)
+{
+  using namespace blender::ed::sharit;
+  const int i = bench_dock_pane(name);
+  if (i < 0) {
+    return -1;
+  }
+  if (open >= 0) {
+    frame_dock_pane_set(DockPane(i), open != 0);
+  }
+  return frame_dock_pane_open(DockPane(i)) ? 1 : 0;
+}
+
+extern "C" __attribute__((used, visibility("default"))) int SHARIT_benchDockSlot(const char *name,
+                                                                                float *r_out)
+{
+  using namespace blender::ed::sharit;
+  const int i = bench_dock_pane(name);
+  DockSlot slot;
+  if (i < 0 || r_out == nullptr || !frame_dock_pane_slot(DockPane(i), &slot)) {
+    return 0;
+  }
+  r_out[0] = slot.x;
+  r_out[1] = slot.y;
+  r_out[2] = slot.width;
+  r_out[3] = slot.height;
+  return 1;
+}
+
+/** -=S=- (editors, 12-21, U6 rule 14) Development: the dock column's width asked (points), as the
+ * drag will; returns the width laid out at the last pass. */
+extern "C" __attribute__((used, visibility("default"))) float SHARIT_benchDockWidth(const float width_pt)
+{
+  using namespace blender::ed::sharit;
+  if (width_pt > 0.0f) {
+    frame_set_dock_width(width_pt);
+  }
+  return frame_dock_width();
+}
+
+/** -=S=- (editors, 12-22, rule 19) Development: a system view over the drawer's editor (or, with
+ * no drawer editor, the main one) set on (1) or off (0) as usd's browser will set it, from the
+ * bench (`ctypes`): `SHARIT_benchSystemView(on)`; returns the editor's `spacetype` (-1: none). */
+extern "C" __attribute__((used, visibility("default"))) int SHARIT_benchSystemView(const int on)
+{
+  using namespace blender;
+  using namespace blender::ed::sharit;
+  wmWindowManager *wm = G_MAIN ? static_cast<wmWindowManager *>(G_MAIN->wm.first()) : nullptr;
+  wmWindow *win = wm ? wm->windows.first() : nullptr;
+  const bScreen *screen = win ? WM_window_get_active_screen(win) : nullptr;
+  ScrArea *area = screen ? frame_drawer_area(screen, nullptr) : nullptr;
+  area = area ? area : (screen ? frame_main_area(screen) : nullptr);
+  const ARegion *region = area ? BKE_area_find_region_type(area, RGN_TYPE_WINDOW) : nullptr;
+  if (region == nullptr) {
+    return -1;
+  }
+  frame_region_system_view_set(region, on != 0);
+  return area->spacetype;
+}

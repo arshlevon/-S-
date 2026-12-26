@@ -70,7 +70,7 @@ static UIWindow *key_window()
 }
 
 /** Blender's icon by name, rasterized by Blender, as a template image; the S mark keeps its own
- * orange (-=S=-). */
+ * red (-=S=-). */
 static UIImage *blender_icon(NSString *name, CGFloat point_size)
 {
   int icon = 0;

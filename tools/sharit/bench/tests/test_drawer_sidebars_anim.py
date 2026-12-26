@@ -66,9 +66,17 @@ def _blenders_sidebar(b, area):
 
 
 def _open(b, area):
-    """The bar's Sidebar button, tapped: the native popover, with rows, nothing of Blender's."""
+    """The bar's Sidebar button, tapped: the native popover, with rows, nothing of Blender's. When
+    the drawer's editor has add-ons' panels too (Node Wrangler's in a node editor, on in some
+    preferences), the button offers Sidebar and Add-ons first (-=S=- interface, 12-20, r2):
+    Sidebar picked."""
     assert not _blenders_sidebar(b, area), "Blender's own sidebar is drawn before"
     b.tap(b.wait_for(ident=SIDEBAR, timeout=5.0))
+    time.sleep(0.6)
+    menu = [v for v in b.find(cls="SKOverlayRowCell") if v.visible[2] > 0 and v.text == "Sidebar"]
+    if menu:
+        # (The lowest "Sidebar": the menu's row, under its title of the same name.)
+        b.tap(max(menu, key=lambda v: v.frame[1]), settle=0.8)
     b.wait_until(lambda: [p for p in b.native_popup_contents() if p["rows"]], timeout=5.0,
                  what="the native sidebar with rows (it shows %r)" % (b.native_popup_contents(),))
     assert not b.native_popup_contents()[-1]["empty"]

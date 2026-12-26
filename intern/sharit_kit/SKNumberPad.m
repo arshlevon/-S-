@@ -419,6 +419,17 @@ typedef NS_ENUM(NSInteger, SKPadKeyKind) {
   _image.frame = self.bounds;
 }
 
+/* -=S=- (usd, 12-24, A47) The pointer's effect (#SKControl.sk_pointerEffect). */
+- (SKPointerEffect)sk_pointerEffect
+{
+  return SKPointerEffectHighlight;
+}
+
+- (CGFloat)sk_pointerCornerRadiusOf:(UIView *)part
+{
+  return self.layer.cornerRadius;
+}
+
 @end
 
 /** \} */
@@ -1260,13 +1271,30 @@ static BOOL is_value_start(NSString *t)
   return YES;
 }
 
+/** -=S=- (editors, 12-23, A40) Said by name to Blender's window (`GHOST_WindowIOS.mm`), which lets
+ * this one take the keys, as for a text field. */
+- (BOOL)becomeFirstResponder
+{
+  const BOOL ok = [super becomeFirstResponder];
+  if (ok) {
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"SharitNumberPadTookKeys"
+                                                        object:self];
+  }
+  return ok;
+}
+
 - (NSArray<UIKeyCommand *> *)keyCommands
 {
   UIKeyCommand *escape = [UIKeyCommand keyCommandWithInput:UIKeyInputEscape
                                              modifierFlags:0
                                                     action:@selector(sk_escapeKey:)];
   escape.wantsPriorityOverSystemBehavior = YES;
-  return @[ escape ];
+  /* -=S=- (interface, 12-24) Command-period cancels too, as in `SKPopover`. */
+  UIKeyCommand *period = [UIKeyCommand keyCommandWithInput:@"."
+                                             modifierFlags:UIKeyModifierCommand
+                                                    action:@selector(sk_escapeKey:)];
+  period.wantsPriorityOverSystemBehavior = YES;
+  return @[ escape, period ];
 }
 
 - (void)sk_escapeKey:(id)sender

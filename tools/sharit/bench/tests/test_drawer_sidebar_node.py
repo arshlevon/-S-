@@ -64,6 +64,7 @@ def test_the_drawers_compositor_sidebar_shows_the_active_node_and_takes_its_size
         assert want in texts, "the Compositor's sidebar lacks %r: %r" % (want, texts)
     for left_out in ("Label", "Not shown here yet"):
         assert left_out not in texts, "%r is in the sidebar: %r" % (left_out, texts)
-    b.type_number(an._field(b, popover, "X"), "12")
+    # Size is a 2-component vector: one grouped row, fields "Size X", "Size Y" (vector rows).
+    b.type_number(an._field(b, popover, "Size X"), "12")
     b.wait_until(lambda: round(b.py(SIZE_X)) == 12, timeout=5.0,
                  what="the Blur's Size X 12 (it is %r)" % b.py(SIZE_X))

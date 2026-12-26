@@ -574,6 +574,12 @@ void GeometryManager::device_update_preprocess(Device *device, Scene *scene, Pro
       scene->volume_manager->tag_update({geom});
     }
 
+    if (geom->has_volume != prev_has_volume) {
+      /* -=S=- (render, 12-25): Blender's own fix, upstream e67883b4 (#166666).
+       * Camera inside volume detection depends on which geometry has volumes. */
+      scene->camera->need_flags_update = true;
+    }
+
     if (geom->is_hair()) {
       Hair *hair = static_cast<Hair *>(geom);
 

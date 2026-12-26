@@ -15,12 +15,13 @@ STATE = ("_w = bpy.context.window\n"
 
 def _top(b):
     """The top bar's controls a person can see (the upper 80 points of the screen)."""
-    return [v for v in b.find(cls="UIButton*") if v.frame[1] < 80]
+    return [v for v in b.views() if v.frame[1] < 80 and
+            v.cls.startswith(("UIButton", "GHOSTPointerButton", "GHOSTMenuButton"))]
 
 
 def test_the_gear_is_the_top_bars_rightmost_control_and_opens_preferences(b):
-    b.wait_until(lambda: b.find(text="Settings", cls="UIButton*"), what="the gear", timeout=10.0)
-    gear = b.one(text="Settings", cls="UIButton*")
+    b.wait_until(lambda: b.find(text="Settings", cls="GHOSTPointerButton"), what="the gear", timeout=10.0)
+    gear = b.one(text="Settings", cls="GHOSTPointerButton")
     top = _top(b)
     right_edge = gear.frame[0] + gear.frame[2]
     beyond = [v for v in top if v["a"] != gear["a"] and v.frame[0] + v.frame[2] > right_edge + 1]

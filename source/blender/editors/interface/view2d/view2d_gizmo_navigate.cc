@@ -120,6 +120,15 @@ static NavigateGizmoInfo *navigate_params_from_space_type(short space_type)
 
 static bool WIDGETGROUP_navigate_poll(const bContext *C, wmGizmoGroupType * /*gzgt*/)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* -=S=- (sculpt, 12-25; the user: "We don't need these circles for navigation we can use our
+   * fingers. Remove them.") Never in Touch, whatever the file or the preferences say: two fingers,
+   * the wheel, the trackpad and the keys pan and zoom. (The Image Editor, the Clip Editor and the
+   * Sequencer's preview: the groups made by #VIEW2D_GGT_navigate_impl.) */
+  if (U.interface_style.style == USER_INTERFACE_STYLE_TOUCH) {
+    return false;
+  }
+#endif
   if ((U.uiflag & USER_SHOW_GIZMO_NAVIGATE) == 0) {
     return false;
   }

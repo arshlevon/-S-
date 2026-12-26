@@ -148,6 +148,7 @@ NSString *dev_type_text(UIView *view, NSString *label, NSString *text)
     NSString *before = [[control valueForKey:@"text"] copy] ?: @"";
     NSString *touch = dev_touch(control);
     [control setValue:text forKey:@"text"];
+    [control sendActionsForControlEvents:UIControlEventValueChanged];
     [control sendActionsForControlEvents:UIControlEventEditingDidEnd];
     return [NSString stringWithFormat:@"typed into '%@': '%@' -> '%@'; %@", label, before, text, touch];
   }

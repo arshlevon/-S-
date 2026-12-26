@@ -8,6 +8,7 @@
 
 #import "SKPuckControls.h"
 
+#import "SKControl.h"
 #import "SKGlass.h"
 #import "SKHaptics.h"
 #import "SKItems.h" /* (#SKIcons: the Frame key's symbol.) */
@@ -375,6 +376,7 @@ static const CFTimeInterval k_tap_time = 0.3;
   self.isAccessibilityElement = YES;
   self.accessibilityLabel = name;
   self.accessibilityTraits = UIAccessibilityTraitButton | UIAccessibilityTraitToggleButton;
+  SKAddPointerEffect(self, SKPointerEffectLift, -1.0); /* -=S=- (usd, 12-24, A47) */
   [self sk_update];
   return self;
 }
@@ -1025,7 +1027,33 @@ static NSString *axis_name(const NSInteger axis)
 
 - (CGSize)sizeThatFits:(CGSize)size
 {
-  return CGSizeMake(size.width, [SKPuckControls heightForWidth:size.width]);
+  /* -=S=- (editors, 12-23, rule 25) The Slim puck's: the circle alone. */
+  return CGSizeMake(size.width,
+                    _shouldersHidden ? size.width : [SKPuckControls heightForWidth:size.width]);
+}
+
+/** VoiceOver's order: L2, L1 (not the Slim puck's), then the stick or the axis puck. */
+- (void)sk_listElements
+{
+  UIView *middle = _axis.hidden ? (UIView *)_stick : (UIView *)_axis;
+  self.accessibilityElements = _shouldersHidden ? @[ middle ] : @[ _l2, _l1, middle ];
+}
+
+- (void)setShouldersHidden:(BOOL)hidden
+{
+  if (_shouldersHidden == hidden) {
+    return;
+  }
+  _shouldersHidden = hidden;
+  if (hidden && (_l1.held || _l2.held)) {
+    [_l1 releaseButton];
+    [_l2 releaseButton];
+    [self sk_send];
+  }
+  _l1.hidden = hidden;
+  _l2.hidden = hidden;
+  [self sk_listElements];
+  [self setNeedsLayout];
 }
 
 - (void)layoutSubviews
@@ -1035,7 +1063,8 @@ static NSString *axis_name(const NSInteger axis)
   const CGFloat bw = MAX(SKTheme.minimumHitSize, (w - k_row_gap) * 0.5);
   _l2.frame = CGRectMake(w * 0.5 - k_row_gap * 0.5 - bw, 0.0, bw, k_button_height);
   _l1.frame = CGRectMake(w * 0.5 + k_row_gap * 0.5, 0.0, bw, k_button_height);
-  _stick.frame = CGRectMake(0.0, k_button_height + k_row_gap, w, w);
+  const CGFloat top = _shouldersHidden ? 0.0 : k_button_height + k_row_gap;
+  _stick.frame = CGRectMake(0.0, top, w, w);
   _axis.frame = _stick.frame;
 }
 
@@ -1114,7 +1143,7 @@ static NSString *axis_name(const NSInteger axis)
   }
   _stick.hidden = shown;
   _axis.hidden = !shown;
-  self.accessibilityElements = shown ? @[ _l2, _l1, _axis ] : @[ _l2, _l1, _stick ];
+  [self sk_listElements];
   UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, nil);
 }
 

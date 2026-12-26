@@ -10,7 +10,6 @@ Hair bound to it (Add > Curves > Empty Hair) and a grid of short curves made by 
 of its front, toward the view (set up, not under test), in Curves Sculpt. A tap lands on the
 curves; a drag is a bent path across them, so a brush combs, cuts, grows or adds to them."""
 
-import os
 import time
 
 import tool_tests
@@ -101,36 +100,43 @@ MODE = tool_tests.Mode(
 tool_tests.make(MODE, globals())
 
 
-# Expected to fail (the master, 12-18), on the after-Build-9 list: "upstream: Curves Sculpt's
-# brush_stroke has no tool poll; Annotate tools draw curves strokes". Annotate Line's keymap item
-# is a CLICK_DRAG (left-click select: `blender_default.py`, `km_generic_tool_annotate_line`), so the
-# press goes to the "Sculpt Curves" keymap's `sculpt_curves.brush_stroke`, whose operator has no
-# poll (`curves/sculpt_ops.cc`, `SCULPT_CURVES_OT_brush_stroke`; Grease Pencil's and mesh Sculpt's
-# check `WM_toolsystem_active_tool_is_brush`), and the brush takes the drag. Blender's own bug: a
-# mouse on the Mac does the same.
-UPSTREAM = "upstream: Curves Sculpt's brush_stroke has no tool poll"
+# -=S=- (usd, 12-23, A35) Annotate Line was expected to fail until 12-23: its keymap item is a
+# CLICK_DRAG, so the press went to `sculpt_curves.brush_stroke`, which had no tool poll, and the
+# brush took the drag. Blender 5.3 on the Mac still does that; ours now checks, as Grease Pencil's
+# strokes do (`sculpt_curves_brush_stroke_poll`).
 
-
-def test_tools_sculpt_curves_builtin_annotate_line(b):
-    """Annotate Line (builtin.annotate_line): EXPECTED TO FAIL (UPSTREAM): a drag makes a curves
-    brush stroke, not an annotation; this test fails, asking to be put back, the day it works."""
+def _by_mouse(b, ident):
+    """The tool's own test (same scene, same judging) with a mouse's straight left drag."""
     data = MODE.listed()
-    tool = next(t for t in data["tools"] if t["id"] == "builtin.annotate_line")
+    tool = next(t for t in data["tools"] if t["id"] == ident)
     b.reset("TOUCH")
     MODE.open(b)
     try:
+        b.pencil_path = lambda points, ms=600, settle=0.3, **kw: b.mouse_drag(
+            points[0], points[1], ms=ms, settle=settle)
         try:
-            line = tool_tests.run_tool(b, MODE, tool, data)
-        except AssertionError as e:
-            if "Stroke Curves Sculpt" not in str(e) or "annotations" not in str(e):
-                raise
-            line = "Annotate Line: EXPECTED FAIL (%s): %s" % (UPSTREAM, str(e).split(": ", 1)[-1])
-        else:
-            raise AssertionError("Annotate Line now draws an annotation in Curves Sculpt (%s): "
-                                 "remove the expected fail" % line)
+            print("MOUSE", tool_tests.run_tool(b, MODE, tool, data))
+        finally:
+            del b.pencil_path
     finally:
         MODE.close(b)
-    record = os.environ.get("SHARIT_TOOLS_OUT")
-    if record:
-        with open(record, "a") as f:
-            f.write(line + "\n")
+
+
+def test_annotate_line_draws_with_a_mouse_and_combs_nothing(b):
+    before = []
+    pick = tool_tests.pick
+
+    def pick_then_look(b, tool, tools):
+        how = pick(b, tool, tools)
+        before.append(b.py(FINGERPRINT)["positions"])
+        return how
+
+    tool_tests.pick = pick_then_look
+    close = MODE.close
+    after = []
+    MODE.close = lambda b: (after.append(b.py(FINGERPRINT)["positions"]), close(b))
+    try:
+        _by_mouse(b, "builtin.annotate_line")
+    finally:
+        tool_tests.pick, MODE.close = pick, close
+    assert before == after, "the drag moved the curves: %r -> %r" % (before, after)

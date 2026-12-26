@@ -61,6 +61,7 @@
 #import "SKGlass.h"
 #import "SKModifiers.h"
 
+#include "intern/GHOST_HandIOS.h"
 #include "GHOST_ISystem.hh"
 #include "GHOST_Types.hh"
 
@@ -279,6 +280,11 @@ struct CanvasHost {
   CGPoint drag_last = CGPointZero;
   CGFloat pinch_last = 1.0;
   CGPoint pan2_last = CGPointZero;
+  /** -=S=- (sculpt, 12-24, rule 43) What the pan and the pinch going on have done, to be taken back
+   * (#onThree:): the travel in the region's pixels, the factor, and where it was about. */
+  float2 pan2_done = float2(0.0f);
+  float pinch_done = 1.0f;
+  float2 pinch_about = float2(0.0f);
   Touch last_touch = {};
   /* Blender's viewport structure for a client that asks for it (#ContentDrawer::wants_viewport):
    * the picture's and the overlay's textures, the size of the visible rectangle. */
@@ -1016,7 +1022,18 @@ static int table_action(CanvasHost &host, const Touch &t, const int gesture)
   /* The Pencil's rows are the mouse's: a pointer's click and drag are read by them too. */
   const int pointer = (t.pointer == Pointer::Finger) ? GHOST_kIOSPointerFinger :
                                                        GHOST_kIOSPointerPencil;
-  return WM_ios_input_action(pointer, gesture, kind, state, false);
+  const int action = WM_ios_input_action(pointer, gesture, kind, state, false);
+  /* -=S=- (render, 12-25, UX rule 49) A hand that lands under the hovering Pencil. */
+  if (t.pointer == Pointer::Finger && kind != WM_IOS_REGION_CANVAS_LIST &&
+      WM_ios_hand_begins_nothing() &&
+      ELEM(action,
+           GHOST_kIOSInputLeftClick,
+           GHOST_kIOSInputLeftDrag,
+           GHOST_kIOSInputLeftDragAndPan))
+  {
+    return GHOST_kIOSInputNone;
+  }
+  return action;
 }
 
 /** Starts handing a one-finger or Pencil drag to Blender: when the client wants it, or
@@ -1362,10 +1379,115 @@ static void aside_watch_start()
 }
 @end
 
+extern "C" int GHOST_iosWheelAtScreen(
+    float screen_x, float screen_y, int steps_x, int steps_y, uint32_t ui_flags);
+extern "C" int GHOST_iosPointerAtScreen(float screen_x, float screen_y, long mask);
+extern "C" bool GHOST_iosHoverAtScreen(float screen_x, float screen_y, float height);
+#ifndef WITH_SHARIT_IPAD
+extern "C" bool GHOST_iosBenchPointerDrives(); /* Bench builds: a test has the pointer. */
+#endif
+/* -=S=- (sculpt, 12-24, M5) */
+extern "C" int GHOST_iosTrackpadAtScreen(
+    float screen_x, float screen_y, char kind, double a, double b, int phase);
+extern "C" void GHOST_iosPointerLogNative(const char *phase,
+                                          long mask,
+                                          void *touch,
+                                          uint32_t ui_flags);
+
+/** -=S=- (editors, 12-23, 1.06 M6) The mouse's buttons that are not the canvas's own: the right
+ * and the middle one (UIKit sets the primary with them on some presses). */
+static constexpr UIEventButtonMask k_other_buttons = UIEventButtonMaskSecondary |
+                                                     (UIEventButtonMask(1) << 2);
+
+/** -=S=- (editors, 12-23, 1.06 M6) A press with the mouse's right or middle button, from the
+ * moment it lands to its release (a pan would begin some points late, a tap only at the end;
+ * Blender's menu and its pan start at the press). Any other touch fails it at once. */
+@interface SHCanvasButtonsRecognizer : UIGestureRecognizer
+/** The buttons of the press. */
+@property(nonatomic, readonly) UIEventButtonMask mask;
+@end
+
+@implementation SHCanvasButtonsRecognizer
+
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
+{
+  if (self.state != UIGestureRecognizerStatePossible) {
+    return;
+  }
+  UITouch *touch = touches.anyObject;
+  if (touch.type != UITouchTypeIndirectPointer || !(event.buttonMask & k_other_buttons)) {
+    self.state = UIGestureRecognizerStateFailed;
+    return;
+  }
+  _mask = event.buttonMask;
+  GHOST_iosPointerLogNative(
+      "began", long(_mask), (__bridge void *)touch, uint32_t(event.modifierFlags));
+  self.state = UIGestureRecognizerStateBegan;
+}
+
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
+{
+  if (ELEM(self.state, UIGestureRecognizerStateBegan, UIGestureRecognizerStateChanged)) {
+    self.state = UIGestureRecognizerStateChanged;
+  }
+}
+
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
+{
+  if (ELEM(self.state, UIGestureRecognizerStateBegan, UIGestureRecognizerStateChanged)) {
+    GHOST_iosPointerLogNative("ended",
+                              long(event.buttonMask),
+                              (__bridge void *)touches.anyObject,
+                              uint32_t(event.modifierFlags));
+    self.state = UIGestureRecognizerStateEnded;
+  }
+}
+
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
+{
+  if (ELEM(self.state, UIGestureRecognizerStateBegan, UIGestureRecognizerStateChanged)) {
+    self.state = UIGestureRecognizerStateCancelled;
+  }
+}
+
+@end
+
+/** -=S=- (sculpt, 12-24, rule 43) Fingers that land within this time of each other landed together (as
+ * over a 3D view, `GHOST_WindowIOS.mm`). */
+static constexpr NSTimeInterval LANDED_TOGETHER_S = 0.2;
+
 @implementation SHCanvasView {
   SHCanvasDragRecognizer *_drag;
+  /** -=S=- (render, 12-25, UX rule 49) The Pencil's own drag: #_drag, dropped with its finger as the
+   * Pencil lands (#sk_handAway:), is not given that same touch by UIKit. And whose drag runs. */
+  SHCanvasDragRecognizer *_pencilDrag;
+  __weak UIGestureRecognizer *_drag_of;
   UIPanGestureRecognizer *_pan2;
+  /** -=S=- (editors, 12-23, W2) A mouse wheel's scroll (#onWheel:), and its last translation. */
+  UIPanGestureRecognizer *_wheel;
+  CGPoint _wheel_last;
+  /** -=S=- (sculpt, 12-24, M5) This pan or pinch is a trackpad's (#sk_trackpad:kind:), and what it
+   * had given when last asked. */
+  BOOL _trackpad;
+  CGPoint _trackpad_last;
+  /** -=S=- (editors, 12-23, M6) The mouse's right and middle buttons (#onButtons:), the list
+   * under a middle drag, and that drag's last place. */
+  SHCanvasButtonsRecognizer *_buttons;
+  __weak UIScrollView *_buttons_list;
+  CGPoint _buttons_last;
+  /** This drag was cancelled by the right button: nothing more of it until the lift. */
+  BOOL _drag_cancelled;
   UIPinchGestureRecognizer *_pinch;
+  /** -=S=- (sculpt, 12-24, A76) A second pinch, whose two fingers landed beside one that rested there
+   * before them (#sk_pairTakes:, as over a 3D view, `GHOST_WindowIOS.mm`), the fingers now down with
+   * when each landed, and those it took. */
+  UIPinchGestureRecognizer *_pair;
+  NSMapTable<UITouch *, NSNumber *> *_pair_down;
+  NSMutableSet<UITouch *> *_pair_taken;
+  /** -=S=- (sculpt, 12-24, rule 43) Three fingers dragged: nothing in a flat editor (#onThree:).
+   * When the first and the last of its fingers landed. */
+  UIPanGestureRecognizer *_three;
+  NSTimeInterval _three_first, _three_last;
   UITapGestureRecognizer *_tap;
   UITapGestureRecognizer *_tap2;
   UITapGestureRecognizer *_tap3;
@@ -1476,18 +1598,58 @@ static void aside_watch_start()
     _drag.minimumNumberOfTouches = 1;
     _drag.maximumNumberOfTouches = 1;
     _drag.delegate = self;
+    _drag.allowedTouchTypes = @[
+      @(UITouchTypeDirect), @(UITouchTypeIndirect), @(UITouchTypeIndirectPointer)
+    ];
     [self addGestureRecognizer:_drag];
+    _pencilDrag = [[SHCanvasDragRecognizer alloc] initWithTarget:self action:@selector(onDrag:)];
+    _pencilDrag.minimumNumberOfTouches = 1;
+    _pencilDrag.maximumNumberOfTouches = 1;
+    _pencilDrag.allowedTouchTypes = @[ @(UITouchTypePencil) ];
+    _pencilDrag.delegate = self;
+    [self addGestureRecognizer:_pencilDrag];
 
     _pan2 = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onPan2:)];
     _pan2.minimumNumberOfTouches = 2;
     _pan2.maximumNumberOfTouches = 2;
-    _pan2.allowedScrollTypesMask = UIScrollTypeMaskAll;
+    /* -=S=- (editors, 12-23, W2 of the user's run on build L: "the middle mouse wheel does not
+     * zoom ... in the timeline") A trackpad's scroll pans as two fingers do; a mouse wheel's is
+     * Blender's wheel (#onWheel:), as over Blender's own view: it took the wheel as a pan, so in
+     * the Timeline the wheel moved it up and down where there was nothing to see, and never
+     * zoomed. */
+    _pan2.allowedScrollTypesMask = UIScrollTypeMaskContinuous;
     _pan2.delegate = self;
     [self addGestureRecognizer:_pan2];
+
+    _wheel = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onWheel:)];
+    _wheel.allowedTouchTypes = @[]; /* (No finger's or Pencil's touch.) */
+    _wheel.allowedScrollTypesMask = UIScrollTypeMaskDiscrete;
+    _wheel.cancelsTouchesInView = NO;
+    _wheel.delegate = self;
+    [self addGestureRecognizer:_wheel];
+
+    _buttons = [[SHCanvasButtonsRecognizer alloc] initWithTarget:self
+                                                          action:@selector(onButtons:)];
+    _buttons.allowedTouchTypes = @[ @(UITouchTypeIndirectPointer) ];
+    _buttons.delegate = self;
+    [self addGestureRecognizer:_buttons];
 
     _pinch = [[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(onPinch:)];
     _pinch.delegate = self;
     [self addGestureRecognizer:_pinch];
+    _pair = [[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(onPinch:)];
+    _pair.allowedTouchTypes = @[ @(UITouchTypeDirect) ];
+    _pair.delegate = self;
+    [self addGestureRecognizer:_pair];
+    _pair_down = [NSMapTable strongToStrongObjectsMapTable];
+    _pair_taken = [NSMutableSet set];
+
+    _three = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onThree:)];
+    _three.minimumNumberOfTouches = 3;
+    _three.maximumNumberOfTouches = 3;
+    _three.allowedTouchTypes = @[ @(UITouchTypeDirect) ];
+    _three.delegate = self;
+    [self addGestureRecognizer:_three];
 
     _tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onTap:)];
     _tap.delegate = self;
@@ -1516,8 +1678,93 @@ static void aside_watch_start()
 
     _hover = [[UIHoverGestureRecognizer alloc] initWithTarget:self action:@selector(onHover:)];
     [self addGestureRecognizer:_hover];
+
+    /* -=S=- (render, 12-25, UX rule 49) The Pencil at work turns the hand away. */
+    [NSNotificationCenter.defaultCenter addObserver:self
+                                           selector:@selector(sk_handAway:)
+                                               name:SHARIT_HAND_AWAY
+                                             object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self
+                                           selector:@selector(sk_handBack:)
+                                               name:SHARIT_HAND_BACK
+                                             object:nil];
   }
   return self;
+}
+
+/** -=S=- (render, 12-25, UX rule 49) The fingers' own recognizers; the tap, the drag and the hold are
+ * the Pencil's too. */
+- (NSArray<UIGestureRecognizer *> *)sk_fingerRecognizers
+{
+  return @[ _pan2, _pinch, _pair, _three, _tap2, _tap3, _doubleTap2 ];
+}
+
+/** The Pencil begins on content: what a finger has under way here ends as cancelled, and no finger's
+ * touch is anything until the Pencil lifts (`GHOST_HandIOS.h`). */
+- (void)sk_handAway:(NSNotification *)note
+{
+  CanvasHost *host = [self liveHost];
+  if (host != nullptr &&
+      ELEM(_drag.state, UIGestureRecognizerStateBegan, UIGestureRecognizerStateChanged) &&
+      [self touchOf:_drag].type == UITouchTypeDirect)
+  {
+    const Touch t = touch_make(*host, _drag, [self touchOf:_drag], [_drag locationInView:self]);
+    if (host->forwarding) {
+      forward_end(*host, t, true);
+    }
+    else if (host->drag_claimed) {
+      host_act(host, [t](bContext &C, CanvasHost &h) {
+        if (h.client->gestures) {
+          h.client->gestures->drag(C, DragPhase::Cancelled, t);
+        }
+      });
+    }
+    host->drag_claimed = false;
+    host->drag_panning = false;
+    _drag_cancelled = YES;
+  }
+  for (UIGestureRecognizer *recognizer in @[ _drag, _tap, _longPress ]) {
+    UITouch *own = [_touchOf objectForKey:recognizer];
+    if (own == nil || own.type != UITouchTypeDirect) {
+      continue; /* (The Pencil's touch may be here already.) */
+    }
+    recognizer.enabled = NO; /* (Drops the finger; it takes the Pencil's next.) */
+    recognizer.enabled = YES;
+    [_touchOf removeObjectForKey:recognizer];
+    [_downOf removeObjectForKey:recognizer];
+  }
+  for (UIGestureRecognizer *recognizer in [self sk_fingerRecognizers]) {
+    recognizer.enabled = NO;
+  }
+}
+
+- (void)sk_handBack:(NSNotification *)note
+{
+  for (UIGestureRecognizer *recognizer in [self sk_fingerRecognizers]) {
+    recognizer.enabled = YES;
+  }
+}
+
+/** (#SharitHandContent.) The canvas itself and its views in the editor's space: not the strip, nor a
+ * control or a list lying on it. */
+- (BOOL)sharitTouchIsOnContent:(UITouch *)touch
+{
+  CanvasHost *host = [self liveHost];
+  if (host == nullptr || [self sk_listOver:touch.view] != nil) {
+    return NO;
+  }
+  UIView *strip = host->strip_view;
+  for (UIView *v = touch.view; v != nil && v != self; v = v.superview) {
+    if (v == strip || [v isKindOfClass:UIControl.class]) {
+      return NO;
+    }
+    for (UIView *overlay : host->overlay_views) {
+      if (v == overlay) {
+        return NO;
+      }
+    }
+  }
+  return YES;
 }
 
 /** The overlay's give-way hides the canvas under one of Blender's popups by its alpha, and brings
@@ -1531,8 +1778,69 @@ static void aside_watch_start()
   }
 }
 
+/** -=S=- (editors, 12-23, M6) A press with the mouse's right or middle button is none of the
+ * canvas's own taps, drags and holds: the primary comes set with it, so a right click in the
+ * Image Editor's Paint mode painted a dab. It is #onButtons:'s. */
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gr shouldReceiveEvent:(UIEvent *)event
+{
+  if (gr == _pair && event.type == UIEventTypeTransform) {
+    return NO; /* -=S=- (sculpt, 12-24, A76) A trackpad's pinch is #_pinch's alone. */
+  }
+  if (gr == _buttons || event.type != UIEventTypeTouches ||
+      !(event.buttonMask & k_other_buttons))
+  {
+    return YES;
+  }
+  for (UITouch *touch in event.allTouches) {
+    if (touch.type == UITouchTypeIndirectPointer && touch.phase == UITouchPhaseBegan) {
+      return NO;
+    }
+  }
+  return YES;
+}
+
+/** The list lying on the canvas under \a view (the Asset Browser's tiles, the channels), or nil. */
+- (UIScrollView *)sk_listOver:(UIView *)view
+{
+  for (UIView *v = view; v != nil && v != self; v = v.superview) {
+    if ([v isKindOfClass:UIScrollView.class] && ((UIScrollView *)v).scrollEnabled) {
+      return (UIScrollView *)v;
+    }
+  }
+  return nil;
+}
+
+/** -=S=- (sculpt, 12-24, A76) Whether the pinch beside a resting finger takes this new touch: only one
+ * that lands after another had been down for a while, and two at the most. Asked for each touch. */
+- (BOOL)sk_pairTakes:(UITouch *)touch
+{
+  bool beside_resting = false;
+  for (UITouch *t in _pair_down.keyEnumerator.allObjects) {
+    if (t == touch || ELEM(t.phase, UITouchPhaseEnded, UITouchPhaseCancelled)) {
+      [_pair_down removeObjectForKey:t];
+      [_pair_taken removeObject:t];
+    }
+    else if (touch.timestamp - [_pair_down objectForKey:t].doubleValue > LANDED_TOGETHER_S) {
+      beside_resting = true;
+    }
+  }
+  [_pair_down setObject:@(touch.timestamp) forKey:touch];
+  if (!beside_resting || _pair_taken.count >= 2) {
+    return NO;
+  }
+  [_pair_taken addObject:touch];
+  return YES;
+}
+
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gr shouldReceiveTouch:(UITouch *)touch
 {
+  GHOST_iosHandPencilAsked(touch); /* -=S=- (render, 12-25, UX rule 49) */
+  if (gr == _buttons) {
+    return YES; /* (Over a node's body too: Blender's menu and pan start anywhere.) */
+  }
+  if (GHOST_iosHandRefuses(touch)) {
+    return NO; /* -=S=- (render, 12-25, UX rule 49) */
+  }
   _lastTouch = touch;
   if (_touchOf == nil) {
     _touchOf = [NSMapTable weakToStrongObjectsMapTable];
@@ -1549,6 +1857,13 @@ static void aside_watch_start()
       [_touchOf setObject:touch forKey:gr];
       [_downOf setObject:[NSValue valueWithCGPoint:[touch locationInView:self]] forKey:gr];
     }
+    if (gr == _three) { /* -=S=- (sculpt, 12-24, rule 43) */
+      _three_first = own_is_down ? _three_first : touch.timestamp;
+      _three_last = touch.timestamp;
+    }
+  }
+  if (gr == _pair && ![self sk_pairTakes:touch]) { /* -=S=- (sculpt, 12-24, A76) */
+    return NO;
   }
   /* A touch on the frame strip is the strip's (only the strip: clients' own overlay views keep
    * behaving as they did). */
@@ -1593,8 +1908,16 @@ static void aside_watch_start()
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)a
     shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)b
 {
+  /* -=S=- (sculpt, 12-24, rule 43): three fingers may take over from two (#onThree:). */
+  if ((a == _three && (b == _pan2 || b == _pinch || b == _pair)) ||
+      (b == _three && (a == _pan2 || a == _pinch || a == _pair)))
+  {
+    return YES;
+  }
   /* Two-finger pan and pinch together (pan while zooming). */
-  return (a == _pan2 && b == _pinch) || (a == _pinch && b == _pan2);
+  /* -=S=- (sculpt, 12-24, M5): fingers' only; a trackpad's (no touches) go one at a time. */
+  return ((a == _pan2 && b == _pinch) || (a == _pinch && b == _pan2)) &&
+         MAX(a.numberOfTouches, b.numberOfTouches) > 0;
 }
 
 /** The touch a recognizer's gesture is made with (the last one seen when it is not known). */
@@ -1604,18 +1927,55 @@ static void aside_watch_start()
   return touch != nil ? touch : _lastTouch;
 }
 
+/** -=S=- (editors, 12-23, 1.06 M6) The mouse's right button pressed while its left one drags: the
+ * drag is cancelled, as Blender's keymap has it for a move and a box select. A drag Blender runs
+ * gets the right button's click (the left's release comes with the lift, as on a computer); one of
+ * the canvas's own ends as cancelled. */
+- (void)sk_cancelDrag:(const Touch &)t at:(CGPoint)here
+{
+  CanvasHost *host = [self liveHost];
+  if (host == nullptr) {
+    return;
+  }
+  _drag_cancelled = YES;
+  if (host->forwarding) {
+    const CGPoint on_screen = [self convertPoint:here
+                               toCoordinateSpace:self.window.screen.coordinateSpace];
+    GHOST_iosPointerAtScreen(
+        float(on_screen.x), float(on_screen.y), long(UIEventButtonMaskSecondary));
+    GHOST_iosPointerAtScreen(float(on_screen.x), float(on_screen.y), 0);
+  }
+  else if (host->drag_claimed) {
+    host->drag_claimed = false;
+    host_act(host, [t](bContext &C, CanvasHost &h) {
+      if (h.client->gestures) {
+        h.client->gestures->drag(C, DragPhase::Cancelled, t);
+      }
+    });
+  }
+  host->drag_panning = false;
+}
+
 - (void)onDrag:(UIPanGestureRecognizer *)gr
 {
+  /* -=S=- (render, 12-25, UX rule 49) The late end of a finger's drag is not the Pencil's. */
+  if (gr.state == UIGestureRecognizerStateBegan) {
+    _drag_of = gr;
+  }
+  else if (_drag_of != nil && _drag_of != gr) {
+    return;
+  }
   CanvasHost *host = [self liveHost];
   if (host == nullptr) {
     return;
   }
   const CGPoint p = [gr locationInView:self];
   /* The Pencil's samples since the last action (taken every time, so none is sent late). */
-  NSArray<UITouch *> *samples = [_drag takePencilSamples];
+  NSArray<UITouch *> *samples = [(SHCanvasDragRecognizer *)gr takePencilSamples];
   const Touch t = touch_make(*host, gr, [self touchOf:gr], p);
   switch (gr.state) {
     case UIGestureRecognizerStateBegan: {
+      _drag_cancelled = NO;
       host->drag_claimed = false;
       host->drag_panning = false;
       /* Claimed at the touch's start point, not where the drag was recognized. */
@@ -1679,6 +2039,13 @@ static void aside_watch_start()
       break;
     }
     case UIGestureRecognizerStateChanged:
+      if (_drag_cancelled) {
+        break;
+      }
+      if (gr.buttonMask & UIEventButtonMaskSecondary) {
+        [self sk_cancelDrag:t at:p];
+        break;
+      }
       if (host->forwarding) {
         /* Every Pencil sample of this frame, in order (the last one is this action's own point);
          * a finger has one point per frame. */
@@ -1719,7 +2086,7 @@ static void aside_watch_start()
     case UIGestureRecognizerStateCancelled:
     case UIGestureRecognizerStateFailed:
       if (host->forwarding) {
-        forward_end(*host, t, gr.state != UIGestureRecognizerStateEnded);
+        forward_end(*host, t, gr.state != UIGestureRecognizerStateEnded || _drag_cancelled);
       }
       else if (host->drag_claimed) {
         const DragPhase phase = gr.state == UIGestureRecognizerStateEnded ? DragPhase::Ended :
@@ -1739,15 +2106,75 @@ static void aside_watch_start()
   }
 }
 
+/** -=S=- (sculpt, 12-24, 1.06 M5) A trackpad's scroll ('s') and pinch ('p') over the canvas are
+ * Blender's trackpad at the pointer, as the mouse's buttons are Blender's mouse, so its keymap
+ * decides: a scroll pans, with Ctrl it zooms, a pinch zooms. UIKit gives them with no touches, which
+ * only the start says for sure (a finger's gesture has none left as it ends). YES: it was one. */
+- (BOOL)sk_trackpad:(UIGestureRecognizer *)gr kind:(char)kind
+{
+  if (gr.state == UIGestureRecognizerStateBegan) {
+    _trackpad = gr.numberOfTouches == 0;
+    _trackpad_last = CGPointMake(kind == 'p' ? 1.0 : 0.0, 0.0);
+  }
+  if (!_trackpad) {
+    return NO;
+  }
+  const int phase = gr.state == UIGestureRecognizerStateBegan   ? 1 :
+                    gr.state == UIGestureRecognizerStateChanged ? 2 :
+                    gr.state == UIGestureRecognizerStateEnded   ? 3 :
+                                                                  4;
+  CGPoint by;
+  if (kind == 'p') {
+    const CGFloat scale = ((UIPinchGestureRecognizer *)gr).scale;
+    by = CGPointMake(scale / MAX(_trackpad_last.x, 1e-6), 0.0);
+    _trackpad_last = CGPointMake(scale, 0.0);
+  }
+  else {
+    const CGPoint now = [(UIPanGestureRecognizer *)gr translationInView:self];
+    by = (phase == 3) ? [(UIPanGestureRecognizer *)gr velocityInView:self] :
+                        CGPointMake(now.x - _trackpad_last.x, now.y - _trackpad_last.y);
+    _trackpad_last = now;
+  }
+  const CGPoint on_screen = [self convertPoint:[gr locationInView:self]
+                             toCoordinateSpace:self.window.screen.coordinateSpace];
+  GHOST_iosTrackpadAtScreen(
+      float(on_screen.x), float(on_screen.y), kind, double(by.x), double(by.y), phase);
+  if (phase >= 3) {
+    _trackpad = NO;
+  }
+  return YES;
+}
+
+/** The bench's trackpad over this canvas (`GHOST_iosBenchPointer`), as UIKit's goes: a list lying
+ * on the canvas scrolls itself. */
+- (int)sharitTrackpadAtScreen:(CGPoint)on_screen
+                         kind:(char)kind
+                            a:(CGFloat)a
+                            b:(CGFloat)b
+                        phase:(int)phase
+{
+  const CGPoint here = [self convertPoint:on_screen
+                      fromCoordinateSpace:self.window.screen.coordinateSpace];
+  if ([self liveHost] == nullptr || (kind == 's' && ![self sk_wheelIsBlendersAt:here])) {
+    return 0;
+  }
+  return GHOST_iosTrackpadAtScreen(
+      float(on_screen.x), float(on_screen.y), kind, double(a), double(b), phase);
+}
+
 - (void)onPan2:(UIPanGestureRecognizer *)gr
 {
   CanvasHost *host = [self liveHost];
   if (host == nullptr) {
     return;
   }
+  if ([self sk_trackpad:gr kind:'s']) { /* -=S=- (sculpt, 12-24, M5) */
+    return;
+  }
   const CGPoint p = [gr translationInView:self];
   if (gr.state == UIGestureRecognizerStateBegan) {
     host->pan2_last = CGPointZero;
+    host->pan2_done = float2(0.0f);
     /* A second finger ends a handed-over gesture (its release, so nothing is left waiting). */
     forward_end(*host, host->forward_last, true);
   }
@@ -1758,6 +2185,7 @@ static void aside_watch_start()
     const float2 d = float2(float((p.x - host->pan2_last.x) * sx),
                             float(-(p.y - host->pan2_last.y) * sy));
     host->pan2_last = p;
+    host->pan2_done += d;
     host_act(host, [d](bContext &C, CanvasHost &h) {
       if (h.client->adapter) {
         h.client->adapter->pan(C, *h.region(), d);
@@ -1767,14 +2195,161 @@ static void aside_watch_start()
   }
 }
 
+/** -=S=- (editors, 12-23, W2) Whether a wheel at \a p (here) is Blender's: not over a list lying
+ * on the canvas (the Asset Browser's catalogs), which scrolls itself. */
+- (BOOL)sk_wheelIsBlendersAt:(CGPoint)p
+{
+  return [self sk_listOver:[self hitTest:p withEvent:nil]] == nil;
+}
+
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gr
+{
+  if (gr == _wheel) {
+    return [self sk_wheelIsBlendersAt:[gr locationInView:self]];
+  }
+  /* -=S=- (sculpt, 12-24, rule 43) A pinch is two fingers: three do nothing in a flat editor. Real
+   * ones land one after another: within this time they landed together (as over a 3D view,
+   * `GHOST_WindowIOS.mm`); one that joins a pinch or a pan later changes nothing. */
+  /* -=S=- (sculpt, 12-24, A76) The two beside a resting finger pinch, unless something else is at
+   * work; and nothing of two fingers joins them as the resting one lifts. */
+  if (gr == _pair) {
+    return gr.numberOfTouches == 2 && ![self sk_underway:_three] && ![self sk_underway:_pinch] &&
+           ![self sk_underway:_pan2];
+  }
+  if (gr == _pinch || gr == _pan2) {
+    return ![self sk_underway:_three] && ![self sk_underway:_pair] && gr.numberOfTouches < 3;
+  }
+  if (gr == _three) {
+    return _three_last - _three_first <= LANDED_TOGETHER_S ||
+           !([self sk_underway:_pinch] || [self sk_underway:_pair] || [self sk_underway:_pan2]);
+  }
+  return [super gestureRecognizerShouldBegin:gr];
+}
+
+/** -=S=- (editors, 12-23, 1.06 M6) The mouse's right and middle buttons are Blender's mouse at
+ * the pointer (`GHOST_iosPointerAtScreen`), so its keymap decides: a middle drag pans, with Ctrl
+ * it zooms, a right press opens the editor's context menu (shown natively, as every menu) or ends
+ * a running move. Over a list lying on the canvas a middle drag scrolls the list, and a right
+ * click is the list's own (its rows are not where Blender's are). */
+- (void)onButtons:(SHCanvasButtonsRecognizer *)gr
+{
+  const CGPoint here = [gr locationInView:self];
+  const bool middle = !(gr.mask & UIEventButtonMaskSecondary);
+  if (gr.state == UIGestureRecognizerStateBegan) {
+    _buttons_list = [self sk_listOver:[self hitTest:here withEvent:nil]];
+    _buttons_last = here;
+  }
+  if (UIScrollView *list = _buttons_list) {
+    if (middle) {
+      const UIEdgeInsets in = list.adjustedContentInset;
+      const CGFloat top = -in.top;
+      const CGFloat end = MAX(top, list.contentSize.height + in.bottom - list.bounds.size.height);
+      const CGFloat y = list.contentOffset.y - (here.y - _buttons_last.y);
+      [list setContentOffset:CGPointMake(list.contentOffset.x, MIN(MAX(y, top), end)) animated:NO];
+      _buttons_last = here;
+    }
+    return;
+  }
+  if ([self liveHost] == nullptr) {
+    return;
+  }
+  const CGPoint on_screen = [self convertPoint:here
+                             toCoordinateSpace:self.window.screen.coordinateSpace];
+  const bool held = ELEM(gr.state, UIGestureRecognizerStateBegan, UIGestureRecognizerStateChanged);
+  GHOST_iosPointerAtScreen(float(on_screen.x), float(on_screen.y), held ? long(gr.mask) : 0);
+}
+
+/** -=S=- (editors, 12-23, W2) A mouse wheel: each change of its translation one step of
+ * Blender's wheel per axis, by its sign, at the pointer (`GHOST_iosWheelAtScreen`). */
+- (void)onWheel:(UIPanGestureRecognizer *)gr
+{
+  if (gr.state == UIGestureRecognizerStateBegan) {
+    _wheel_last = CGPointZero;
+  }
+  if (!ELEM(gr.state, UIGestureRecognizerStateBegan, UIGestureRecognizerStateChanged)) {
+    return;
+  }
+  const CGPoint now = [gr translationInView:self];
+  const CGFloat dx = now.x - _wheel_last.x, dy = now.y - _wheel_last.y;
+  _wheel_last = now;
+  const int sx = dx > 0.0 ? 1 : dx < 0.0 ? -1 : 0;
+  const int sy = dy > 0.0 ? 1 : dy < 0.0 ? -1 : 0;
+  if (sx == 0 && sy == 0) {
+    return;
+  }
+  const CGPoint on_screen = [self convertPoint:[gr locationInView:self]
+                             toCoordinateSpace:self.window.screen.coordinateSpace];
+  [self sharitWheelAtScreen:on_screen dx:sx dy:sy flags:gr.modifierFlags];
+}
+
+/** The wheel at \a on_screen (the screen's points) is Blender's, through its own wheel; the bench's
+ * mouse comes here too, as UIKit's scroll does. */
+- (int)sharitWheelAtScreen:(CGPoint)on_screen dx:(int)dx dy:(int)dy flags:(NSUInteger)flags
+{
+  const CGPoint here = [self convertPoint:on_screen
+                      fromCoordinateSpace:self.window.screen.coordinateSpace];
+  if ([self liveHost] == nullptr || ![self sk_wheelIsBlendersAt:here]) {
+    return 0;
+  }
+  return GHOST_iosWheelAtScreen(
+      float(on_screen.x), float(on_screen.y), dx, dy, uint32_t(flags));
+}
+
+/** -=S=- (sculpt, 12-24, rule 43) */
+- (BOOL)sk_underway:(UIGestureRecognizer *)gr
+{
+  return gr.state == UIGestureRecognizerStateBegan || gr.state == UIGestureRecognizerStateChanged;
+}
+
+/** -=S=- (sculpt, 12-24, rule 43) Three fingers dragged do nothing here. The pinch or the pan that
+ * the first two began before the third was down ends, and what it did is taken back. */
+- (void)onThree:(UIPanGestureRecognizer *)gr
+{
+  CanvasHost *host = [self liveHost];
+  if (host == nullptr || gr.state != UIGestureRecognizerStateBegan) {
+    return;
+  }
+  UIPinchGestureRecognizer *pinch = [self sk_underway:_pair] ? _pair : _pinch;
+  const bool pinched = [self sk_underway:pinch], panned = [self sk_underway:_pan2];
+  const float zoom = (pinched && host->pinch_done > 1e-6f) ? 1.0f / host->pinch_done : 1.0f;
+  const float2 pan = panned ? -host->pan2_done : float2(0.0f);
+  const float2 about = host->pinch_about;
+  if (pinched) {
+    pinch.enabled = NO; /* (Ends it for these fingers.) */
+    pinch.enabled = YES;
+  }
+  if (panned) {
+    _pan2.enabled = NO;
+    _pan2.enabled = YES;
+  }
+  if (zoom == 1.0f && pan == float2(0.0f)) {
+    return;
+  }
+  host_act(host, [zoom, pan, about](bContext &C, CanvasHost &h) {
+    if (h.client->adapter) {
+      if (zoom != 1.0f) {
+        h.client->adapter->zoom(C, *h.region(), zoom, about);
+      }
+      if (pan != float2(0.0f)) {
+        h.client->adapter->pan(C, *h.region(), pan);
+      }
+    }
+    canvas_views_place(h);
+  });
+}
+
 - (void)onPinch:(UIPinchGestureRecognizer *)gr
 {
   CanvasHost *host = [self liveHost];
   if (host == nullptr) {
     return;
   }
+  if ([self sk_trackpad:gr kind:'p']) { /* -=S=- (sculpt, 12-24, M5) */
+    return;
+  }
   if (gr.state == UIGestureRecognizerStateBegan) {
     host->pinch_last = 1.0;
+    host->pinch_done = 1.0f;
     forward_end(*host, host->forward_last, true);
   }
   if (ELEM(gr.state, UIGestureRecognizerStateBegan, UIGestureRecognizerStateChanged)) {
@@ -1782,6 +2357,8 @@ static void aside_watch_start()
     host->pinch_last = gr.scale;
     const float2 about = region_px_from_point([gr locationInView:self], self, *host->region());
     const float zoom = float(factor);
+    host->pinch_done *= zoom;
+    host->pinch_about = about;
     host_act(host, [zoom, about](bContext &C, CanvasHost &h) {
       if (h.client->adapter) {
         h.client->adapter->zoom(C, *h.region(), zoom, about);
@@ -1938,6 +2515,31 @@ static void aside_watch_start()
       host->client->gestures->hover(C, t, inside);
     }
   });
+  if (inside) {
+    CGFloat height = 0.0;
+    if (@available(iOS 16.1, *)) {
+      height = gr.zOffset;
+      if (height > 0.0) {
+        GHOST_iosHandPencilHover(); /* -=S=- (render, 12-25, UX rule 49) */
+      }
+    }
+#ifndef WITH_SHARIT_IPAD
+    if (GHOST_iosBenchPointerDrives()) {
+      return;
+    }
+#endif
+    [self sharitHoverAtScreen:[self convertPoint:[gr locationInView:self]
+                                  toCoordinateSpace:self.window.screen.coordinateSpace]
+                       height:height];
+  }
+}
+
+/** -=S=- (sculpt, 12-25, rule 47) A hover over the canvas is Blender's too: its cursor goes along,
+ * so a key acts in this editor from where the pointer stands. The bench's hover comes here too. */
+- (int)sharitHoverAtScreen:(CGPoint)on_screen height:(CGFloat)height
+{
+  return [self liveHost] != nullptr &&
+         GHOST_iosHoverAtScreen(float(on_screen.x), float(on_screen.y), float(height));
 }
 
 @end

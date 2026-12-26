@@ -10,6 +10,8 @@
 
 #include "DNA_world_types.h"
 
+#include "ED_view3d.hh"
+
 #include "draw_cache.hh"
 
 #include "overlay_base.hh"
@@ -83,12 +85,15 @@ class Background : Overlay {
       color_override = float4(UNPACK3(state.v3d->shading.background_color), 1.0f);
     }
     else {
-      switch (ui::theme::get_value(TH_BACKGROUND_TYPE)) {
+      /* The theme's, or the mode's own (its colors: `Resources::update_theme_settings`). */
+      const View3DBackground background = ED_view3d_background_get(
+          state.scene, state.v3d, state.object_mode);
+      switch (background.type) {
         case TH_BACKGROUND_GRADIENT_LINEAR:
-          background_type = BG_GRADIENT;
+          background_type = background.from_mode ? BG_GRADIENT_FINE : BG_GRADIENT;
           break;
         case TH_BACKGROUND_GRADIENT_RADIAL:
-          background_type = BG_RADIAL;
+          background_type = background.from_mode ? BG_RADIAL_FINE : BG_RADIAL;
           break;
         default:
         case TH_BACKGROUND_SINGLE_COLOR:
@@ -98,7 +103,12 @@ class Background : Overlay {
     }
 
     mergeable_ = pass_state == (DRW_STATE_WRITE_COLOR | DRW_STATE_BLEND_BACKGROUND) &&
-                 ELEM(background_type, BG_SOLID, BG_GRADIENT, BG_RADIAL) &&
+                 ELEM(background_type,
+                      BG_SOLID,
+                      BG_GRADIENT,
+                      BG_RADIAL,
+                      BG_GRADIENT_FINE,
+                      BG_RADIAL_FINE) &&
                  !((state.clipping_plane_count != 0) && state.rv3d && state.rv3d->clipbb) &&
                  !state.vignette_enabled && state.is_space_v3d();
     merge_bg_type_ = background_type;

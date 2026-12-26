@@ -11,6 +11,7 @@ and weights (`test_tools_sculpt_grease_pencil.SCENE`; set up, not under test), t
 A tap lands on the square's left side; a drag is a bent path that starts inside the square,
 crosses its right side and comes back, so a brush works the strokes and a lasso encloses one."""
 
+import copy
 import os
 
 import tool_tests
@@ -55,47 +56,44 @@ MODE = tool_tests.Mode(
     key="vertex_grease_pencil", context_mode="VERTEX_GREASE_PENCIL", open=_open, close=g._close,
     brush_keymaps=('Grease Pencil Vertex Paint',), fingerprint=FINGERPRINT,
     tap=draw.MODE.tap, drag=draw.MODE.drag,
-    # Smear works only the points near where the drag starts (`vertex_smear.cc`: its falloff is
-    # measured from the stroke's start and is 0 past half the brush's radius), so its drag starts
-    # on the square's right side.
-    start={"builtin_brush.smear": lambda b: (0.50, 0.44)},
     # An undo step alone does not prove a brush worked (the master's rule 3).
     changes={t: ("colors",) for t in ("builtin.brush", "builtin_brush.blur", "builtin_brush.average", "builtin_brush.smear", "builtin_brush.replace")})
 
 tool_tests.make(MODE, globals())
 
 
-# Not yet proven by touch (the master, 12-18), on the after-Build-9 list with a mouse comparison.
-# Smear's drag runs `grease_pencil.vertex_brush_stroke` (undo step "Grease Pencil Paint Vertex") on
-# the same scene where Paint, Replace, Average and Blur change the colors, and Weight Paint's Smear
-# changes the weights, yet no color changes. The drag starts on the stroke and the strokes are
-# thick enough for Smear's color grid (see `SCENE` and `start`). A reading of `vertex_smear.cc`:
-# its falloff, `1 - distance(start, point) / radius * 2`, is 0 past half the radius from where the
-# drag began, which looks like a precedence slip (`/ (radius * 2)`). Not proven: the cause may be
-# that line or the Touch stroke's samples; a mouse on the Mac will tell.
-NOT_YET = "not yet proven by touch: vertex_smear.cc's falloff, or the Touch stroke; after Build 9"
+# -=S=- (usd, 12-23, A35) Smear was expected to fail until 12-23, from its test's drag. It pulls
+# colors along a stroke, near where the drag starts; across a stroke there is no color beside it to
+# pull, and nothing changes. The same line and drags in Blender 5.3 on the Mac and here (a 50 px
+# brush, a line of 200 points): along it 10 and 12 points change, across it none in either. So
+# its drag is straight along the square's bottom side and back.
+SMEAR = copy.copy(MODE)
+SMEAR.drag = ((0.36, 0.62), (0.44, 0.62), (0.36, 0.62))
 
 
-def test_tools_vertex_grease_pencil_builtin_brush_smear(b):
-    """Smear (builtin_brush.smear): NOT YET PROVEN BY TOUCH: a drag changes no colors; this test
-    fails, asking to be put back, the day it does."""
+def _smear(b, mouse=False):
     data = MODE.listed()
     tool = next(t for t in data["tools"] if t["id"] == "builtin_brush.smear")
     b.reset("TOUCH")
     MODE.open(b)
     try:
-        try:
-            line = tool_tests.run_tool(b, MODE, tool, data)
-        except AssertionError as e:
-            if "did not change ['colors']" not in str(e):
-                raise
-            line = "Smear: EXPECTED FAIL (%s): %s" % (NOT_YET, str(e).split(": ", 1)[-1])
-        else:
-            raise AssertionError("Smear now changes the colors (%s): remove the expected fail"
-                                 % line)
+        if mouse:  # (After the set-up, which draws its strokes with the Pencil.)
+            b.pencil_path = lambda points, ms=600, settle=0.3, **kw: b.mouse_drag(
+                points[0], points[1], ms=ms, settle=settle)
+        return tool_tests.run_tool(b, SMEAR, tool, data)
     finally:
+        b.__dict__.pop("pencil_path", None)
         MODE.close(b)
+
+
+def test_tools_vertex_grease_pencil_builtin_brush_smear(b):
+    """Smear (builtin_brush.smear): a Pencil's drag along a stroke changes its colors."""
+    line = _smear(b)
     record = os.environ.get("SHARIT_TOOLS_OUT")
     if record:
         with open(record, "a") as f:
             f.write(line + "\n")
+
+
+def test_smear_changes_colors_with_a_mouse(b):
+    print("MOUSE", _smear(b, mouse=True))

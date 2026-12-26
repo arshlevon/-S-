@@ -23,8 +23,9 @@
  *    operator's own options as rows, its button Link or Append.
  * The answer goes back as the File Browser's does: the operator's `filepath`, `directory`,
  * `filename` and `files` set, then Blender's own #EVT_FILESELECT_EXEC (or #EVT_FILESELECT_CANCEL),
- * so the operator runs in Blender's code and context. A File Browser opened as an editor stays
- * Blender's.
+ * so the operator runs in Blender's code and context. A File Browser opened as an editor is, in
+ * Touch, iPadOS's own browser (-=S=- usd 12-22, `file_browser/sharit_files_system.mm`); elsewhere
+ * it stays Blender's.
  *
  * A file or folder picked outside the app's container is security-scoped: its access is taken
  * and kept for the session.
@@ -35,6 +36,8 @@
 #import <ImageIO/ImageIO.h>
 #import <PhotosUI/PhotosUI.h>
 #import <UIKit/UIKit.h>
+
+#import "SKMisc.h" /* -=S=- (sculpt, 12-24) SKScrollCue. */
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #include <algorithm>
@@ -71,6 +74,7 @@
 #include "RNA_access.hh"
 #include "RNA_prototypes.hh"
 
+#include "ED_sharit_file_browser.hh" /* -=S=- (usd, 12-22) */
 #include "ED_sharit_frame.hh"
 
 #include "GHOST_ISystem.hh"
@@ -166,6 +170,8 @@ void (^g_source_files)(void) = nil;
 bool g_photos_shown = false;
 /** How many pickers were presented (development: a replaced selector shows a new one). */
 int g_pickers_shown = 0;
+/** -=S=- (usd, 12-21, GitHub issue 47): whether the last picker shown took several files. */
+bool g_picker_multiple = false;
 /** The overwrite question while it is up: what its two buttons do (development: pressed by a
  * step as by a finger). */
 void (^g_overwrite_replace)(void) = nil;
@@ -530,7 +536,7 @@ UIViewController *window_open()
   window.backgroundColor = UIColor.clearColor;
   CGFloat level = UIWindowLevelAlert;
   for (UIWindow *w in scene.windows) {
-    if (!w.hidden) {
+    if (!w.hidden && w.userInteractionEnabled) { /* (Not Show Input's.) */
       level = MAX(level, w.windowLevel + 1.0);
     }
     if (w.isKeyWindow) {
@@ -647,6 +653,10 @@ void files_sheet_watch(bContext *C)
 - (void)documentPicker:(UIDocumentPickerViewController *)controller
     didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls
 {
+  /* -=S=- (usd, 12-21, GitHub issue 47): a tester's log says whether the pick ever arrived. */
+  blender::ed::sharit::trace("files: the picker answered %lu file(s), first \"%s\"",
+                             (unsigned long)urls.count,
+                             urls.firstObject.lastPathComponent.UTF8String ?: "");
   if (urls.count && self.onPick) {
     self.onPick(urls);
   }
@@ -656,6 +666,8 @@ void files_sheet_watch(bContext *C)
 }
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller
 {
+  /* -=S=- (usd, 12-21, GitHub issue 47) */
+  blender::ed::sharit::trace("files: the picker was cancelled");
   if (self.onCancel) {
     self.onCancel();
   }
@@ -718,6 +730,7 @@ void files_sheet_watch(bContext *C)
 - (void)viewDidLoad
 {
   [super viewDidLoad];
+  [SKScrollCue attachTo:self.tableView]; /* -=S=- (sculpt, 12-24) Rules 35, 35c. */
   [self.tableView registerClass:UITableViewCell.class forCellReuseIdentifier:@"name"];
   UISearchController *search = [[UISearchController alloc] initWithSearchResultsController:nil];
   search.searchResultsUpdater = self;
@@ -893,6 +906,35 @@ namespace {
  * one. */
 const double k_wait_delay = 0.6;
 
+/** -=S=- (usd, 12-21, GitHub issue 47): the file coordinator's errors, by the picked file's path
+ * (main thread). */
+NSMutableDictionary<NSString *, NSString *> *g_read_errors = [NSMutableDictionary dictionary];
+
+/** -=S=- (usd, 12-21, GitHub issue 47): the one sentence for the first picked file that can't be
+ * read after its read ("" when every one can): a file its place in Files could not bring here, or
+ * one the app may not open. A failed pick says why instead of ending with nothing. */
+std::string read_failure(const std::vector<std::string> &paths)
+{
+  for (const std::string &path : paths) {
+    NSString *p = [NSString stringWithUTF8String:path.c_str()];
+    if (p == nil || [NSFileManager.defaultManager isReadableFileAtPath:p]) {
+      continue;
+    }
+    NSString *why = g_read_errors[p];
+    std::string reason =
+        why.length ? why.UTF8String :
+        ![NSFileManager.defaultManager fileExistsAtPath:p] ?
+                     "it is not on this iPad, and its place in Files did not bring it here" :
+                     "the app is not allowed to open it";
+    while (!reason.empty() && (reason.back() == '.' || reason.back() == ' ')) {
+      reason.pop_back();
+    }
+    return std::string("\u201c") + (p.lastPathComponent.UTF8String ?: "") +
+           "\u201d could not be read: " + reason + ".";
+  }
+  return "";
+}
+
 /** `urls` read once each through a file coordinator, off the main thread (an iCloud or other
  * provider's file still in its cloud is downloaded by that); then `then` on the main thread with
  * the paths to read, or `cancelled`. A read not done after #k_wait_delay shows a native alert with
@@ -925,6 +967,7 @@ void coordinated_read(NSArray<NSURL *> *urls, void (^then)(NSArray<NSString *> *
   };
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
     NSMutableArray<NSString *> *found = [NSMutableArray array];
+    NSMutableDictionary<NSString *, NSString *> *errors = [NSMutableDictionary dictionary];
     for (NSUInteger i = 0; i < urls.count && !stop->load(); i++) {
       /* (Development: held as a download holds it.) */
       while (g_dev_hold.load() && !stop->load()) {
@@ -932,19 +975,26 @@ void coordinated_read(NSArray<NSURL *> *urls, void (^then)(NSArray<NSString *> *
       }
       NSURL *url = urls[i];
       __block NSString *path = nil;
+      NSError *error = nil;
       [coordinators[i] coordinateReadingItemAtURL:url
                                           options:NSFileCoordinatorReadingWithoutChanges
-                                            error:nil
+                                            error:&error
                                        byAccessor:^(NSURL *readable) {
                                          path = readable.path;
                                        }];
       [found addObject:path ?: url.path];
+      /* -=S=- (usd, 12-21, GitHub issue 47): why a file could not be brought here, for
+       * #read_failure. */
+      if (error != nil && url.path != nil) {
+        errors[url.path] = error.localizedDescription ?: @"";
+      }
     }
     dispatch_async(dispatch_get_main_queue(), ^{
       if (ended) {
         return;
       }
       ended = true;
+      [g_read_errors addEntriesFromDictionary:errors];
       if (shown != nil && g_window == shown) {
         window_close();
       }
@@ -1556,15 +1606,21 @@ static bool source_choice_show()
   [alert addAction:[UIAlertAction actionWithTitle:@"Photos"
                                             style:UIAlertActionStyleDefault
                                           handler:^(UIAlertAction *) {
-                                            if (g_source_photos) {
-                                              g_source_photos();
+                                            /* -=S=- (usd, 12-23, the testers' T4) Held here:
+                                             * the block's first step (#window_close) lets go of
+                                             * the global, which freed it while it ran, and then
+                                             * nothing was shown. */
+                                            void (^press)(void) = g_source_photos;
+                                            if (press) {
+                                              press();
                                             }
                                           }]];
   [alert addAction:[UIAlertAction actionWithTitle:@"Files"
                                             style:UIAlertActionStyleDefault
                                           handler:^(UIAlertAction *) {
-                                            if (g_source_files) {
-                                              g_source_files();
+                                            void (^press)(void) = g_source_files; /* (As Photos.) */
+                                            if (press) {
+                                              press();
                                             }
                                           }]];
   [alert addAction:[UIAlertAction actionWithTitle:@"Cancel"
@@ -1602,6 +1658,14 @@ void picked_urls(const wmOperator *op, NSArray<NSURL *> *urls)
         finish(C, false, {});
         return;
       }
+      /* -=S=- (usd, 12-21, GitHub issue 47): a file that could not be read says so. */
+      const std::string failure = read_failure(paths);
+      if (!failure.empty()) {
+        trace("files: %s", failure.c_str());
+        WM_global_report(RPT_ERROR, failure.c_str());
+        finish(C, false, {});
+        return;
+      }
       /* (The names checked against the operator's endings first, then a library's
        * contents or an importer's options: #answer_picked, as the bench's pick: does.) */
       answer_picked(C, paths);
@@ -1620,8 +1684,15 @@ void open_show()
   }
   NSArray<UTType *> *types = picker_types(kind);
   auto still_this = [op]() { return g_pending.active && g_pending.op == op; };
+  /* -=S=- (usd, 12-21, GitHub issue 47): Install from Disk asks for one file. Its operator takes
+   * a list (`files`), which made its picker the only common one in multiple selection: "1 item
+   * selected" and an Open button that, for a .zip in iCloud Drive, did nothing. One file picks at
+   * the tap, as everywhere else, and still fills the list. */
+  const bool multiple = kind == Kind::OpenFiles &&
+                        g_pending.idname != "EXTENSIONS_OT_package_install_files";
+  g_picker_multiple = multiple;
   g_pending.picker_shown = picker_show(
-      types, kind == Kind::OpenFiles, g_pending.folder,
+      types, multiple, g_pending.folder,
       ^(NSArray<NSURL *> *urls) {
         if (!still_this()) {
           return;
@@ -2015,16 +2086,25 @@ void library_sheet_show()
 
 /** An importer (its idname says so: `WM_OT_usd_import`, `IMPORT_SCENE_OT_fbx`) with options a
  * person sets: a property that isn't hidden and isn't the File Browser's own. */
+static bool import_options_in(PointerRNA *ptr);
+
 static bool import_sheet_wanted(const wmOperator *op)
 {
   if (op == nullptr || op->type == nullptr || !BLI_strcasestr(op->type->idname, "import")) {
     return false;
   }
+  return import_options_in(op->ptr);
+}
+
+/** -=S=- (usd, 12-22): #import_sheet_wanted's check on an operator's properties, so a type can be
+ * asked before any operator exists (#open_document_import_sheet). */
+static bool import_options_in(PointerRNA *ptr)
+{
   static const char *k_file_browser[] = {"filepath", "directory", "filename", "files",
                                          "check_existing", "display_type", "sort_method",
                                          "hide_props_region", "relative_path"};
   bool any = false;
-  RNA_STRUCT_BEGIN (op->ptr, prop) {
+  RNA_STRUCT_BEGIN (ptr, prop) {
     const char *id = RNA_property_identifier(prop);
     if (any || STREQ(id, "rna_type") || (RNA_property_flag(prop) & PROP_HIDDEN) ||
         StringRef(id).startswith("filter_"))
@@ -2685,6 +2765,43 @@ void library_show(bContext *C, const std::string &path)
 
 }  // namespace
 
+/* -=S=- (usd, 12-22): see `ED_sharit_frame.hh`. One file, one behaviour: a document iPadOS hands
+ * the app (the Files app's "open in", a drop, the drawer's system browser) whose importer has
+ * options goes the way the top row's Import goes (#one_import_begin): its Import sheet. */
+bool open_document_import_sheet(bContext *C, wmWindow *win, const char *path)
+{
+  if (C == nullptr || path == nullptr || !frame_active()) {
+    trace("files: open-document sheet: not Touch's frame");
+    return false;
+  }
+  const std::vector<std::string> paths = {path};
+  /* The window the document came to (the GHOST event's, live in the window manager now), through
+   * the door: its screen, no editor, as Blender's handlers give it; put back afterwards. */
+  const door::Where in_window = door::Where::given(win, nullptr, nullptr);
+  std::string detected;
+  {
+    door::Scope scope(C, in_window);
+    detected = import_detect(paths, import_menu_importers(C));
+  }
+  wmOperatorType *ot = detected.empty() ? nullptr : WM_operatortype_find(detected.c_str(), true);
+  if (ot == nullptr) {
+    trace("files: open-document sheet: no importer of the Import menu takes \"%s\"",
+          BLI_path_basename(path));
+    return false;
+  }
+  PointerRNA ptr = WM_operator_properties_create_ptr(ot);
+  const bool options = import_options_in(&ptr);
+  WM_operator_properties_free(&ptr);
+  if (!options) {
+    trace("files: open-document sheet: %s has no options", ot->idname);
+    return false;
+  }
+  trace("files: \"%s\" handed to the app: %s's Import sheet", BLI_path_basename(path), ot->idname);
+  door::Scope scope(C, in_window);
+  one_import_begin(C, paths);
+  return true;
+}
+
 /* -------------------------------------------------------------------- */
 /** \name Blender's side
  * \{ */
@@ -2977,6 +3094,33 @@ void path_label_shorten(char *path, const size_t path_maxncpy)
   BLI_strncpy(path, shown.c_str(), path_maxncpy);
 }
 
+/* -=S=- (usd, 12-22): the drawer's system file browser answers the bench's "browser:" steps
+ * (`file_browser/sharit_files_system.mm`, a library that links this one). */
+static std::string (*g_files_system_dev)(const std::string &) = nullptr;
+
+void files_system_dev_set(std::string (*fn)(const std::string &step))
+{
+  g_files_system_dev = fn;
+}
+
+/* The bench's "browser:off" / "browser:on": kept here, which is always there, so it works
+ * before any File Browser was drawn (the frame's own tests register a system view themselves). */
+static bool g_files_system_bench_off = false;
+
+bool files_system_bench_off()
+{
+  return g_files_system_bench_off;
+}
+
+static std::string files_system_dev(const std::string &step)
+{
+  if (step == "off" || step == "on") {
+    g_files_system_bench_off = step == "off";
+    return g_files_system_bench_off ? "system browser off for the session" : "system browser on";
+  }
+  return g_files_system_dev ? g_files_system_dev(step) : "no system browser FAIL";
+}
+
 void files_check_tick(bContext *C)
 {
   static double last = 0.0;
@@ -3004,7 +3148,11 @@ void files_check_tick(bContext *C)
   std::string answer;
   prune(C);
   const bool alive = g_pending.active && op_alive(C, g_pending.op);
-  if (step == "read") {
+  if (step.rfind("browser:", 0) == 0) {
+    /* -=S=- (usd, 12-22): the drawer's system file browser (`file_browser/sharit_files_system.mm`). */
+    answer = files_system_dev(step.substr(8));
+  }
+  else if (step == "read") {
     if (!alive) {
       answer = g_pending.active ? "a selector whose operator is gone FAIL" : "none";
     }
@@ -3031,6 +3179,12 @@ void files_check_tick(bContext *C)
         answer += g_window != nil ? "; system picker shown" : "; no system picker";
       }
       answer += " (picker " + std::to_string(g_pickers_shown) + ")";
+      /* -=S=- (usd, 12-21, GitHub issue 47) */
+      if (g_pending.kind != Kind::Save && g_window != nil && g_source_photos == nil &&
+          !g_photos_shown)
+      {
+        answer += g_picker_multiple ? "; several files at once" : "; one file at a time";
+      }
       if (g_pending.kind == Kind::Save) {
         answer += "; name '" + g_pending.name + "' extension '" + g_pending.extension + "' in '" +
                   g_pending.folder + "' (" + (folder_title(g_pending.folder).UTF8String ?: "") +
@@ -3177,6 +3331,36 @@ void files_check_tick(bContext *C)
     else {
       press();
       answer = step.substr(7);
+    }
+  }
+  /* -=S=- (usd, 12-23, the testers' T4) "alert:<button>": the button of the alert on the
+   * selector's window pressed as UIKit presses it (the alert goes, then the action's own handler
+   * runs, the action holding it), not the bench's copy of a block: the bench's touches don't
+   * reach UIKit's alert. */
+  else if (step.rfind("alert:", 0) == 0) {
+    NSString *title = ns(step.substr(6));
+    UIViewController *shown = g_window.rootViewController.presentedViewController;
+    UIAlertController *alert = [shown isKindOfClass:UIAlertController.class] ?
+                                   (UIAlertController *)shown :
+                                   nil;
+    UIAlertAction *hit = nil;
+    for (UIAlertAction *action in alert.actions) {
+      if ([action.title isEqualToString:title]) {
+        hit = action;
+      }
+    }
+    void (^handler)(UIAlertAction *) = hit ? [hit valueForKey:@"handler"] : nil;
+    if (!alive || alert == nil || hit == nil) {
+      answer = alert == nil ? "no alert FAIL" : "no such button FAIL";
+    }
+    else {
+      [alert.presentingViewController dismissViewControllerAnimated:NO
+                                                         completion:^{
+                                                           if (handler) {
+                                                             handler(hit);
+                                                           }
+                                                         }];
+      answer = "pressed";
     }
   }
   else if (step.rfind("photo:", 0) == 0) {

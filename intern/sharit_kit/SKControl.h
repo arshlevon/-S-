@@ -12,7 +12,8 @@
  *   red alert), inactive dimming, mixed value, search miss.
  * - **Long press**: the per-property context menu (Blender's right-click menu) via
  *   #contextMenuProvider; its title is the tooltip text, since there is no hover by finger.
- * - **Pointer**: trackpad and Pencil hover get Blender's tooltip (#tooltip) and a hover effect.
+ * - **Pointer**: a resting mouse or trackpad gets Blender's tooltip (#tooltip, `SKTooltip`); that
+ *   and the Pencil's hover get a hover effect.
  * - **Traits**: re-layout when density, pinch scale, Dynamic Type, Bold Text or contrast change
  *   (#sk_traitsDidChange).
  * - **Events** (UIControl): `ValueChanged` while a value changes (also during a drag),
@@ -30,6 +31,16 @@
 #import "SKTheme.h"
 
 NS_ASSUME_NONNULL_BEGIN
+
+/** -=S=- (usd, 12-24, A47) A pointer's effect over a control (#SKControl.sk_pointerEffect). */
+typedef NS_ENUM(NSInteger, SKPointerEffect) {
+  SKPointerEffectNone = 0,
+  SKPointerEffectHighlight = 1,
+  SKPointerEffectLift = 2,
+  SKPointerEffectHover = 3,
+  /** The text cursor: a tap starts typing. */
+  SKPointerEffectBeam = 4,
+};
 
 /** Sent when an edit or drag was cancelled and the value restored. */
 static const UIControlEvents SKControlEventEditingCancelled = (UIControlEvents)(1 << 24);
@@ -75,6 +86,36 @@ typedef UIMenu *_Nullable (^SKContextMenuProvider)(__kindof SKControl *control);
  * intrinsic width, 0 when it has none. */
 - (CGFloat)sk_fittingWidth;
 
+/** -=S=- (usd, 12-24, A47) What a pointer (a mouse's, a trackpad's) does over the control, by
+ * Apple's "Pointing devices": Highlight for controls grouped in a glass bar, Lift for a glass
+ * control standing alone or a small filled one, Hover (a tint, no growing) for large ones. None
+ * where the pointer works on a surface (a slider's track, a curve) and over what does nothing.
+ * Here: Highlight up to 48 pt, else Hover; the controls say their own. */
+- (SKPointerEffect)sk_pointerEffect;
+/** What the effect takes at `point`: the control itself, or one part of it (a segment). */
+- (UIView *)sk_pointerPartAt:(CGPoint)point;
+/** The drawn shape's rect in the part, and its corner radius: the bounds, a field's radius. */
+- (CGRect)sk_pointerRectOf:(UIView *)part;
+- (CGFloat)sk_pointerCornerRadiusOf:(UIView *)part;
+/** Whether the control sits in a glass group (a bar, a section), not on its own. */
+- (BOOL)sk_inGlassGroup;
+
+@end
+
+/** The style for `effect` on `view`, whose drawn shape is `rect` with `radius`. Nil for None, and
+ * for a view in no window (UIKit raises on a preview of one). */
+FOUNDATION_EXTERN UIPointerStyle *_Nullable SKPointerStyleFor(UIView *view,
+                                                              SKPointerEffect effect,
+                                                              CGRect rect,
+                                                              CGFloat radius);
+/** `effect` for a view of ours that is no SKControl. `radius` < 0: half its shorter side. */
+FOUNDATION_EXTERN void SKAddPointerEffect(UIView *view, SKPointerEffect effect, CGFloat radius);
+
+/** -=S=- (interface, 12-23) A UIButton for UIKit's own pointer effect
+ * (`pointerInteractionEnabled`): no effect while the button is in no window, where UIKit's raises
+ * (UITargetedPreview.m:47) and ends the app. Turning the property off then is not enough: UIKit
+ * keeps the interaction. */
+@interface SKPointerButton : UIButton
 @end
 
 NS_ASSUME_NONNULL_END

@@ -27,6 +27,7 @@ STEPS = "import _sharit_frame\nn, i = _sharit_frame.undo_steps()\nresult = n[:i 
 LAST_OP = ("_o = bpy.context.window_manager.operators[-1]\n"
            "result = [_o.bl_idname, len(_o.properties.path)]")
 WIDTH = "result = round(%s.nodes['Group Output'].width, 1)" % walk.GROUP
+SWITCH = "import bpy\nbpy.context.preferences.inputs.use_pencil_mode_switch = %r"
 SELECTED = "result = sorted(n.name for n in %s.nodes if n.select)" % walk.GROUP
 # Every node selected, as one undo step: a tap on empty canvas then has something to deselect.
 SETUP = TREE + "\nfor _n in _g.nodes:\n    _n.select = True\n"
@@ -70,6 +71,20 @@ def _lasso_stroke(b):
     f = walk._item(b, "Node Group Input")["frame"]
     x0, y0, x1, y1 = f[0] - 24.0, f[1] - 24.0, f[0] + f[2] + 24.0, f[1] + f[3] + 140.0
     return [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0 + 6.0)]
+
+
+def _tap_then_stroke(b, gap):
+    """A finger's tap on empty canvas, and the Pencil's Cut Links stroke landing `gap` ms after the
+    finger did: one touch script, so the gap is the same on every Mac."""
+    x, y = _empty(b)
+    points = _cut_stroke(b)
+    p0, p1 = points[0], points[-1]
+    samples = [(0, 1, "b", x, y), (70, 1, "e", x, y), (gap, 9, "b", p0[0], p0[1], 0.6)]
+    for i in range(1, 26):
+        samples.append((gap + 16 * i, 9, "m", p0[0] + (p1[0] - p0[0]) * i / 25.0,
+                        p0[1] + (p1[1] - p0[1]) * i / 25.0, 0.6))
+    samples.append((gap + 460, 9, "e", p1[0], p1[1], 0.0))
+    b.touch(samples)
 
 
 def test_each_act_on_the_node_canvas_is_one_undo_step(b):
@@ -124,17 +139,23 @@ def test_each_act_on_the_node_canvas_is_one_undo_step(b):
 
 
 def test_acts_given_at_once_act_in_their_order(b):
-    """Cut Links chosen; a tap on empty canvas and at once a stroke across the link: the tap's
-    "Select" step comes before the stroke's "Cut Links". Then Select chosen; a drag on Group
-    Output's right edge and at once a tap on empty canvas: "Resize Node" then "Select". (A long
-    press on a node opens its menu, so a drag right after it closes the menu, as on iOS: no order
-    to keep there.)"""
+    """Touch mode, "Switch to Pencil Mode When Apple Pencil Draws" off (else rule 49 takes the tap
+    back, the test below), Cut Links chosen; a tap on empty canvas and at once a stroke across the
+    link: the tap's "Select" step comes before the stroke's "Cut Links". Then Select chosen; a
+    drag on Group Output's right edge and at once a tap on empty canvas: "Resize Node" then
+    "Select". (A long press on a node opens its menu, so a drag right after it closes the menu, as
+    on iOS: no order to keep there.)"""
     walk._open(b, SETUP)
     _tool(b, "Cut Links")
-    before = _steps(b)
-    b.tap(_empty(b), settle=0.0)
-    b.pencil_path(_cut_stroke(b), ms=400)
-    made = _new_steps(b, before)
+    b.work_with("FINGERS")
+    b.py(SWITCH % False)
+    try:
+        before = _steps(b)
+        _tap_then_stroke(b, 150)
+        made = _new_steps(b, before)
+    finally:
+        b.py(SWITCH % True)
+        b.work_with(b.WORK_WITH)
     assert made == ["Select", "Cut Links"], made
 
     _tool(b, "Select")
@@ -145,3 +166,22 @@ def test_acts_given_at_once_act_in_their_order(b):
     b.tap(_empty(b), settle=0.0)
     made = _new_steps(b, before)
     assert made == ["Resize Node", "Select"], made
+
+
+def test_a_tap_just_before_the_pencil_is_the_hands(b):
+    """UX rule 49 (`GHOST_HandIOS.h`): in Pencil mode a finger's tap that landed within half a
+    second before the Pencil is the hand's, and is taken back: only the stroke's step stays. One
+    that landed well before is the person's own and stays."""
+    walk._open(b, SETUP)
+    _tool(b, "Cut Links")
+    b.work_with("PENCIL")
+    before = _steps(b)
+    _tap_then_stroke(b, 150)
+    made = _new_steps(b, before)
+    assert made == ["Cut Links"], made
+
+    b.py("import bpy\nbpy.ops.ed.undo()")
+    before = _steps(b)
+    _tap_then_stroke(b, 900)
+    made = _new_steps(b, before)
+    assert made == ["Select", "Cut Links"], made

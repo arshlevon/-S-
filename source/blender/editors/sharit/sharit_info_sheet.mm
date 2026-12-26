@@ -16,6 +16,8 @@
 
 #import <UIKit/UIKit.h>
 
+#import "SKMisc.h" /* -=S=- (sculpt, 12-24) SKScrollCue. */
+
 #include "WM_sharit.hh"
 
 #include <functional>
@@ -128,10 +130,11 @@ using blender::ed::sharit::InfoSheetLink;
 - (void)viewDidLoad
 {
   [super viewDidLoad];
+  [SKScrollCue attachTo:self.tableView]; /* -=S=- (sculpt, 12-24) Rules 35, 35c. */
   self.navigationItem.largeTitleDisplayMode = _marked ? UINavigationItemLargeTitleDisplayModeNever :
                                                         UINavigationItemLargeTitleDisplayModeAlways;
   if (_marked) {
-    /* -=S=-: the title is the S mark in its orange (as the welcome sheet's); VoiceOver "S", a
+    /* -=S=-: the title is the S mark in its red (as the welcome sheet's); VoiceOver "S", a
      * heading. */
     blender::WM_sharit_kit_icons();
     UIImageView *mark = [[UIImageView alloc] initWithImage:[SKIcons icon:@"SHARIT_MARK"
@@ -200,6 +203,7 @@ using blender::ed::sharit::InfoSheetLink;
                                                    reuseIdentifier:nil];
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
     UITextView *text = [[UITextView alloc] init];
+    [SKScrollCue attachTo:text]; /* -=S=- (sculpt, 12-24) Rules 35, 35c. */
     text.editable = NO;
     text.scrollEnabled = NO;
     text.backgroundColor = UIColor.clearColor;
@@ -288,7 +292,7 @@ bool info_sheet_show(const std::string &title,
    * level). */
   CGFloat level = UIWindowLevelAlert;
   for (UIWindow *w in scene.windows) {
-    if (!w.hidden) {
+    if (!w.hidden && w.userInteractionEnabled) { /* (Not Show Input's.) */
       level = MAX(level, w.windowLevel + 1.0);
     }
   }
@@ -351,7 +355,9 @@ std::string info_sheet_dev_state()
   }
   int above = 0;
   for (UIWindow *w in g_window.windowScene.windows) {
-    if (w != g_window && !w.hidden && w.windowLevel > g_window.windowLevel) {
+    if (w != g_window && !w.hidden && w.userInteractionEnabled &&
+        w.windowLevel > g_window.windowLevel)
+    {
       above++;
     }
   }

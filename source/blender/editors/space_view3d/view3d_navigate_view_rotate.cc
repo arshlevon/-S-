@@ -404,16 +404,38 @@ wmOperatorStatus view3d_touch_navigate(bContext *C, const wmEvent *event)
     return OPERATOR_FINISHED;
   }
 
-  if (rv3d->persp == RV3D_CAMOB) {
+  /* -=S=- (sculpt, 12-24, A69) With Lock Camera to View on, an orbit through the camera turns the
+   * camera itself, as Blender's does (#ViewOpsData::init_navigation): the view is read from it,
+   * turned below, and given back to it. Evaluated first, as several moves can come in a frame.
+   * (12-25, A72) And a pan moves it, as Blender's does (#viewmove_apply). */
+  View3D *v3d = CTX_wm_view3d(C);
+  const bool pans = (event->flag & WM_EVENT_MULTITOUCH_TWO_FINGERS) || gizmo_only;
+  const bool moves_camera = ED_view3d_camera_lock_check(v3d, rv3d);
+  if (moves_camera) {
+    if (!pans && (RV3D_LOCK_FLAGS(rv3d) & RV3D_LOCK_ROTATION)) {
+      return OPERATOR_FINISHED;
+    }
+    ED_view3d_camera_lock_init(CTX_data_ensure_evaluated_depsgraph(C), v3d, rv3d);
+  }
+  auto give_to_camera = [&]() {
+    if (moves_camera) {
+      ED_view3d_camera_lock_sync(CTX_data_ensure_evaluated_depsgraph(C), v3d, rv3d);
+      ED_view3d_camera_lock_autokey(v3d, rv3d, C, !pans, true);
+      ED_view3d_ios_navigation_moved_camera(region);
+    }
+  };
+
+  if (rv3d->persp == RV3D_CAMOB && !moves_camera) {
     rv3d->persp = RV3D_PERSP;
   }
 
-  if ((event->flag & WM_EVENT_MULTITOUCH_TWO_FINGERS) || gizmo_only) {
+  if (pans) {
     float view_location[3], dvec[3];
     negate_v3_v3(view_location, rv3d->ofs);
     const float zfac = ED_view3d_calc_zfac(rv3d, view_location);
     ED_view3d_win_to_delta(region, delta, zfac, dvec, true);
     add_v3_v3(rv3d->ofs, dvec);
+    give_to_camera();
   }
   else {
     if (RV3D_LOCK_FLAGS(rv3d) & RV3D_LOCK_ROTATION) {
@@ -436,6 +458,7 @@ wmOperatorStatus view3d_touch_navigate(bContext *C, const wmEvent *event)
         normalize_qt(rv3d->viewquat);
         rv3d->view = RV3D_VIEW_USER;
       }
+      give_to_camera();
       ED_region_tag_redraw(region);
       return OPERATOR_FINISHED;
     }
@@ -450,6 +473,7 @@ wmOperatorStatus view3d_touch_navigate(bContext *C, const wmEvent *event)
     normalize_qt(rotation);
     invert_qt_qt_normalized(rv3d->viewquat, rotation);
     rv3d->view = RV3D_VIEW_USER;
+    give_to_camera();
   }
 
   ED_region_tag_redraw(region);
@@ -460,8 +484,10 @@ wmOperatorStatus view3d_touch_navigate(bContext *C, const wmEvent *event)
 static wmOperatorStatus viewrotate_invoke(bContext *C, wmOperator *op, const wmEvent *event)
 {
 #ifdef WITH_APPLE_CROSSPLATFORM
+  /* -=S=- (sculpt, 12-24, M5): a trackpad's scroll and rotation orbit as on a computer, below. */
+  const bool trackpad = (event->flag & WM_EVENT_TRACKPAD) != 0;
   /* Touch navigation: one finger orbits, two fingers pan. */
-  if (event->type == MOUSEPAN) {
+  if (event->type == MOUSEPAN && !trackpad) {
     return view3d_touch_navigate(C, event);
   }
   /* Only scroll view with multiple fingers on iOS.
@@ -469,7 +495,7 @@ static wmOperatorStatus viewrotate_invoke(bContext *C, wmOperator *op, const wmE
    * (it was turned away here with every other, so the ball did nothing on the iPad). */
   /* -=S=- (12-16, decision 48): and from Blender's middle button, which the Pencil's squeeze
    * with Shift holds (or a mouse's): it orbits, as everywhere. */
-  if (!(event->flag & WM_EVENT_MULTITOUCH_TWO_FINGERS) &&
+  if (!(event->flag & WM_EVENT_MULTITOUCH_TWO_FINGERS) && !trackpad &&
       !ED_view3d_navigate_gizmo_is_modal(CTX_wm_region(C)) && event->type != MIDDLEMOUSE)
   {
     return OPERATOR_FINISHED;

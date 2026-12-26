@@ -28,6 +28,8 @@
 
 #import <UIKit/UIKit.h>
 
+#import "SKMisc.h" /* -=S=- (sculpt, 12-24) SKScrollCue. */
+
 #include <algorithm>
 #include <functional>
 #include <string>
@@ -389,7 +391,8 @@ static const CGSize k_thumb_size = {64.0, 48.0};
 - (void)viewDidLoad
 {
   [super viewDidLoad];
-  /* -=S=-: the title is the S mark in its orange; VoiceOver says "S", as a heading. The title
+  [SKScrollCue attachTo:self.tableView]; /* -=S=- (sculpt, 12-24) Rules 35, 35c. */
+  /* -=S=-: the title is the S mark in its red; VoiceOver says "S", as a heading. The title
    * text stays "S" for whatever names the sheet (never drawn: the mark stands in its place). */
   self.navigationItem.title = @"S";
   self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
@@ -422,12 +425,13 @@ static const CGSize k_thumb_size = {64.0, 48.0};
   primary.imagePadding = 6.0;
   primary.buttonSize = UIButtonConfigurationSizeLarge;
   primary.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
-  UIButton *new_file = [UIButton
+  UIButton *new_file = [SKPointerButton
       buttonWithConfiguration:primary
                 primaryAction:[UIAction actionWithHandler:^(UIAction *) {
                   blender::ed::sharit::choose_new("");
                 }]];
   new_file.accessibilityIdentifier = @"welcome.new";
+  new_file.pointerInteractionEnabled = YES; /* -=S=- (usd, 12-24, A47) */
 
   UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[ new_file ]];
   row.axis = UILayoutConstraintAxisHorizontal;
@@ -439,7 +443,8 @@ static const CGSize k_thumb_size = {64.0, 48.0};
     secondary.title = @"Choose a Template";
     secondary.buttonSize = UIButtonConfigurationSizeLarge;
     secondary.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
-    UIButton *templates = [UIButton buttonWithConfiguration:secondary primaryAction:nil];
+    UIButton *templates = [SKPointerButton buttonWithConfiguration:secondary primaryAction:nil];
+    templates.pointerInteractionEnabled = YES; /* -=S=- (usd, 12-24, A47) */
     NSMutableArray<UIMenuElement *> *items = [NSMutableArray array];
     std::vector<std::string> ids = {""};
     ids.insert(ids.end(), _content.templates.begin(), _content.templates.end());
@@ -786,7 +791,7 @@ static void present_now()
    * level); an operator's question asked later comes up above this one in turn. */
   CGFloat level = UIWindowLevelAlert;
   for (UIWindow *w in scene.windows) {
-    if (!w.hidden) {
+    if (!w.hidden && w.userInteractionEnabled) { /* (Not Show Input's.) */
       level = MAX(level, w.windowLevel + 1.0);
     }
   }
@@ -900,7 +905,9 @@ std::string welcome_dev_step(bContext *C, const std::string &what)
     if (g_window != nil) {
       int above = 0;
       for (UIWindow *w in g_window.windowScene.windows) {
-        if (w != g_window && !w.hidden && w.windowLevel > g_window.windowLevel) {
+        if (w != g_window && !w.hidden && w.userInteractionEnabled &&
+        w.windowLevel > g_window.windowLevel)
+    {
           above++;
         }
       }

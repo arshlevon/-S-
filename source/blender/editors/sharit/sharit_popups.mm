@@ -70,6 +70,7 @@
 
 #include "ED_screen.hh"
 #include "UI_interface_icons.hh"
+#include "ED_sharit_file_browser.hh" /* -=S=- (interface, 12-24, rule 41) */
 #include "ED_sharit_frame.hh"
 #include "ED_sharit_popups.hh"
 
@@ -85,7 +86,9 @@
 #include "sharit_layout_reader.hh"
 #include "sharit_panel_bind.hh"
 #include "sharit_popups_private.hh"
+#include "wm_event_system.hh"
 
+#import "SKButton.h"
 #import "SKItems.h"
 #import "SKMenus.h"
 #import "SKNumberField.h"
@@ -93,6 +96,8 @@
 #import "SKPanel.h"
 #import "SKPieMenu.h"
 #import "SKPopover.h"
+#import "SKSwitch.h"
+#import "SKTheme.h"
 #import "sharit_asset_shelf.hh"
 
 #if !__has_feature(objc_arc)
@@ -300,9 +305,29 @@ struct NativePopup {
    * at the end of that same pass. Before this is seen the popup must not be closed (Blender
    * would free it and then run the function on what was freed). */
   bool pass_seen = false;
+  /** -=S=- (interface, 12-25, A92; the user: "The mouse and keyboard controls need to feel
+   * identical") Begun by a key or the mouse (#popups_begun_by_pointer): the native menu stands at
+   * the pointer, its keys are Blender's own handler's (letters, arrows, Return, typing to search),
+   * and #menu_tick keeps the row lit in it and Blender's active button the same one. */
+  bool by_pointer = false;
+  /** Of those, by a key: its letters are underlined. */
+  bool by_key = false;
+  /** Return waits for the lit row to show (#popup_event_held). */
+  bool light_first = false;
+  /** The row (its button's index, -1 none) lit natively and Blender's active one, when last looked
+   * at; `sync_pending`: a light on its way to Blender. */
+  int lit_native = -1, lit_blender = -1;
+  bool sync_pending = false;
+  /** A question at the pointer (#supported_confirm): Return is its default button's. */
+  bool confirm = false;
 };
 
 std::vector<NativePopup> g_native;
+/** The rows made now show the letters that pick them: their menu was opened by a key. */
+bool g_letters_shown = false;
+/** When a menu begun by the pointer was last open: what its pick opens is begun so too. */
+double g_by_pointer_time = -10.0;
+bool g_by_pointer_was_key = false;
 /** Set while a native menu's item opens Blender's own submenu (the next popup is its child). */
 RegionRef g_opening_child_of;
 std::string g_opening_title;
@@ -475,14 +500,17 @@ static bool text_only(const ui::Block &block)
   return true;
 }
 
-void picked_question(RegionRef region, size_t index);
+/** `boxes`: what the question's check boxes are set to first, in their order (none: left). */
+void picked_question(RegionRef region, size_t index, std::vector<bool> boxes = {});
 void picked_confirm(RegionRef region);
 void cancelled(RegionRef region);
 
 /** A question Blender draws as a dialog ("Save changes before closing?"): a popup that stays
- * open, of text and one to three push buttons and nothing else (a check box, a field: Blender's
- * own dialog). Asked as a native alert with Blender's button names; the button picked is
- * Blender's own, run by Blender's handler. */
+ * open, of text and one to three push buttons and nothing else (a field: Blender's own dialog).
+ * Asked as a native alert with Blender's button names; the button picked is Blender's own, run by
+ * Blender's handler. -=S=- (interface, 12-25) Its check boxes too ("Save 2 modified image(s)",
+ * "Save modified asset catalogs"): #present_question names one box's answers on the alert's
+ * buttons, and more than one is a sheet with a switch for each (#present_question_sheet). */
 bool supported_question(const ui::Block &block)
 {
   if ((block.flag & (ui::BLOCK_PIE_MENU | ui::BLOCK_POPOVER | ui::BLOCK_SEARCH_MENU |
@@ -499,9 +527,16 @@ bool supported_question(const ui::Block &block)
       case ui::ButtonType::Label:
         text = text || !but->str.empty();
         break;
+      case ui::ButtonType::Checkbox:
+        /* (A setting's box, `rnaprop`: a settings dialog's, not a question's.) */
+        if (but->str.empty() || but->rnaprop != nullptr) {
+          return false;
+        }
+        break;
       case ui::ButtonType::Sepr:
       case ui::ButtonType::SeprLine:
       case ui::ButtonType::SeprSpacer:
+      case ui::ButtonType::Roundbox: /* (interface, 12-25: a box, only a frame.) */
       case ui::ButtonType::Image:
         break;
       case ui::ButtonType::But:
@@ -517,6 +552,36 @@ bool supported_question(const ui::Block &block)
   return text && buttons >= 1 && buttons <= 3;
 }
 
+/** -=S=- (interface, 12-25, A92) One of Blender's small questions at the pointer ("Delete selected
+ * objects?", `WM_operator_confirm_ex` with no message): its text and its two buttons. */
+static bool supported_confirm(const ui::Block &block)
+{
+  if (block.name != "wm_block_dialog_create" || (block.flag & ui::BLOCK_MOVEMOUSE_QUIT) == 0) {
+    return false;
+  }
+  int buttons = 0;
+  for (const std::unique_ptr<ui::Button> &but : block.buttons_ptrs) {
+    switch (but->type) {
+      case ui::ButtonType::Label:
+      case ui::ButtonType::Sepr:
+      case ui::ButtonType::SeprLine:
+      case ui::ButtonType::SeprSpacer:
+      case ui::ButtonType::Roundbox:
+      case ui::ButtonType::Image:
+        break;
+      case ui::ButtonType::But:
+        if (but->str.empty() || but->rnaprop != nullptr) {
+          return false;
+        }
+        buttons++;
+        break;
+      default:
+        return false;
+    }
+  }
+  return buttons == 2;
+}
+
 /** Blender names no button's role; its own words are taken for it. */
 bool button_named(const ui::Button &but, std::initializer_list<const char *> names)
 {
@@ -528,11 +593,161 @@ bool button_named(const ui::Button &but, std::initializer_list<const char *> nam
   return false;
 }
 
+/** -=S=- (interface, 12-25) What a question's one check box saves, as its Save button names it
+ * ("Save File and Images"); empty for a box not known here (a sheet with a switch then). */
+static std::string box_save_title(const ui::Block &block, const ui::Button &box)
+{
+  if (box.str == "Save modified asset catalogs") { /* (Blender doesn't translate it.) */
+    return IFACE_("Save File and Catalogs");
+  }
+  if (ELEM(block.name, "file_close_popup", "save_modified_images_popup")) {
+    return IFACE_("Save File and Images");
+  }
+  return "";
+}
+
+/** The settings sheet's dialog now (its hidden region), if any. */
+extern RegionRef g_settings_region;
+
+/** -=S=- (interface, 12-25) A question with more than one check box ("Save changes before
+ * closing?" with painted images and asset catalogs not saved): a sheet with its text, a switch for
+ * each box, set as Blender has it, and the buttons: Save and Cancel in the bar, any other ("Don't
+ * Save") under the switches. Nothing is set in Blender before a button is pressed. */
+static bool present_question_sheet(const ui::Block &block, RegionRef region)
+{
+  struct Box {
+    std::string text;
+    bool on;
+  };
+  struct Other {
+    std::string text;
+    size_t index;
+    bool destructive;
+  };
+  std::string title, message, confirm;
+  size_t confirm_index = 0;
+  std::vector<Box> boxes;
+  std::vector<Other> others;
+  bool confirm_default = false;
+  for (size_t i = 0; i < size_t(block.buttons_ptrs.size()); i++) {
+    ui::Button &but = *block.buttons_ptrs[int64_t(i)];
+    if (but.type == ui::ButtonType::Label && !but.str.empty()) {
+      std::string &to = title.empty() ? title : message;
+      to += (to.empty() ? "" : "\n") + but.str;
+    }
+    else if (but.type == ui::ButtonType::Checkbox) {
+      boxes.push_back({but.str, ui::button_value_get(&but) != 0.0});
+    }
+    else if (but.type == ui::ButtonType::But && !button_named(but, {"Cancel"})) {
+      const bool is_default = (but.flag & ui::BUT_ACTIVE_DEFAULT) != 0;
+      const bool destructive = button_named(but, {"Don't Save", "Discard", "Discard Changes"});
+      if (!destructive && (confirm.empty() || (is_default && !confirm_default))) {
+        if (!confirm.empty()) {
+          others.push_back({confirm, confirm_index, false});
+        }
+        confirm = but.str;
+        confirm_index = i;
+        confirm_default = is_default;
+      }
+      else {
+        others.push_back({but.str, i, destructive});
+      }
+    }
+  }
+  if (confirm.empty()) {
+    return false;
+  }
+  g_settings_region = region;
+  trace("popup: a question with %d check boxes, native sheet (\"%s\")", int(boxes.size()),
+        title.c_str());
+  dispatch_async(dispatch_get_main_queue(), ^{
+    NSMutableArray<SKSwitch *> *switches = [NSMutableArray array];
+    for (const Box &box : boxes) {
+      SKSwitch *one = [SKSwitch switchWithLabel:[NSString stringWithUTF8String:box.text.c_str()]
+                                          style:SKCheckStyleSwitch];
+      one.value = box.on;
+      [switches addObject:one];
+    }
+    const auto states = [switches]() {
+      std::vector<bool> on;
+      for (SKSwitch *one in switches) {
+        on.push_back(one.value);
+      }
+      return on;
+    };
+    const auto rows = [=](const float width) {
+      UIStackView *stack = [[UIStackView alloc] init];
+      stack.axis = UILayoutConstraintAxisVertical;
+      stack.spacing = 8.0;
+      stack.layoutMarginsRelativeArrangement = YES;
+      stack.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(16.0, 20.0, 16.0, 20.0);
+      if (!message.empty()) {
+        UILabel *text = [[UILabel alloc] init];
+        text.text = [NSString stringWithUTF8String:message.c_str()];
+        text.font = [SKTheme bodyFontForTraits:UITraitCollection.currentTraitCollection];
+        text.textColor = SKTheme.labelSecondary;
+        text.numberOfLines = 0;
+        [stack addArrangedSubview:text];
+      }
+      for (SKSwitch *one in switches) {
+        [one removeFromSuperview];
+        [one.heightAnchor constraintGreaterThanOrEqualToConstant:44.0].active = YES;
+        [stack addArrangedSubview:one];
+      }
+      for (const Other &other : others) {
+        SKButton *button = [SKButton
+            buttonWithTitle:[NSString stringWithUTF8String:other.text.c_str()]
+                       icon:nil
+                      style:SKButtonStyleField];
+        button.destructive = other.destructive;
+        [button.heightAnchor constraintGreaterThanOrEqualToConstant:44.0].active = YES;
+        const size_t index = other.index;
+        [button addAction:[UIAction actionWithHandler:^(UIAction * /*action*/) {
+          /* (The sheet goes first, without its Cancel; then Blender's button.) */
+          settings_sheet_close();
+          picked_question(region, index);
+        }]
+            forControlEvents:UIControlEventPrimaryActionTriggered];
+        [stack addArrangedSubview:button];
+      }
+      const CGSize fit = [stack systemLayoutSizeFittingSize:CGSizeMake(width, 0.0)
+                              withHorizontalFittingPriority:UILayoutPriorityRequired
+                                    verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
+      stack.frame = CGRectMake(0.0, 0.0, width, fit.height);
+      void *retained = (__bridge_retained void *)stack;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        settings_sheet_set_rows(retained, width);
+      });
+    };
+    const bool shown = settings_sheet_show(
+        title, confirm, "question [" + message + "]", rows,
+        [=]() { picked_question(region, confirm_index, states()); },
+        [region]() { cancelled(region); });
+    if (!shown) {
+      cancelled(region);
+    }
+  });
+  return true;
+}
+
 /** Asks the question natively; false when it can't be (it stays Blender's dialog). */
 bool present_question(bContext *C, const ui::Block &block, RegionRef region)
 {
+  const ui::Button *box = nullptr;
+  int boxes = 0;
+  for (const std::unique_ptr<ui::Button> &but : block.buttons_ptrs) {
+    if (but->type == ui::ButtonType::Checkbox) {
+      box = but.get();
+      boxes++;
+    }
+  }
+  const std::string with_box = boxes == 1 ? box_save_title(block, *box) : "";
+  if (boxes > 0 && with_box.empty()) {
+    return present_question_sheet(block, region);
+  }
   std::string title, message;
   std::vector<AlertButton> buttons;
+  int file_only = -1, file_and = -1;
   for (size_t i = 0; i < size_t(block.buttons_ptrs.size()); i++) {
     const ui::Button &but = *block.buttons_ptrs[int64_t(i)];
     if (but.type == ui::ButtonType::Label && !but.str.empty()) {
@@ -551,12 +766,31 @@ bool present_question(bContext *C, const ui::Block &block, RegionRef region)
       button.destructive = button_named(
           but, {"Don't Save", "Discard", "Discard Changes", "Delete", "Remove", "Erase", "Revert"});
       button.is_default = (but.flag & ui::BUT_ACTIVE_DEFAULT) != 0;
+      if (box != nullptr && !button.cancel && !button.destructive) {
+        /* One check box: no control in an alert, so each answer is a button that says what it
+         * saves. The one that keeps all the work is the default, whatever the box was. */
+        file_and = int(i);
+        button.title = with_box;
+        button.is_default = true;
+        buttons.push_back(button);
+        file_only = int(i) + int(block.buttons_ptrs.size());
+        button.title = IFACE_("Save File Only");
+        button.id = file_only;
+        button.is_default = false;
+      }
       buttons.push_back(button);
     }
   }
-  return alert_native(C, title, message, buttons, [region](bContext * /*C*/, const int id) {
+  const int count = int(block.buttons_ptrs.size());
+  return alert_native(C, title, message, buttons, [=](bContext * /*C*/, const int id) {
     if (id < 0) {
       cancelled(region);
+    }
+    else if (id == file_only) {
+      picked_question(region, size_t(id - count), {false});
+    }
+    else if (id == file_and) {
+      picked_question(region, size_t(id), {true});
     }
     else {
       picked_question(region, size_t(id));
@@ -786,14 +1020,26 @@ void present_search(const ui::Block &block, RegionRef region, const CGRect ancho
   g_search_pictures.clear();
   g_search_asked.clear();
   const int grid = g_search_grid;
+  const NativePopup *own = find(region);
+  const bool at_pointer = own && own->by_pointer && CGRectIsNull(anchor);
+  const WinRef win = own ? own->win : WinRef();
+  const int xy_x = own ? own->xy[0] : 0, xy_y = own ? own->xy[1] : 0;
   trace("popup: a search, native %s (\"%s\")", grid ? "grid" : "list", title.c_str());
   dispatch_async(dispatch_get_main_queue(), ^{
     /* (The anchor, a value copied into the block: the native control that opened the search.) */
-    const double from[4] = {anchor.origin.x, anchor.origin.y, anchor.size.width,
-                            anchor.size.height};
+    double from[4] = {anchor.origin.x, anchor.origin.y, anchor.size.width, anchor.size.height};
+    UIWindow *blender = blender_window();
+    if (at_pointer && blender != nil && win != nullptr) {
+      /* -=S=- (interface, 12-25, A92) Begun by a key: its field at the pointer (a point). */
+      const CGFloat s = CGFloat(WM_window_native_pixel_x(win)) /
+                        MAX(blender.bounds.size.width, 1.0);
+      from[0] = CGFloat(xy_x) / s;
+      from[1] = CGFloat(WM_window_native_pixel_y(win) - xy_y) / s;
+      from[2] = from[3] = 0.0;
+    }
     const bool shown = search_list_show(
         title,
-        CGRectIsNull(anchor) ? nullptr : from,
+        CGRectIsNull(anchor) && !at_pointer ? nullptr : from,
         [region](const int index) {
           /* The row made active in Blender's box, then Return to Blender's text entry: its own
            * apply, as a click on the row. */
@@ -834,6 +1080,74 @@ void present_search(const ui::Block &block, RegionRef region, const CGRect ancho
   });
 }
 
+/** -=S=- (interface, 12-25) A setting in a group of the operator's own (Batch Rename's list of
+ * actions, `actions[0].type`): its path from the operator's properties, with the group's own part
+ * in `r_group` (`actions[0]`); none when the group isn't one of the operator's. */
+static std::optional<std::string> nested_setting_path(const PointerRNA &op_ptr,
+                                                      const PointerRNA &group,
+                                                      PropertyRNA *prop,
+                                                      std::string *r_group)
+{
+  if (op_ptr.data == nullptr || group.data == nullptr ||
+      !RNA_struct_is_a(group.type, RNA_PropertyGroup))
+  {
+    return std::nullopt;
+  }
+  PointerRNA owner = op_ptr;
+  std::string found;
+  RNA_STRUCT_BEGIN (&owner, p) {
+    if (!found.empty() || !RNA_property_is_set(&owner, p)) {
+      continue;
+    }
+    const std::string name = RNA_property_identifier(p);
+    if (RNA_property_type(p) == PROP_COLLECTION) {
+      int index = 0;
+      RNA_PROP_BEGIN (&owner, item, p) {
+        if (found.empty() && item.data == group.data) {
+          found = name + "[" + std::to_string(index) + "]";
+        }
+        index++;
+      }
+      RNA_PROP_END;
+    }
+    else if (RNA_property_type(p) == PROP_POINTER &&
+             RNA_property_pointer_get(&owner, p).data == group.data)
+    {
+      found = name;
+    }
+  }
+  RNA_STRUCT_END;
+  if (found.empty()) {
+    return std::nullopt;
+  }
+  if (r_group != nullptr) {
+    *r_group = found;
+  }
+  return found + "." + RNA_property_identifier(prop);
+}
+
+/** The dialog's operator's own properties, from the first of its settings (none: no data). */
+static PointerRNA dialog_operator_properties(const ui::Block &block)
+{
+  for (const std::unique_ptr<ui::Button> &but : block.buttons_ptrs) {
+    if (but->rnaprop != nullptr && but->rnapoin.data != nullptr &&
+        but->rnapoin.type != nullptr && RNA_struct_is_a(but->rnapoin.type, RNA_OperatorProperties))
+    {
+      return but->rnapoin;
+    }
+  }
+  return {};
+}
+
+/** -=S=- (interface, 12-25) The browse button Blender puts beside a file's or a folder's path: the
+ * path's native row has its own. */
+static bool path_browse_button(const ui::Button &but)
+{
+  return but.type == ui::ButtonType::But && but.str.empty() && but.optype != nullptr &&
+         (STREQ(but.optype->idname, "BUTTONS_OT_file_browse") ||
+          STREQ(but.optype->idname, "BUTTONS_OT_directory_browse"));
+}
+
 /** An operator's settings dialog (`WM_operator_props_dialog_popup`): a popup that stays open
  * whose settings all sit on one operator's own properties, with its confirm and Cancel buttons
  * and nothing else (a list, a search field, a setting of some other data: Blender's dialog).
@@ -849,6 +1163,7 @@ bool supported_settings(const ui::Block &block, PointerRNA *r_ptr)
   }
   PointerRNA ptr = {};
   PointerRNA other = {};
+  const PointerRNA op_ptr = dialog_operator_properties(block);
   int settings = 0, pushes = 0;
   for (const std::unique_ptr<ui::Button> &but : block.buttons_ptrs) {
     if (but->rnaprop != nullptr) {
@@ -860,6 +1175,10 @@ bool supported_settings(const ui::Block &block, PointerRNA *r_ptr)
          * add-on's "Don't ask again" on its scene settings): a row by its path from that
          * data-block; one with no path stays Blender's dialog. */
         PointerRNA owner = but->rnapoin;
+        if (nested_setting_path(op_ptr, owner, but->rnaprop, nullptr)) {
+          settings++; /* (interface, 12-25: in a group of the operator's own.) */
+          continue;
+        }
         const std::optional<std::string> path =
             owner.owner_id && !(owner.owner_id->flag & ID_FLAG_EMBEDDED_DATA) ?
                 RNA_path_from_ID_to_property(&owner, but->rnaprop) :
@@ -887,8 +1206,12 @@ bool supported_settings(const ui::Block &block, PointerRNA *r_ptr)
       case ui::ButtonType::SeprSpacer:
       case ui::ButtonType::Image:
       case ui::ButtonType::Decorator:
+      case ui::ButtonType::Roundbox: /* (interface, 12-25: `layout.box()`, only a frame.) */
         break;
       case ui::ButtonType::But:
+        if (path_browse_button(*but)) {
+          break;
+        }
         if (but->str.empty() || but->optype != nullptr) {
           return false;
         }
@@ -926,6 +1249,14 @@ std::string json_text(const std::string &text)
 
 /** The dialog shown as a settings sheet now (its hidden region), if any. */
 RegionRef g_settings_region;
+/** -=S=- (interface, 12-25) Its set of rows now: a change can add, remove or swap rows
+ * (#settings_tick). */
+std::string g_settings_set;
+
+/** What a settings dialog holds, read from its block. */
+struct SettingsRead {
+  std::string title, confirm, described, set_name;
+};
 
 /**
  * The dialog as a settings sheet: its title (the first line), its settings in the block's own
@@ -934,10 +1265,7 @@ RegionRef g_settings_region;
  * the setting after it (the row carries the name). The confirm button is Blender's own, run as
  * a question's button is; Cancel is Blender's cancel.
  */
-void present_settings(bContext * /*C*/,
-                      const ui::Block &block,
-                      const NativePopup &p,
-                      const PointerRNA &ptr)
+static SettingsRead settings_read(const ui::Block &block)
 {
   std::string title, rows, described, pending_label, confirm = IFACE_("OK");
   int confirm_index = -1, count = 0;
@@ -945,14 +1273,21 @@ void present_settings(bContext * /*C*/,
   std::set<std::string> listed;
   /* -=S=- (12-08): the rows in runs by their data, in the dialog's order: the operator's own
    * settings (data "", the set's root), or another data-block's (its `py:` path). */
-  std::vector<std::pair<std::string, std::string>> runs;
-  std::string run_data;
+  struct Run {
+    std::string data;
+    /* (interface, 12-25) The operator's own group the rows are of (`actions[0]`): a section. */
+    std::string group;
+    std::string rows;
+  };
+  std::vector<Run> runs;
+  std::string run_data, run_group;
+  const PointerRNA op_ptr = dialog_operator_properties(block);
   const auto add_row = [&](const std::string &row) {
     rows += (rows.empty() ? "" : ",\n        ") + row;
-    if (runs.empty() || runs.back().first != run_data) {
-      runs.emplace_back(run_data, std::string());
+    if (runs.empty() || runs.back().data != run_data || runs.back().group != run_group) {
+      runs.push_back({run_data, run_group, std::string()});
     }
-    std::string &r = runs.back().second;
+    std::string &r = runs.back().rows;
     r += (r.empty() ? "" : ", ") + row;
   };
   const auto flush_label = [&]() {
@@ -963,7 +1298,76 @@ void present_settings(bContext * /*C*/,
   };
   for (size_t i = 0; i < size_t(block.buttons_ptrs.size()); i++) {
     const ui::Button &but = *block.buttons_ptrs[int64_t(i)];
+    std::string group;
+    if (const std::optional<std::string> path =
+            but.rnaprop ? nested_setting_path(op_ptr, but.rnapoin, but.rnaprop, &group) :
+                          std::nullopt)
+    {
+      /* -=S=- (interface, 12-25) A setting in a group of the operator's own (Batch Rename's
+       * actions): a row by its path, each group a section. */
+      if (group != run_group || !run_data.empty()) {
+        /* (A label waiting is on this setting's line: it names it, in the new section.) */
+        run_data.clear();
+        run_group = group;
+      }
+      const auto shown = [](const ui::Button &b) {
+        std::string text = b.str.substr(0, b.str.find(UI_SEP_CHAR));
+        while (!text.empty() && (text.back() == ':' || text.back() == ' ')) {
+          text.pop_back();
+        }
+        return text;
+      };
+      const auto icon_only = [&](const ui::Button &b) {
+        return b.rnaprop != nullptr && b.rnapoin.data == but.rnapoin.data &&
+               RNA_property_type(b.rnaprop) == PROP_BOOLEAN && shown(b).empty();
+      };
+      if (!listed.insert(*path).second) {
+        continue;
+      }
+      described += (count++ ? ", " : "") + *path;
+      PointerRNA owner = but.rnapoin;
+      std::string row = "{\"prop\": \"" + json_text(*path) + "\"";
+      const size_t next = i + 1;
+      if (icon_only(but) && next < size_t(block.buttons_ptrs.size()) &&
+          icon_only(*block.buttons_ptrs[int64_t(next)]))
+      {
+        /* Two icon buttons side by side (an action's Remove and Add): one row of two, named. */
+        const ui::Button &other = *block.buttons_ptrs[int64_t(next)];
+        PointerRNA other_owner = other.rnapoin;
+        const std::string other_path = group + "." + RNA_property_identifier(other.rnaprop);
+        flush_label();
+        row += ", \"text\": \"-\", \"toggle\": true, \"with\": [\"" + json_text(other_path) +
+               "\"], \"labels\": [\"" +
+               json_text(RNA_property_ui_name(but.rnaprop, &owner)) + "\", \"" +
+               json_text(RNA_property_ui_name(other.rnaprop, &other_owner)) + "\"]";
+        listed.insert(other_path);
+        described += ", " + other_path;
+        count++;
+      }
+      else {
+        /* The label before it on its line names it ("Type", "Characters"). */
+        std::string text = pending_label;
+        pending_label.clear();
+        if (text.empty() && RNA_property_type(but.rnaprop) != PROP_ENUM) {
+          text = shown(but);
+        }
+        if (RNA_property_type(but.rnaprop) != PROP_BOOLEAN && !text.empty()) {
+          row += ", \"text\": \"" + json_text(text) + "\"";
+        }
+        if (but.type == ui::ButtonType::Row &&
+            !(RNA_property_flag(but.rnaprop) & PROP_ENUM_FLAG))
+        {
+          row += ", \"expand\": true";
+        }
+      }
+      add_row(row + "}");
+      continue;
+    }
     if (but.rnaprop != nullptr) {
+      if (!run_group.empty()) {
+        flush_label();
+        run_group.clear();
+      }
       std::string identifier = RNA_property_identifier(but.rnaprop);
       PointerRNA owner = but.rnapoin;
       if (!RNA_struct_is_a(owner.type, RNA_OperatorProperties)) {
@@ -994,7 +1398,9 @@ void present_settings(bContext * /*C*/,
           text.pop_back();
         }
         add_row("{\"prop\": \"" + json_text(identifier) + "\"" +
-                ((text.empty() || text == name || but.type == ui::ButtonType::Row) ?
+                /* (12-25: a menu's button shows its value, "Objects", not its name.) */
+                ((text.empty() || text == name || but.type == ui::ButtonType::Row ||
+                  RNA_property_type(but.rnaprop) == PROP_ENUM) ?
                      "" :
                      ", \"text\": \"" + json_text(text) + "\"") +
                 "}");
@@ -1010,7 +1416,7 @@ void present_settings(bContext * /*C*/,
         pending_label = but.str;
       }
     }
-    else if (but.type == ui::ButtonType::But) {
+    else if (but.type == ui::ButtonType::But && !path_browse_button(but)) {
       const bool is_default = (but.flag & ui::BUT_ACTIVE_DEFAULT) != 0;
       if (!button_named(but, {"Cancel"}) && (confirm_index == -1 || is_default)) {
         confirm_index = int(i);
@@ -1022,17 +1428,21 @@ void present_settings(bContext * /*C*/,
   (void)confirm_default;
   (void)confirm_index;
   /* (A line of text left at the end, before the buttons, is part of the dialog.) */
+  run_group.clear();
   flush_label();
   std::string set = "{\n  \"root\": \"node\", \"needs\": \"\",\n  \"sections\": [\n    {\n"
                     "      \"id\": \"SHARIT_PT_operator_dialog\", \"hide_header\": true,\n"
                     "      \"rows\": [\n        " +
                     rows + "\n      ]\n    }\n  ]\n}\n";
-  if (std::any_of(runs.begin(), runs.end(), [](const auto &r) { return !r.first.empty(); })) {
+  if (std::any_of(runs.begin(), runs.end(), [](const Run &r) {
+        return !r.data.empty() || !r.group.empty();
+      }))
+  {
     /* -=S=-: settings of other data-blocks: each run a section of its own, no header, in the
      * dialog's order. */
     std::string children;
     int n = 0;
-    for (const auto &[data, run_rows] : runs) {
+    for (const auto &[data, group, run_rows] : runs) {
       children += std::string(n ? ",\n" : "") + "    {\"id\": \"SHARIT_PT_operator_dialog_" +
                   std::to_string(n) + "\", \"hide_header\": true" +
                   (data.empty() ? "" : ", \"data\": \"" + json_text(data) + "\"") +
@@ -1047,6 +1457,19 @@ void present_settings(bContext * /*C*/,
   const std::string set_name = "sharit_operator_dialog_" +
                                std::to_string(std::hash<std::string>{}(set));
   panel_set_register(set_name, set);
+  return {title, confirm, described, set_name};
+}
+
+/** Shows a settings dialog as a sheet (#settings_read says what it holds). */
+void present_settings(bContext * /*C*/,
+                      const ui::Block &block,
+                      const NativePopup &p,
+                      const PointerRNA &ptr)
+{
+  SettingsRead read = settings_read(block);
+  const std::string title = read.title, confirm = read.confirm;
+  std::string described = read.described;
+  g_settings_set = read.set_name;
   RegionRef region = p.region;
   wmWindow *win = p.win;
   ScrArea *ctx_area = p.handle()->ctx_area;
@@ -1066,9 +1489,8 @@ void present_settings(bContext * /*C*/,
    * iPad's trace of E's second try), so the properties are the identity. */
   const void *properties = ptr.data;
   trace("popup: settings: properties %p (%s), set %s", properties,
-        ptr.type ? RNA_struct_identifier(ptr.type) : "?", set_name.c_str());
-  const auto build_rows = [region, win, ctx_area, ctx_region, properties,
-                           set_name](const float width)
+        ptr.type ? RNA_struct_identifier(ptr.type) : "?", g_settings_set.c_str());
+  const auto build_rows = [region, win, ctx_area, ctx_region, properties](const float width)
   {
     /* In Blender's main loop, as every rows host is built. */
     enqueue_edit(nullptr, [=](bContext *C) {
@@ -1091,7 +1513,7 @@ void present_settings(bContext * /*C*/,
         const PointerRNA op_ptr = RNA_struct_is_a(now.type, RNA_OperatorProperties) ?
                                       RNA_pointer_create_discrete(&wm->id, now.type, now.data) :
                                       now;
-        view = panel_rows_view(set_name.c_str(), op_ptr, win, ctx_area, ctx_region, width);
+        view = panel_rows_view(g_settings_set.c_str(), op_ptr, win, ctx_area, ctx_region, width);
         trace("popup: settings rows: %s", view ? "built" : "NOT built");
       }
       /* The view to the sheet outside Blender's handling (null: the sheet cancels itself). */
@@ -1140,6 +1562,7 @@ bool supported_info(const ui::Block &block)
       case ui::ButtonType::Sepr:
       case ui::ButtonType::SeprLine:
       case ui::ButtonType::SeprSpacer:
+      case ui::ButtonType::Roundbox: /* (interface, 12-25: a box, only a frame.) */
       case ui::ButtonType::Image:
         break;
       default:
@@ -1248,6 +1671,9 @@ SKEnumItem *item_for(ui::Button &but, const size_t i, const Kind k)
                                                icon:icon.empty() ? nil : ns(icon)];
   item.shortcut = shortcut.empty() ? nil : ns(shortcut);
   item.enabled = !(but.flag & ui::BUT_DISABLED);
+  if (g_letters_shown && but.menu_key >= 'a' && but.menu_key <= 'z') {
+    item.accessKey = [NSString stringWithFormat:@"%c", char(but.menu_key)];
+  }
   /* A submenu's row: the kit shows its arrow and opens it beside the row (a tap, or a hover
    * that rests on it). Blender builds the submenu when it is asked for (#picked). */
   item.opensSubmenu = (k == Kind::Submenu);
@@ -1310,6 +1736,16 @@ NSArray<SKEnumItem *> *items_for(bContext *C, ui::Block &block)
     if (k == Kind::Skip) {
       continue;
     }
+    /* -=S=- (interface, 12-25) No shortcut rows in Touch: Assign and Change open a box of Blender's
+     * that waits for a key, and keep the row's button, which is gone with its menu by then.
+     * (Single shortcuts: the Desktop style's Preferences > Keymap.) */
+    if (k == Kind::Item &&
+        (but.str == CTX_IFACE_(BLT_I18NCONTEXT_OPERATOR_DEFAULT, "Assign Shortcut...") ||
+         but.str == CTX_IFACE_(BLT_I18NCONTEXT_OPERATOR_DEFAULT, "Change Shortcut...") ||
+         but.str == CTX_IFACE_(BLT_I18NCONTEXT_OPERATOR_DEFAULT, "Remove Shortcut")))
+    {
+      continue;
+    }
     [items addObject:item_for(but, i, k)];
   }
   (void)C;
@@ -1359,6 +1795,10 @@ void picked(RegionRef region, const size_t index, const bool at_valid, const int
           but->str.c_str(), but->optype ? but->optype->idname : "-",
           (but->flag & ui::BUT_DISABLED) ? " (disabled)" : "",
           (but->optype && !WM_operator_poll(C, but->optype)) ? " (poll fails here)" : "");
+    if (kind_of(*but) == Kind::Submenu && p->by_pointer && p->handed_off)
+    {
+      return; /* (Blender opened it already: its own rest on the lit row, or a key.) */
+    }
     if (kind_of(*but) == Kind::Submenu) {
       /* Blender opens the submenu from this (hidden) menu's button, as a click on it does; the
        * submenu comes through the hook again and shows natively as this menu's child. Picking
@@ -1425,7 +1865,24 @@ void picked(RegionRef region, const size_t index, const bool at_valid, const int
       {
         but->opcontext = wm::OpCallContext::InvokeRegionWin;
       }
-      ui::button_execute(C, region, but);
+      /* -=S=- (interface, 12-24, rule 41) The Library menu's libraries. (Looked at first: the
+       * button may be gone once it has run.) */
+      FileAssetSelectParams *library_of = nullptr;
+      if (but->rnaprop != nullptr && but->rnapoin.type == RNA_FileAssetSelectParams &&
+          STREQ(RNA_property_identifier(but->rnaprop), "asset_library_reference"))
+      {
+        library_of = static_cast<FileAssetSelectParams *>(but->rnapoin.data);
+      }
+      if (block->flag & ui::BLOCK_POPUP_MEMORY) {
+        ui::popup_menu_memory_set(block, but); /* (-=S=- A92: the row under the pointer next.) */
+      }
+      /* -=S=- (interface, 12-25) Edit > Undo while a tool runs. */
+      if (!door::held_by_a_tool(C, but->optype)) {
+        ui::button_execute(C, region, but);
+      }
+      if (library_of != nullptr) {
+        asset_library_picked(*library_of);
+      }
     });
     /* -=S=- (interface, 12-15; B2) A pick in a row's context menu (Add to Quick Favorites): the
      * native menus all go with it, but to Blender the context menu is no submenu, so its OK
@@ -1449,9 +1906,9 @@ void picked(RegionRef region, const size_t index, const bool at_valid, const int
 /** A question's button picked in the native alert: Blender's button is run as a click runs it.
  * Its function is run by Blender's handler on that handler's next pass, and closes the popup
  * itself (closing it first would free what the function is given), so nothing is closed here. */
-void picked_question(RegionRef region, const size_t index)
+void picked_question(RegionRef region, const size_t index, const std::vector<bool> boxes)
 {
-  enqueue_edit(nullptr, [region, index](bContext *C) {
+  enqueue_edit(nullptr, [region, index, boxes](bContext *C) {
     NativePopup *p = find(region);
     if (p == nullptr || !region_alive(*p) || p->handle()->region == nullptr) {
       return;
@@ -1463,6 +1920,24 @@ void picked_question(RegionRef region, const size_t index)
     }
     ui::Button *but = block->buttons_ptrs[int64_t(index)].get();
     trace("popup: a question's button picked: \"%s\"", but->str.c_str());
+    if (!boxes.empty()) {
+      in_popup_context(C, *p, [&]() {
+        size_t at = 0;
+        for (const std::unique_ptr<ui::Button> &box : block->buttons_ptrs) {
+          if (box->type != ui::ButtonType::Checkbox || at >= boxes.size()) {
+            continue;
+          }
+          const bool on = boxes[at++];
+          trace("popup: its check box \"%s\": %s", box->str.c_str(), on ? "on" : "off");
+          if ((ui::button_value_get(box.get()) != 0.0) != on) {
+            ui::button_value_set(box.get(), on ? 1.0 : 0.0);
+            if (box->func) {
+              box->func(C, box->func_arg1, box->func_arg2);
+            }
+          }
+        }
+      });
+    }
     in_popup_context(C, *p, [&]() { ui::button_execute(C, region, but); });
     if (NativePopup *q = find(region)) {
       q->executed_ticks = 1;
@@ -1685,7 +2160,9 @@ void picked_pie(RegionRef region, const size_t index)
       if (ui::Button *active = ui::region_find_active_but(region)) {
         ui::button_active_free(C, active);
       }
-      ui::button_execute(C, region, but);
+      if (!door::held_by_a_tool(C, but->optype)) { /* (-=S=- interface, 12-25) */
+        ui::button_execute(C, region, but);
+      }
     });
     close_through_blender(*p, ui::RETURN_OK);
   });
@@ -1861,6 +2338,154 @@ static NSNumber *menu_key(const RegionRef &region)
 namespace blender::ed::sharit {
 
 static void context_menu_for_item(NSNumber *key, SKMenuPopover *menu, SKEnumItem *item);
+
+/** The event Blender handles now: the queue's first, taken off it only afterwards. (Not the
+ * window's `eventstate`: a short press has its release queued already, and that says "release".) */
+static const wmEvent *event_handled_now(const wmWindow *win)
+{
+  return win && win->runtime ? win->runtime->event_queue.first() : nullptr;
+}
+
+bool popups_begun_by_pointer(bContext *C)
+{
+  wmWindow *win = CTX_wm_window(C);
+  if (win == nullptr || win->runtime == nullptr || win->runtime->eventstate == nullptr) {
+    return false;
+  }
+  if (g_anchor_view != nil && CACurrentMediaTime() - g_anchor_time < 1.5) {
+    return false; /* (A native control opens it.) */
+  }
+  if (BLI_time_now_seconds() - g_by_pointer_time < 0.5) {
+    return true;
+  }
+  const wmEvent *handled = event_handled_now(win);
+  if (handled == nullptr || !ELEM(handled->val, KM_PRESS, KM_CLICK, KM_DBL_CLICK)) {
+    return false;
+  }
+  const wmEvent &event = *handled;
+  if (ISKEYBOARD(event.type)) {
+    return true;
+  }
+  return ISMOUSE_BUTTON(event.type) && event.tablet.active == EVT_TABLET_NONE &&
+         event.tablet.ios_touch == 0;
+}
+
+static bool popups_begun_by_key(bContext *C)
+{
+  if (BLI_time_now_seconds() - g_by_pointer_time < 0.5) {
+    return g_by_pointer_was_key;
+  }
+  const wmEvent *event = event_handled_now(CTX_wm_window(C));
+  return event && ISKEYBOARD(event->type);
+}
+
+/** The index of the block's button that Blender has active, -1 for none. */
+static int active_index(const NativePopup &p)
+{
+  const ui::Block *block = p.region->runtime->uiblocks.first();
+  const ui::Button *active = ui::region_find_active_but(p.region);
+  for (int64_t i = 0; block && active && i < block->buttons_ptrs.size(); i++) {
+    if (block->buttons_ptrs[i].get() == active) {
+      return int(i);
+    }
+  }
+  return -1;
+}
+
+static SKEnumItem *item_in(NSArray<SKEnumItem *> *items, const int index)
+{
+  NSString *ident = [NSString stringWithFormat:@"%d", index];
+  for (SKEnumItem *item in items) {
+    if (index >= 0 && !item.separator && [item.identifier isEqualToString:ident]) {
+      return item;
+    }
+  }
+  return nil;
+}
+
+/** Where the pointer hovers in `menu`, in the window's pixels. */
+static bool menu_pointer(SKMenuPopover *menu, wmWindow *win, int r_xy[2])
+{
+  CGPoint at;
+  UIWindow *blender = blender_window();
+  if (menu.window == nil || blender == nil || win == nullptr || ![menu hoverPointInWindow:&at]) {
+    return false;
+  }
+  const CGPoint in_blender = [blender convertPoint:at fromWindow:menu.window];
+  const CGFloat s = CGFloat(WM_window_native_pixel_x(win)) / MAX(blender.bounds.size.width, 1.0);
+  r_xy[0] = int(in_blender.x * s);
+  r_xy[1] = WM_window_native_pixel_y(win) - int(in_blender.y * s);
+  return true;
+}
+
+/** -=S=- (interface, 12-25, A92) Each tick, in the open menu begun by a key or the mouse: the row
+ * the pointer lit becomes Blender's active button, and the one Blender's arrows went to is lit;
+ * whichever changed last. */
+static void menu_tick()
+{
+  for (NativePopup &p : g_native) {
+    if (!p.by_pointer || !region_alive(p)) {
+      continue;
+    }
+    g_by_pointer_time = BLI_time_now_seconds();
+    g_by_pointer_was_key = p.by_key;
+    SKMenuPopover *menu = g_menus[menu_key(p.region)];
+    if (menu == nil || p.handed_off || p.opening_ticks > 0 || p.sync_pending ||
+        p.handle()->menuretval)
+    {
+      continue;
+    }
+    int xy[2];
+    wmWindow *win = p.win;
+    if (menu_pointer(menu, win, xy)) {
+      win->runtime->eventstate->xy[0] = xy[0];
+      win->runtime->eventstate->xy[1] = xy[1];
+    }
+    SKEnumItem *item = menu.highlightedItem;
+    const int native = item ? int(item.identifier.integerValue) : -1;
+    const int active = active_index(p);
+    if (native != p.lit_native) {
+      p.lit_native = native;
+      if (p.confirm || menu.openSubmenuItem != nil) {
+        continue;
+      }
+      p.sync_pending = true;
+      RegionRef region = p.region;
+      enqueue_edit(nullptr, [region, native](bContext *C) {
+        NativePopup *p = find(region);
+        if (p == nullptr || !region_alive(*p)) {
+          return;
+        }
+        p->sync_pending = false;
+        ui::Block *block = region->runtime->uiblocks.first();
+        if (p->handed_off || p->opening_ticks > 0 || p->handle()->menuretval || block == nullptr ||
+            native >= int(block->buttons_ptrs.size()))
+        {
+          return;
+        }
+        ui::Button *want = native >= 0 ? block->buttons_ptrs[native].get() : nullptr;
+        in_popup_context(C, *p, [&]() {
+          ui::Button *old = ui::region_find_active_but(region);
+          if (old != nullptr && old != want) {
+            ui::button_active_free(C, old);
+          }
+          if (want != nullptr && old != want && !(want->flag & ui::BUT_DISABLED)) {
+            ui::button_activate_over(C, region, want);
+            WM_tooltip_clear(C, p->win);
+          }
+        });
+        p->lit_blender = active_index(*p);
+      });
+    }
+    else if (active != p.lit_blender) {
+      p.lit_blender = active;
+      if (!p.confirm) {
+        p.lit_native = active;
+        [menu lightItem:item_in(menu.items, active)];
+      }
+    }
+  }
+}
 
 /** Registers the file-load callback once (below, with what it calls). */
 void watch_loads_once();
@@ -2569,6 +3194,7 @@ static std::string popover_set_from_block(const ui::Block &block,
       case ui::ButtonType::Sepr:
       case ui::ButtonType::SeprLine:
       case ui::ButtonType::SeprSpacer:
+      case ui::ButtonType::Roundbox: /* (interface, 12-25: a box, only a frame.) */
         break;
       default:
         *r_why = std::string("a button that isn't a setting ('") +
@@ -2698,6 +3324,34 @@ static bool supported_rename(const ui::PopupBlockHandle *handle,
     *r_title = IFACE_("Rename");
   }
   return true;
+}
+
+/** -=S=- (interface, 12-25) The same popovers with nothing to rename: a label naming the item
+ * ("Marker Name") and a line that says why ("No active marker", "Markers are locked", "No active
+ * item"). `r_text`: that line. The report capsule says it; Blender's popover isn't shown. */
+static bool rename_of_nothing(const ui::PopupBlockHandle *handle,
+                              const ui::Block &block,
+                              std::string *r_text)
+{
+  if (!(block.flag & ui::BLOCK_POPOVER) || ui::popover_panel_type_get(handle) != nullptr) {
+    return false;
+  }
+  int lines = 0;
+  for (const std::unique_ptr<ui::Button> &but : block.buttons_ptrs) {
+    if (but->type == ui::ButtonType::Label) {
+      if (!but->str.empty()) {
+        *r_text = but->str;
+        lines++;
+      }
+      continue;
+    }
+    if (!ELEM(
+            but->type, ui::ButtonType::Sepr, ui::ButtonType::SeprLine, ui::ButtonType::SeprSpacer))
+    {
+      return false;
+    }
+  }
+  return lines == 2;
 }
 
 /** The rename popover's one text field (#supported_rename). */
@@ -3012,6 +3666,163 @@ void popups_menu_popover_close(const char *set)
   });
 }
 
+/**
+ * -=S=- (editors, 12-23, rule 23 of notes/ux-1221-toolbar) The values an undescribed popover's
+ * block shows (its enums, booleans and integers; no float, so a drag on a slider rebuilds
+ * nothing; no text, so nothing is rebuilt while one is typed), as one number.
+ */
+static uint64_t block_values_signature(const ui::Block &block)
+{
+  uint64_t h = 1469598103934665603ull;
+  auto mix = [&h](const uint64_t v) { h = (h ^ v) * 1099511628211ull; };
+  for (const std::unique_ptr<ui::Button> &but : block.buttons_ptrs) {
+    PropertyRNA *prop = but->rnaprop;
+    PointerRNA ptr = but->rnapoin;
+    if (prop == nullptr || ptr.data == nullptr) {
+      continue;
+    }
+    const int index = RNA_property_array_check(prop) ? std::max(but->rnaindex, 0) : -1;
+    switch (RNA_property_type(prop)) {
+      case PROP_ENUM:
+        mix(uint64_t(RNA_property_enum_get(&ptr, prop)));
+        break;
+      case PROP_BOOLEAN:
+        mix(index >= 0 ? RNA_property_boolean_get_index(&ptr, prop, index) :
+                         RNA_property_boolean_get(&ptr, prop));
+        break;
+      case PROP_INT:
+        mix(uint64_t(int64_t(index >= 0 ? RNA_property_int_get_index(&ptr, prop, index) :
+                                          RNA_property_int_get(&ptr, prop))));
+        break;
+      default:
+        break;
+    }
+  }
+  return h;
+}
+
+/**
+ * -=S=- (editors, 12-23, rule 23) Blender draws a popover's block again after each change made in
+ * it, so a row shown only for one Display Mode comes and goes at once. Its own button handler
+ * tags that refresh, and `wm_draw` runs it for visible popup regions only. The native rows set
+ * values without that handler, in a region kept unseen, so the block stayed as it was first
+ * made: the Asset Browser's Display Settings kept Thumbnails' Size after a switch to a list, until
+ * they were opened again. Here a change of the block's values refreshes it, in the context
+ * Blender's own refresh has (`block_region_refresh`); #popover_tick then sees the new block and
+ * makes the rows again. Nothing runs while the values stay the same.
+ */
+static void popover_refresh_on_change(NativePopup &p)
+{
+  static uintptr_t seen_block = 0;
+  static uint64_t seen_values = 0;
+  const ui::Block *block = p.region->runtime->uiblocks.first();
+  if (block == nullptr) {
+    return;
+  }
+  const uint64_t values = block_values_signature(*block);
+  if (uintptr_t(block) != seen_block) {
+    seen_block = uintptr_t(block);
+    seen_values = values;
+    return;
+  }
+  if (values == seen_values) {
+    return;
+  }
+  seen_values = values;
+  bContext *C = door::context();
+  ARegionType *type = p.region->runtime->type;
+  if (C == nullptr || type == nullptr || type->layout == nullptr || p.handle() == nullptr) {
+    return;
+  }
+  trace("popup: popover %s: a value changed, its block refreshed", g_popover_panel.c_str());
+  p.region->runtime->do_draw |= RGN_REFRESH_UI;
+  in_popup_context(C, p, [&]() { type->layout(C, p.region); });
+}
+
+/** How many groups the operator's own collections hold (Batch Rename's actions). */
+static int nested_count(PointerRNA &op_ptr)
+{
+  int count = 0;
+  RNA_STRUCT_BEGIN (&op_ptr, prop) {
+    if (RNA_property_type(prop) == PROP_COLLECTION) {
+      count += RNA_property_collection_length(&op_ptr, prop);
+    }
+  }
+  RNA_STRUCT_END;
+  return count;
+}
+
+/**
+ * -=S=- (interface, 12-25) A settings sheet after a change in it: Blender's own dialog then runs
+ * the operator's `check` (Batch Rename's Add and Remove work there) and draws again (an action's
+ * fields follow its Type, a custom property's follow the property's). The native rows set values
+ * without Blender's button handler, so both are done here, and the rows are made again when they
+ * differ.
+ */
+static void settings_tick()
+{
+  static RegionRef seen_region = nullptr;
+  static uint64_t seen_values = 0;
+  if (g_settings_region == nullptr) {
+    seen_region = nullptr;
+    return;
+  }
+  NativePopup *p = find(g_settings_region);
+  if (p == nullptr || !region_alive(*p) || p->handle() == nullptr || p->handle()->menuretval) {
+    return;
+  }
+  wmOperator *op = p->handle()->popup_op;
+  if (op == nullptr || op->ptr == nullptr) {
+    return;
+  }
+  const ui::Block *block = p->region->runtime->uiblocks.first();
+  if (block == nullptr) {
+    return;
+  }
+  const uint64_t values = block_values_signature(*block);
+  if (seen_region != p->region) {
+    seen_region = p->region;
+    seen_values = values;
+    return;
+  }
+  if (values == seen_values) {
+    return;
+  }
+  /* Text still being typed is set first (its edit is queued): the change is handled at the next
+   * tick, so no edit is left for a group that `check` moves in memory. */
+  if (settings_sheet_end_editing()) {
+    return;
+  }
+  bContext *C = door::context();
+  ARegionType *type = p->region->runtime->type;
+  if (C == nullptr || type == nullptr || type->layout == nullptr) {
+    return;
+  }
+  const int before = nested_count(*op->ptr);
+  in_popup_context(C, *p, [&]() {
+    if (op->type->check) {
+      op->type->check(C, op);
+    }
+  });
+  if (nested_count(*op->ptr) != before) {
+    /* The groups moved in memory: no row may stay bound to the old ones. */
+    settings_sheet_rows_clear();
+  }
+  p->region->runtime->do_draw |= RGN_REFRESH_UI;
+  in_popup_context(C, *p, [&]() { type->layout(C, p->region); });
+  block = p->region->runtime->uiblocks.first();
+  if (block == nullptr) {
+    return;
+  }
+  seen_values = block_values_signature(*block);
+  const SettingsRead read = settings_read(*block);
+  if (read.set_name != g_settings_set) {
+    g_settings_set = read.set_name;
+    trace("popup: settings: a change made other rows: %s", read.described.c_str());
+    settings_sheet_rows_again("settings [" + read.described + "]");
+  }
+}
+
 /** An undescribed panel's popover after Blender rebuilt its block: its rows made again; a block
  * that can't be rows any more gives the popover back to Blender (seen again, never missing a
  * setting). */
@@ -3048,13 +3859,22 @@ static void popover_tick()
   if (p == nullptr || !region_alive(*p)) {
     return;
   }
+  popover_refresh_on_change(*p);
   const ui::Block *block = p->region->runtime->uiblocks.first();
   if (block == nullptr || uintptr_t(block) == g_popover_block) {
     return;
   }
+  bContext *C = door::context();
+  if (C == nullptr || p->win == nullptr || p->handle() == nullptr) {
+    return;
+  }
   g_popover_block = uintptr_t(block);
   std::string why;
-  const std::string set = popup_set_from_block(*block, g_popover_panel, &why);
+  std::string set;
+  /* -=S=- (interface, 12-24) In the popover's context, as it was read when it opened: a block with
+   * a closed part (Playback's Editors, the Outliner's Object Contents) is read from one of the
+   * reader's own, which needs the window, and the main loop's tick has none (a crash). */
+  in_popup_context(C, *p, [&]() { set = popup_set_from_block(*block, g_popover_panel, &why); });
   if (set == g_popover_set) {
     return;
   }
@@ -3349,9 +4169,27 @@ bool popup_block_native(bContext *C, ui::PopupBlockHandle *handle, ui::Block *bl
   CGRect anchor = CGRectNull;
   g_opening_child_of = nullptr;
   g_opening_title.clear();
-  const size_t parent_index = g_opening_index;
+  size_t parent_index = g_opening_index;
   const bool context_menu = g_opening_context;
   g_opening_context = false;
+  /* -=S=- (interface, 12-25, A92) Or the one a key opened (the right arrow, a letter, the light
+   * resting on its row): Blender says which button it hangs from. */
+  bool opened_by_blender = false;
+  if (!parent && handle != nullptr && handle->popup_create_vars.but != nullptr) {
+    const ui::Button *from = handle->popup_create_vars.but;
+    NativePopup *pp = find(handle->popup_create_vars.butregion);
+    const ui::Block *in = pp && pp->by_pointer && region_alive(*pp) ?
+                              pp->region->runtime->uiblocks.first() :
+                              nullptr;
+    for (int64_t i = 0; in && i < in->buttons_ptrs.size(); i++) {
+      if (in->buttons_ptrs[i].get() == from) {
+        parent = pp->region;
+        parent_index = size_t(i);
+        title = from->str.substr(0, from->str.find(UI_SEP_CHAR));
+        opened_by_blender = true;
+      }
+    }
+  }
   if (NativePopup *pp = parent ? find(parent) : nullptr) {
     pp->handed_off = true;
     pp->keeps_menu = false;
@@ -3379,6 +4217,15 @@ bool popup_block_native(bContext *C, ui::PopupBlockHandle *handle, ui::Block *bl
   /* Or Rename Active Item / Rename Marker: the iPad's rename alert. */
   bool rename = false;
   std::string rename_title;
+  /* Or that with nothing to rename: its line goes to the report capsule. */
+  bool nothing = false;
+  std::string nothing_text;
+  /* -=S=- (interface, 12-25, A92) Begun by a key or the mouse, and then also a small question at
+   * the pointer. A submenu is as its menu is. */
+  const NativePopup *pointer_parent = parent ? find(parent) : nullptr;
+  const bool by_pointer = pointer_parent ? pointer_parent->by_pointer :
+                                           CGRectIsNull(anchor) && popups_begun_by_pointer(C);
+  bool confirm = false;
   /* Or a panel's popover: the kit's popover of the panel's rows. */
   bool popover = false;
   std::string popover_set, popover_panel;
@@ -3388,11 +4235,13 @@ bool popup_block_native(bContext *C, ui::PopupBlockHandle *handle, ui::Block *bl
       win == nullptr || wm == nullptr || win != wm->windows.first() ||
       !(supported(*block) || (info = supported_info(*block)) ||
         (question = supported_question(*block)) ||
+        (confirm = by_pointer && supported_confirm(*block)) ||
         (settings = handle->ctx_area != nullptr && handle->ctx_region != nullptr &&
                     supported_settings(*block, &settings_ptr)) ||
         (search = g_search_region == nullptr && search_button(*block) != nullptr) ||
         (pie = g_pie_region == nullptr && supported_pie(*block, pie_buttons, true)) ||
         (rename = supported_rename(handle, *block, &rename_title)) ||
+        (nothing = rename_of_nothing(handle, *block, &nothing_text)) ||
         (popover = g_popover_region == nullptr &&
                    supported_popover(handle, *block, &popover_set, &popover_height,
                                      &popover_panel, &popover_described)) ||
@@ -3427,6 +4276,9 @@ bool popup_block_native(bContext *C, ui::PopupBlockHandle *handle, ui::Block *bl
     g_anchor_view = nil;
   }
   NativePopup p;
+  p.by_pointer = by_pointer;
+  p.by_key = by_pointer && (pointer_parent ? pointer_parent->by_key : popups_begun_by_key(C));
+  p.confirm = confirm;
   p.region = handle->region;
   p.win = win;
   p.parent = parent;
@@ -3446,10 +4298,18 @@ bool popup_block_native(bContext *C, ui::PopupBlockHandle *handle, ui::Block *bl
   }
   /* Blender's popup stays, unseen: its region isn't drawn. */
   p.region->runtime->visible = false;
+  const bool keeps_active = p.by_pointer && !(info || question || confirm || settings || search ||
+                                              pie || rename || nothing || popover);
   /* No item of the unseen menu stays active: Blender activates the item used last (its menu
    * memory), and an active submenu item opens its submenu by itself after a moment. */
   if (ui::Button *active = ui::region_find_active_but(p.region)) {
-    ui::button_active_free(C, active);
+    if (!keeps_active) { /* (-=S=- A92: begun by a key, it stays: Return runs it.) */
+      ui::button_active_free(C, active);
+    }
+  }
+  p.light_first = keeps_active || (p.by_pointer && confirm);
+  if (keeps_active && !parent) { /* (A submenu's is lit by #menu_tick.) */
+    p.lit_native = p.lit_blender = active_index(p);
   }
   g_native.push_back(p);
   /* The door's "the popup that is open" (`door::Where::popup`): the newest one that shows. */
@@ -3494,6 +4354,12 @@ bool popup_block_native(bContext *C, ui::PopupBlockHandle *handle, ui::Block *bl
     present_rename(C, *block, p, rename_title);
     return true;
   }
+  if (nothing) {
+    trace("popup: a rename with nothing to rename (%s): the report capsule", nothing_text.c_str());
+    WM_global_report(RPT_INFO, nothing_text.c_str());
+    cancelled(p.region);
+    return true;
+  }
   if (popover) {
     g_popover_panel = popover_panel;
     g_popover_described = popover_described;
@@ -3528,9 +4394,21 @@ bool popup_block_native(bContext *C, ui::PopupBlockHandle *handle, ui::Block *bl
     cancelled(p.region);
     return true;
   }
+  g_letters_shown = p.by_key;
   NSArray<SKEnumItem *> *items = items_for(C, *block);
+  g_letters_shown = false;
   RegionRef region = p.region;
   const int x = p.xy[0], y = p.xy[1];
+  /* (Its row for the pointer: the one used last, Blender's menu memory, else the first; for a
+   * question its default button.) */
+  int lit = p.lit_blender;
+  for (int64_t i = 0; confirm && i < block->buttons_ptrs.size(); i++) {
+    if (block->buttons_ptrs[i]->flag & ui::BUT_ACTIVE_DEFAULT) {
+      lit = int(i);
+    }
+  }
+  const bool remembered = confirm || ((block->flag & ui::BLOCK_POPUP_MEMORY) &&
+                                      ui::popup_menu_memory_get(block) != nullptr);
   NSString *menu_title = title.empty() ? nil : ns(title);
   trace("popup: native menu (%d items%s)", int(items.count), parent ? ", a submenu" : "");
   /* UIKit work outside Blender's event handling. */
@@ -3562,6 +4440,9 @@ bool popup_block_native(bContext *C, ui::PopupBlockHandle *handle, ui::Block *bl
         if ([it.identifier isEqualToString:ident] && (it.opensSubmenu || context_menu)) {
           owner_item = it;
         }
+      }
+      if (opened_by_blender && owner_item != nil) {
+        [owner submenuOpenedForItem:owner_item]; /* (-=S=- A92) */
       }
       /* (A row's context menu opens beside it though the row opens no submenu.) */
       if (owner_item == nil || (!context_menu && owner.openSubmenuItem != owner_item)) {
@@ -3603,6 +4484,17 @@ bool popup_block_native(bContext *C, ui::PopupBlockHandle *handle, ui::Block *bl
                                                   at = true;
                                                   ax = int(c.x * s);
                                                   ay = win_h - int(c.y * s);
+                                                  int xy[2];
+                                                  if (by_pointer && menu_pointer(m, win, xy)) {
+                                                    ax = xy[0]; /* (-=S=- A92: where it is.) */
+                                                    ay = xy[1];
+                                                  }
+                                                }
+                                                if (confirm) {
+                                                  picked_question(
+                                                      region,
+                                                      size_t(item.identifier.integerValue));
+                                                  return;
                                                 }
                                                 picked(region,
                                                        size_t(item.identifier.integerValue),
@@ -3615,6 +4507,13 @@ bool popup_block_native(bContext *C, ui::PopupBlockHandle *handle, ui::Block *bl
                                                         asSubmenuOf:owner
                                                                 item:owner_item
                                                              handler:on_pick] :
+                          by_pointer    ? [SKMenuPopover presentItems:items
+                                                                title:menu_title
+                                                              atPoint:CGPointMake(px, py)
+                                                               inView:container
+                                                              litItem:item_in(items, lit)
+                                                           belowTitle:!remembered
+                                                              handler:on_pick] :
                                          [SKMenuPopover presentItems:items
                                                                title:menu_title
                                                             fromRect:from
@@ -3779,6 +4678,17 @@ bool popup_event_held(bContext * /*C*/, ui::PopupBlockHandle *menu, const wmEven
     return false;
   }
   if (!(ISMOUSE(event->type) || ISMOUSE_GESTURE(event->type))) {
+    if (p->light_first && ELEM(event->type, EVT_RETKEY, EVT_PADENTER) && !menu->menuretval)
+    {
+      /* -=S=- (interface, 12-25, A92) Return repeats the row used last, which may be Delete's: not
+       * before that row is lit on the screen. */
+      SKMenuPopover *shown = g_menus[menu_key(p->region)];
+      if (shown == nil || shown.window == nil ||
+          (shown.highlightedItem == nil && (p->confirm || active_index(*p) >= 0)))
+      {
+        return true;
+      }
+    }
     return false; /* Keys, timers, drops: Blender's handler, as on the desktop. */
   }
   if (p->region == g_pie_region && event->type == MOUSEMOVE && !menu->menuretval) {
@@ -3839,6 +4749,26 @@ int blender::ed::sharit::search_native_item_count(const bContext * /*C*/)
    * arrays are this count times the longest name, so it stays small. */
   NativePopup *p = g_search_region ? find(g_search_region) : nullptr;
   return (p != nullptr && region_alive(*p)) ? 40 : 0;
+}
+
+uint32_t blender::ed::sharit::popups_newest_serial()
+{
+  for (auto it = g_native.rbegin(); it != g_native.rend(); ++it) {
+    if (region_alive(*it)) {
+      return it->region.serial();
+    }
+  }
+  return 0;
+}
+
+void blender::ed::sharit::popups_cancel(const uint32_t serial)
+{
+  for (const NativePopup &p : g_native) {
+    if (serial != 0 && p.region.serial() == serial && region_alive(p)) {
+      cancelled(p.region);
+      return;
+    }
+  }
 }
 
 bool blender::ed::sharit::popups_dev_cancel_last()
@@ -3922,16 +4852,47 @@ void watch_loads_once()
 
 extern "C" void GHOST_iosSqueezeMenuHookSet(bool (*hook)(int phase));
 
+/** -=S=- (interface, 12-24) A tool of Blender's that takes all input runs in a window (a move, an
+ * eyedropper started from a popover): Esc cancels it first, and the next one closes the popover.
+ * Not a job that only watches for Esc (a render), nor a script's operator, which may watch for as
+ * long as the app runs. */
+static bool tool_takes_escape()
+{
+  wmWindowManager *wm = G_MAIN ? static_cast<wmWindowManager *>(G_MAIN->wm.first()) : nullptr;
+  if (wm == nullptr) {
+    return false;
+  }
+  for (const wmWindow &win : wm->windows) {
+    for (const wmEventHandler &handler : win.runtime->modalhandlers) {
+      if (handler.type != WM_HANDLER_TYPE_OP) {
+        continue;
+      }
+      const wmOperator *op = reinterpret_cast<const wmEventHandler_Op &>(handler).op;
+      if (op == nullptr || op->type == nullptr) {
+        continue;
+      }
+      op = op->opm ? op->opm : op;
+      if ((op->type->flag & OPTYPE_BLOCKING) && op->type->rna_ext.srna == nullptr) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 void popups_tick()
 {
   static bool hook_set = false;
   if (!hook_set) {
     hook_set = true;
     GHOST_iosSqueezeMenuHookSet(squeeze_menu_hook);
+    SKPopover.escapeElsewhere = ^BOOL { return tool_takes_escape(); };
   }
   search_tick();
   pie_tick();
+  menu_tick();
   popover_tick();
+  settings_tick();
   popover_request_tick();
   /* A menu that handed off to a submenu, whose submenu is gone (Esc, a key) while it stayed
    * open: it is hidden with no native menu, so it closes too. */

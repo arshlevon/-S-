@@ -198,6 +198,21 @@ DeviceInfo blender_device_info(blender::UserDef &b_preferences,
     }
   }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* -=S=- (render, 12-20): iOS has no CPU denoiser (OpenImageDenoise is built with its Metal
+   * device only), so a render on the CPU, or with no GPU chosen in the Preferences, denoises on
+   * the first Metal device that can. */
+  if (preferences_device.type == DEVICE_CPU) {
+    for (const DeviceInfo &info : Device::available_devices(DEVICE_MASK_METAL)) {
+      if (info.meets_driver_requirement && (info.denoisers & DENOISER_OPENIMAGEDENOISE)) {
+        preferences_device = info;
+        adjust_device_info(preferences_device, cpreferences, preview);
+        break;
+      }
+    }
+  }
+#endif
+
   return device;
 }
 

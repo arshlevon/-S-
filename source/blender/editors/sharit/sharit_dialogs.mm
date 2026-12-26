@@ -322,7 +322,7 @@ static bool ask_native(bContext *C,
    * level (try 1 of 11-23 came up under it), a temporary window's panel beside it. */
   CGFloat level = UIWindowLevelAlert;
   for (UIWindow *w in scene.windows) {
-    if (!w.hidden) {
+    if (!w.hidden && w.userInteractionEnabled) { /* (Not Show Input's.) */
       level = MAX(level, w.windowLevel + 1.0);
     }
   }
@@ -434,7 +434,7 @@ bool alert_native(bContext *C,
   window.backgroundColor = UIColor.clearColor;
   CGFloat level = UIWindowLevelAlert;
   for (UIWindow *w in scene.windows) {
-    if (!w.hidden) {
+    if (!w.hidden && w.userInteractionEnabled) { /* (Not Show Input's.) */
       level = MAX(level, w.windowLevel + 1.0);
     }
   }
@@ -510,6 +510,11 @@ bool operator_confirm_native(bContext *C,
                              const bool cancel_default,
                              std::function<void(bContext *C, bool ok)> done)
 {
+  if ((message == nullptr || message[0] == '\0') && popups_begun_by_pointer(C)) {
+    /* -=S=- (interface, 12-25, A92) X on a desktop asks at the pointer, its button under it:
+     * Blender's own popup, shown as the native menu there (#popup_block_native). */
+    return false;
+  }
   return ask_native(C, title, message, confirm_text, destructive_icon, cancel_default, false,
                     std::move(done));
 }
@@ -575,7 +580,9 @@ std::string dialog_dev_state()
   /* (Above every other window of the scene, the Preferences panel's too, and key.) */
   int above = 0;
   for (UIWindow *w in g_window.windowScene.windows) {
-    if (w != g_window && !w.hidden && w.windowLevel > g_window.windowLevel) {
+    if (w != g_window && !w.hidden && w.userInteractionEnabled &&
+        w.windowLevel > g_window.windowLevel)
+    {
       above++;
     }
   }

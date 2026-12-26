@@ -1194,6 +1194,43 @@ def test_row_finger_hold_view3d_select_fingers(b):
     _context_menu_alone(b)
 
 
+# ---------------------------------------------------------------------------- three fingers dragged
+#
+# (-=S=- sculpt, 12-24, rule 43) Working with fingers: `test_three_finger_orbit.py` has the rest.
+
+def _three_fingers(b, p, along=(60.0, 0.0), by=(100.0, -30.0)):
+    """Three fingers, `along` from each other with the middle one at \a p, dragged `by`: a pan of
+    Blender's, no press and no zoom, and the view turns."""
+    before = _rotation(b)
+    _record(b)
+    samples = []
+    for i in range(3):
+        x, y = p[0] + (i - 1) * along[0], p[1] + (i - 1) * along[1]
+        samples += b._line((x, y), (x + by[0], y + by[1]), 400, 0, i + 1, 0)
+        samples.append((500, i + 1, "e", x + by[0], y + by[1]))
+    b.touch(sorted(samples, key=lambda s: s[0]))
+    types = _types(_events(b))
+    assert "TRACKPADPAN" in types and not types & {"LEFTMOUSE", "TRACKPADZOOM"}, types
+    after = _rotation(b)
+    assert max(abs(a - c) for a, c in zip(after, before)) > 0.02, "the view did not turn"
+
+
+def test_row_three_finger_drag_view3d_object(b):
+    b.work_with("FINGERS")
+    _three_fingers(b, _free_point(b))
+
+
+def test_row_three_finger_drag_view3d_select(b):
+    b.work_with("FINGERS")
+    _particle_edit(b)
+    _three_fingers(b, _free_point(b))
+
+
+def test_row_three_finger_drag_view3d_paint(b):
+    _fingers_sculpt(b)
+    _three_fingers(b, _free_point(b))
+
+
 # ---------------------------------------------------------------------------- the navigation gizmo
 #
 # (-=S=- editors, 12-09) Within a handle's touch area (44 points across) a finger does what a click
@@ -1228,6 +1265,12 @@ def test_row_finger_drag_view3d_navigate(b):
         assert "LEFTMOUSE/PRESS" in kinds and "TRACKPADPAN" not in _types(events), (how, kinds)
 
 
+def test_row_three_finger_drag_view3d_navigate(b):
+    """(sculpt, 12-24, rule 43) Three fingers with their middle on the gizmo turn the view too."""
+    b.work_with("FINGERS")
+    _three_fingers(b, _beside_a_navigate_button(b), along=(0.0, 50.0), by=(-110.0, 20.0))
+
+
 def test_row_finger_hold_view3d_navigate(b):
     for how in ("PENCIL", "FINGERS"):
         b.work_with(how)
@@ -1251,7 +1294,8 @@ def test_every_row_of_the_table_has_a_test(b):
     # The canvases' rows have their tests beside the canvases' other touches, the running tools'
     # two-finger rows beside those tools' other checks.
     canvas = set()
-    for name in ("test_canvas_touches.py", "test_two_fingers_in_tools.py"):
+    for name in ("test_canvas_touches.py", "test_two_fingers_in_tools.py",
+                 "test_asset_grid_drag_scrolls.py"):  # (The last: sculpt, 12-23, A36.)
         with open(os.path.join(here, name)) as f:
             canvas |= set(re.findall(r"^def (test_row_\w+)\(", f.read(), re.M))
     missing = [r for r in rows if ("test_row_" + r) not in globals() and

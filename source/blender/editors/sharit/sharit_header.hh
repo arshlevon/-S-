@@ -25,6 +25,14 @@ struct wmWindow;
 
 @property(nonatomic, readonly) UIStackView *leading;
 @property(nonatomic, readonly) UIStackView *trailing;
+/** -=S=- (editors, 12-21, with interface; the user's rule 16) The groups without their glass, the
+ * same rows on whatever is under them (a dock pane's bar on its card, as the Outliner's header
+ * row). NO by default; set before the first refresh. */
+@property(nonatomic) BOOL bare;
+/** -=S=- (editors, 12-24, rule 42) The editor's own mode switch (the Dope Sheet's, the Image
+ * Editor's, the Movie Clip Editor's) is left out: the drawer's tab has the modes in its menu and,
+ * where Blender names the editor by them, in its title. NO by default. */
+@property(nonatomic) BOOL modeInTab;
 
 /** Builds (when the description changed) and updates the groups for `area`; NO when the area's
  * editor has no described header (or its switch is off) or none of its groups shows: Blender's
@@ -32,6 +40,11 @@ struct wmWindow;
 - (BOOL)refreshWithContext:(blender::bContext *)C
                     window:(blender::wmWindow *)win
                       area:(blender::ScrArea *)area;
+
+/** -=S=- (interface, 12-24, A79) Ends typing in the header's text fields: the header goes out of
+ * sight (its drawer closed, its editor replaced), and a field kept out of sight would keep the
+ * hardware keyboard from Blender. */
+- (void)endTyping;
 
 /** -=S=- (interface, 12-19, the master's word for 1.05) Fits the groups in `room` points (both
  * stacks and the gap between them): where they don't fit whole, a titled button with an icon

@@ -123,8 +123,11 @@ def test_an_eevee_animation_names_its_frame_and_writes_every_frame(b):
 
 def test_an_animation_stopped_from_its_running_job_takes_the_card_down(b):
     """The running job's own stop button, tapped while a frame renders: the touch is taken when
-    the frame is done (the wait lets it through), the render stops, and the card goes."""
-    was = _setup(b, frames=8)
+    the frame is done (the wait lets it through), the render stops, and the card goes.
+
+    (120 samples: the tap is taken only between frames, and the bench waits 10 s for it; a frame of
+    400 samples could outlast that on a busy bench, 12-21.)"""
+    was = _setup(b, frames=8, samples=120)
     try:
         _start(b, "Render Animation")
         job = b.wait_for(ident="running job", timeout=20.0)

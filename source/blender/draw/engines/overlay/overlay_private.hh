@@ -22,6 +22,8 @@
 
 #include "DRW_gpu_wrapper.hh"
 #include "DRW_render.hh"
+#include "ED_view3d.hh"
+
 #include "UI_resources.hh"
 #include "draw_manager.hh"
 #include "draw_pass.hh"
@@ -967,6 +969,14 @@ struct Resources : public select::SelectMap {
   float4 object_background_blend_color(const ObjectRef &ob_ref, const State &state) const
   {
     ThemeColorID theme_id = object_wire_theme_id(ob_ref, state);
+    const View3DBackground background = ED_view3d_background_get(
+        state.scene, state.v3d, state.object_mode);
+    if (background.from_mode) {
+      float4 color;
+      ui::theme::get_color_4fv(theme_id, color);
+      return float4(math::interpolate(color.xyz(), float3(background.color), 0.5f),
+                    color.w);
+    }
     return background_blend_color(theme_id);
   }
 
@@ -979,6 +989,11 @@ struct Resources : public select::SelectMap {
     }
     else if (state.v3d->shading.background_type == V3D_SHADING_BACKGROUND_VIEWPORT) {
       return state.v3d->shading.background_color;
+    }
+    const View3DBackground background = ED_view3d_background_get(
+        state.scene, state.v3d, state.object_mode);
+    if (background.from_mode) {
+      return float4(float3(background.color), 1.0f);
     }
     float4 color;
     ui::theme::get_color_3fv(TH_BACK, color);

@@ -28,7 +28,9 @@ NATIVE = {
     "Rendering": ("Timeline",),
     "UV Editing": ("UV Editor",),
     "Texture Paint": ("Image Editor",),
-    "Shading": ("Shader Editor", "Image Editor", "File Browser"),
+    # (-=S=- usd 12-22, rule 19: no File Browser: in Touch it is iPadOS's own browser, with no
+    # header groups in the bar, `test_drawer_file_browser_system.py`.)
+    "Shading": ("Shader Editor", "Image Editor"),
     "Compositing": ("Image Editor", "Timeline"),
     "Geometry Nodes": ("Geometry Node Editor", "Timeline", "Spreadsheet"),
     "Scripting": ("Python Console",),

@@ -1235,6 +1235,14 @@ static SKToggleButton *anim_toggle_make(const int setting)
   [self removeRenameOutside];
 }
 
+/** The old name applied: Blender's own rename ends with it (put away here alone, the field came
+ * back with Blender's next rows). */
+- (void)cancelRename
+{
+  _rename.text = _renameName;
+  [_rename resignFirstResponder];
+}
+
 - (void)removeRenameOutside
 {
   for (UITapGestureRecognizer *tap in _renameOutside) {
@@ -1350,7 +1358,13 @@ static SKToggleButton *anim_toggle_make(const int setting)
   [self dropRename];
   _renameIndex = row.index;
   _renameName = [NSString stringWithUTF8String:row.name.c_str()] ?: @"";
-  _rename = [[UITextField alloc] initWithFrame:frame];
+  SKKitTextField *rename = [[SKKitTextField alloc] initWithFrame:frame];
+  /* -=S=- (editors, 12-23, A40) Esc cancels, as in Blender's own text entry. */
+  __weak __typeof(self) weak_self = self;
+  rename.escapeHandler = ^{
+    [weak_self cancelRename];
+  };
+  _rename = rename;
   _rename.text = _renameName;
   _rename.font = [SKTheme bodyFontForTraits:self.traitCollection];
   _rename.textColor = UIColor.whiteColor;

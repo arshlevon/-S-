@@ -252,12 +252,20 @@ bool WM_ios_transform_frame();
  * preferences and apart from them (each interface has its own set), so an app update keeps it. */
 int WM_ios_startup_interface_get();
 void WM_ios_startup_interface_set(int style);
+/** -=S=- (usd, 12-23, issue 46) A person set a 3D view's Viewport Gizmos > Navigate to `on` with
+ * one of Touch's own controls: new files and launches start with it so. */
+void WM_ios_touch_navigate_gizmo_note(bool on);
 /** Touch-friendly behavior applies: Classic on iOS. */
 bool WM_ios_touch_ux();
 /** Called for every event converted from GHOST with its #GHOST_TIOSTouchFlags. */
 void WM_ios_touch_note_event(unsigned char ios_touch);
 /** Called for every mouse-button event converted from GHOST. */
 void WM_ios_touch_note_button(unsigned char ios_touch, bool press);
+/** -=S=- (sculpt, 12-24, A77) The Apple Pencil pressed: as a finger's press. */
+void WM_ios_touch_note_pencil_press();
+/** -=S=- (sculpt, 12-24, A77) Called when no touch presses any more: the window's last finger or
+ * Pencil went (lifted or cancelled), or a scroll, a pan or a pinch took the touch over. */
+void WM_ios_touch_note_contact_over();
 /** When the latest pointer input (touch, Pencil, pointer) arrived, in seconds. */
 double WM_ios_touch_last_input_time();
 /** When a person last pressed (a finger down, a click): a pointer that only moved (a hover,
@@ -267,7 +275,9 @@ double WM_ios_touch_last_press_time();
 unsigned char WM_ios_touch_last_flags();
 /** The most recent pointer input was a finger (not the Pencil or a hovering pointer). */
 bool WM_ios_touch_last_is_finger();
-/** A finger is pressing right now (between its press and release). */
+/** A finger or the Pencil is pressing right now: from its landing (the Pencil's: its press) to its
+ * release, or until a scroll, a pan or a pinch takes the touch over (as iPadOS drops a button's
+ * highlight then). Never a hover or a mouse. */
 bool WM_ios_touch_finger_down();
 /** The most recent pointer input was a hovering pointer (Pencil hover, trackpad, mouse). */
 bool WM_ios_touch_last_is_hover();

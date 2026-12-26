@@ -24,6 +24,7 @@ namespace blender {
 struct ARegion;
 struct bContext;
 struct bNode;
+struct bNodeTree;
 }  // namespace blender
 
 namespace blender::ed::sharit {
@@ -59,5 +60,16 @@ void node_descriptions_register();
  * hold); false where Blender's own way stands (Classic Desktop, Blender's own drawing).
  */
 bool node_place_added(bContext &C, bNode &node);
+
+/**
+ * -=S=- (editors, 12-25, A90) Edit Comment (a double click, F2, Return) in a node editor the
+ * native canvas shows: the node's settings open beside it with its text ready to type. True when
+ * done; false where Blender's own text box in the node stands. In Touch that box ended after one
+ * letter: the text was lost and the letters after it ran as shortcuts.
+ */
+bool node_comment_edit(const bContext *C,
+                       const ARegion &region,
+                       const bNodeTree &ntree,
+                       const bNode &node);
 
 }  // namespace blender::ed::sharit

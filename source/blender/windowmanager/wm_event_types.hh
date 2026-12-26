@@ -401,6 +401,10 @@ enum wmEventType : int16_t {
 
   /* XR events: 0x503x. */
   EVT_XR_ACTION = 0x5030, /* 20528 */
+
+  /* -=S=- (render, 12-25, UX rule 49) The hand beside the Pencil: the event loop's alone, no
+   * handler sees it (`wm_ios_hand.cc`). */
+  EVT_IOS_HAND = 0x5040, /* 20544 */
   /* ********** End of Blender internal events. ********** */
 };
 

@@ -280,9 +280,9 @@ def test_audit_nla_strip_panels(b):
             break
     time.sleep(0.8)
     opened = None
-    editors = [v for v in b.find(text="Editors", cls="SK*") if v.reachable]
-    if editors:
-        b.tap(editors[0])
+    # (12-22, UX rule 17: Touch has no way to the Editors list now; the bench opens it.)
+    if not b.find(cls=MENU_ROW):
+        b.editors_list_open()
         time.sleep(0.8)
         rows = [r.text for r in b.find(cls=MENU_ROW) if r.text]
         side = [r for r in b.find(cls=MENU_ROW) if r.text in ("Blender's Sidebar", "Sidebar")]

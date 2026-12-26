@@ -39,31 +39,58 @@ build, or the beta is full for now. Try again later, or sideload.
 You sideload -=S=- onto your iPad yourself, signed with **your own Apple ID**. A free Apple ID is
 enough.
 
+### Signing in fails with error -20970
+
+**As of 26 December 2026.** Since 25 December, Apple turns down sign-ins from AltServer, SideStore and
+similar tools with **error -20970**, "Your account information was entered incorrectly", even when it
+is correct ([AltStore's report](https://github.com/altstoreio/AltStore/issues/1922)).
+
+- Check your Apple ID's address for a typo once. Then stop: too many attempts can lock the account.
+- Don't change your password because of this.
+- Wait for an update of AltServer, or try [SideInstaller](https://github.com/FrizzleM/SideInstaller)
+  2.7.1 or newer on iPadOS 27. Its maker says it signs in again, and it can install an `.ipa` file.
+  Get it only from that page or from [sideinstaller.net](https://sideinstaller.net/); its page warns
+  of a fake copy. Like the other tools, it asks for your Apple ID, so a separate free one is safer.
+
+**We have not tested `S-beta-1.06.ipa` with AltStore, SideInstaller or any other sideloading tool
+yet.** Test builds of beta 1.06, installed from a Mac, ran on an iPad Pro. If you try it, please
+[tell us](https://github.com/arshlevon/-S-/issues) how it went.
+
 ### Before you start
 
 - **An iPad** on iPadOS 17.4 or later (needed by AltStore; SideStore needs 15.0 or later).
-  The app needs an M1 or A14 chip or newer and was tested on an iPad Pro 13-inch (M5).
+  Tested on an iPad Pro 13-inch (M5).
 - **A Mac or a Windows PC** for the first install, and a USB cable for the iPad.
 - **An Apple ID.** You can make a separate free one just for sideloading if you prefer.
-- **The app file**: download `S-beta-1.05.ipa` from the
+- **The app file**: download `S-beta-1.06.ipa` from the
   [latest release](https://github.com/arshlevon/-S-/releases/latest) and keep it where you can find
   it. AltStore and SideStore install it from the iPad's Files app, so save a copy there too
   (AirDrop, iCloud Drive or a cable).
 
 ### Option A: AltStore Classic (recommended for sideloading)
 
-AltStore signs every part of the app, including the Python modules -=S=- loads, and supports the
-larger memory allowance Blender needs (AltStore 2.2 and later).
+AltStore signs every part of the app, including the Python modules -=S=- loads.
+
+**Large files:** iPadOS gives an app a larger memory allowance only if the app asks for it.
+`S-beta-1.06.ipa` asks; beta 1.05's file didn't, and could close on a large file
+([issue 50](https://github.com/arshlevon/-S-/issues/50)). Install the new file; refreshing an installed
+beta 1.05 is not enough. Not every iPad model gets the larger allowance.
+We have not checked this on an iPad yet: please tell us whether your large files open.
 
 **On a Mac** (macOS 11 or later),
 [AltStore's guide](https://faq.altstore.io/altstore-classic/how-to-install-altstore-macos):
 
 1. Download AltServer from [altstore.io](https://altstore.io), move it to Applications and open it.
-   It lives in the menu bar.
+   **It has no window:** look for its diamond icon in the menu bar, at the top right of the screen.
+   On macOS 27 use AltServer 1.8.7 or newer; older versions had trouble signing in.
 2. Plug in the iPad, unlock it, and tap **Trust** if it asks.
 3. In Finder, select the iPad and turn on **Show this iPad when on Wi-Fi**, so AltStore can refresh
    over Wi-Fi later.
 4. In AltServer's menu choose **Install AltStore**, pick your iPad, and sign in with your Apple ID.
+
+**If you have a paid Apple developer account,** sign in with a separate free Apple ID instead. With
+the paid one, AltServer can revoke your iOS development certificate (it warns you first), and apps
+you installed with Xcode may stop opening.
 
 **On Windows** (Windows 10 or later),
 [AltStore's guide](https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows):
@@ -81,7 +108,7 @@ larger memory allowance Blender needs (AltStore 2.2 and later).
 5. Open **Settings > General > VPN & Device Management**, tap your Apple ID, and trust it (on iPadOS
    18 and later the button is **Allow & Restart**).
 6. Turn on **Developer Mode**: see [below](#developer-mode).
-7. Open AltStore, go to **My Apps**, tap **+**, and choose `S-beta-1.05.ipa` in Files. Wait while it
+7. Open AltStore, go to **My Apps**, tap **+**, and choose `S-beta-1.06.ipa` in Files. Wait while it
    installs (the file is large; it can take a few minutes).
 
 **Refreshing:** AltStore refreshes in the background while your computer runs AltServer on the same
@@ -96,7 +123,7 @@ VPN app and a pairing file), so choose it if you don't want to keep a computer a
 Follow [SideStore's installation guide](https://docs.sidestore.io/docs/installation/prerequisites):
 you'll install the **iloader** app on a computer and the **LocalDevVPN** app on the iPad, install
 SideStore with iloader, trust it, turn on Developer Mode, and connect LocalDevVPN. Then in SideStore,
-open **My Apps**, tap **+**, and choose `S-beta-1.05.ipa`. Keep LocalDevVPN connected (on Wi-Fi)
+open **My Apps**, tap **+**, and choose `S-beta-1.06.ipa`. Keep LocalDevVPN connected (on Wi-Fi)
 whenever you install or refresh.
 
 SideStore counts as one of your 3 apps.
@@ -104,7 +131,7 @@ SideStore counts as one of your 3 apps.
 ### Option C: Sideloadly
 
 [Sideloadly](https://sideloadly.io) (Mac or Windows; on Windows it needs Apple's own iTunes and
-iCloud) has the fewest steps: drag `S-beta-1.05.ipa` into it, enter your Apple ID, start, then trust
+iCloud) has the fewest steps: drag `S-beta-1.06.ipa` into it, enter your Apple ID, start, then trust
 the app and turn on Developer Mode on the iPad. It can refresh in the background while your computer
 is on the same network.
 
@@ -137,6 +164,12 @@ iPadOS asks for Developer Mode before it opens sideloaded apps
 - **The app closes as soon as it opens**: try AltStore if you used another tool, and report it.
 - Anything else: [open an issue](https://github.com/arshlevon/-S-/issues/new) with your iPad model,
   iPadOS version, how you installed, and what happened.
+
+## What iPadOS asks for
+
+- **Bluetooth.** -=S=- uses it to read your Apple Pencil's battery level, which it shows at the top
+  of the screen, and to connect Nintendo Switch 2 controllers. Of the devices with a battery level,
+  it connects only to an Apple Pencil. If you say no, everything else works.
 
 ## Your files
 

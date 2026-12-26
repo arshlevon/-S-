@@ -78,6 +78,10 @@ FOUNDATION_EXPORT NSNotificationName const SKPuckControlsStickTappedNotification
                  noZ:(BOOL)noZ
               colors:(NSArray<UIColor *> *)colors;
 
+/** (-=S=- editors, 12-23, rule 25) The Slim puck's: L1 and L2 hidden and no room for them; the
+ * view is only the stick's circle (the axis puck's, while a transform runs). NO by default. */
+@property(nonatomic) BOOL shouldersHidden;
+
 /** Lets go of everything (the controls hide): the stick back to the middle, L1 and L2 up. */
 - (void)releaseAll;
 

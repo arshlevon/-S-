@@ -564,6 +564,13 @@ static NSString *degrees(CGFloat hue)
   return @[ _ax_hue, _ax_sat ];
 }
 
+/* -=S=- (usd, 12-24, A47) The pointer's effect: none, the pointer works on what is
+ * drawn here (#SKControl.sk_pointerEffect). */
+- (SKPointerEffect)sk_pointerEffect
+{
+  return SKPointerEffectNone;
+}
+
 @end
 
 /* -------------------------------------------------------------------- */
@@ -944,6 +951,13 @@ typedef NS_ENUM(NSInteger, SKComponent) { SKComponentHue, SKComponentSat, SKComp
   _ax_x.accessibilityHint = self.tooltip;
   _ax_y.accessibilityHint = self.tooltip;
   return @[ _ax_x, _ax_y ];
+}
+
+/* -=S=- (usd, 12-24, A47) The pointer's effect: none, the pointer works on what is
+ * drawn here (#SKControl.sk_pointerEffect). */
+- (SKPointerEffect)sk_pointerEffect
+{
+  return SKPointerEffectNone;
 }
 
 @end
@@ -1439,6 +1453,13 @@ typedef NS_ENUM(NSInteger, SKComponent) { SKComponentHue, SKComponentSat, SKComp
   [self accessibilityStep:-1];
 }
 
+/* -=S=- (usd, 12-24, A47) The pointer's effect: none, the pointer works on what is
+ * drawn here (#SKControl.sk_pointerEffect). */
+- (SKPointerEffect)sk_pointerEffect
+{
+  return SKPointerEffectNone;
+}
+
 @end
 
 /* -------------------------------------------------------------------- */
@@ -1701,6 +1722,11 @@ static const CGFloat k_swatch_state_border = 3.0;
                      previewForLiftingItem:(UIDragItem *)item
                                    session:(id<UIDragSession>)session
 {
+  /* -=S=- (interface, 12-22) UIKit raises on a preview of a view in no window
+   * (UITargetedPreview.m:47), which ends the app: no lift preview then. */
+  if (self.window == nil) {
+    return nil;
+  }
   UIDragPreviewParameters *params = [[UIDragPreviewParameters alloc] init];
   params.visiblePath = [UIBezierPath bezierPathWithRoundedRect:self.bounds
                                                   cornerRadius:SKTheme.fieldCornerRadius];
@@ -1809,6 +1835,12 @@ static const CGFloat k_swatch_state_border = 3.0;
     return nil;
   }
   return @[ [[UIAccessibilityLocationDescriptor alloc] initWithName:@"Drop color" view:self] ];
+}
+
+/* -=S=- (usd, 12-24, A47) The pointer's effect (#SKControl.sk_pointerEffect). */
+- (SKPointerEffect)sk_pointerEffect
+{
+  return self.bounds.size.width <= 48.0 ? SKPointerEffectLift : SKPointerEffectHover;
 }
 
 @end
@@ -2067,6 +2099,13 @@ static const CGFloat k_wheel_cap = 220.0;
   if (_edits > 0 && --_edits == 0) {
     [self sendActionsForControlEvents:UIControlEventEditingDidEnd];
   }
+}
+
+/* -=S=- (usd, 12-24, A47) The pointer's effect: none, the pointer works on what is
+ * drawn here (#SKControl.sk_pointerEffect). */
+- (SKPointerEffect)sk_pointerEffect
+{
+  return SKPointerEffectNone;
 }
 
 @end

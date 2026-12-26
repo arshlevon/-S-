@@ -985,8 +985,10 @@ def _hand_over(path):
 
 
 def test_usd_a_file_from_another_app_is_imported_into_the_open_file(b):
-    """A .usda cube handed over from outside the app: imported beside what the scene had, the
-    open file stays the open file, one undo step ("Import USD") that takes the cube back out."""
+    """A .usda cube handed over from outside the app: USD's Import sheet first (one file, one
+    behaviour: as the same file chosen through Import, the master 12-22), then imported beside what
+    the scene had, the open file stays the open file, one undo step ("Import USD") that takes the
+    cube back out. The import runs after the sheet, so the document's access lasts until then."""
     src = _outside("handed_over.usda")
     with open(src, "w") as f:
         f.write(CUBE_USDA)
@@ -1000,16 +1002,24 @@ def test_usd_a_file_from_another_app_is_imported_into_the_open_file(b):
     before = steps.undo_steps(b)
 
     _hand_over(src)
+    import test_core
+    b.wait_until(lambda: "file import for WM_OT_usd_import" in
+                 test_core._header_step(b, "settings:read"), timeout=15.0,
+                 what="USD's Import sheet for the handed-over file")
+    assert "Cube" not in b.py("result = [o.name for o in bpy.data.objects]"), (
+        "imported before the sheet's Import")
+    b.tap(_sheet_button(b, "Import"))
     b.wait_until(lambda: "Cube" in b.py("result = [o.name for o in bpy.data.objects]"),
                  timeout=15.0, what="the handed-over cube imported")
     got = b.py("result = [sorted(o.name for o in bpy.data.objects), bpy.data.filepath,\n"
                "          len(bpy.data.objects['Cube'].data.vertices)]")
     assert got == [["Cube", "Mine"], before_file, 8], got
+    # Through its Import sheet, as File > Import runs it: Blender's "Import USD", then the USD
+    # importer's own "USD Import Finished" (it pushes one when run from its file selector).
     made = steps.undo_steps(b)[len(before):]
-    assert made == ["Import USD"], made
+    assert made == ["Import USD", "USD Import Finished"], made
 
-    assert steps.undo_steps(b)[-1] == "Import USD"
-    b.py("bpy.ops.ed.undo()\nresult = 0")
+    b.py("for _i in range(%d):\n    bpy.ops.ed.undo()\nresult = 0" % len(made))
     got = b.py("result = sorted(o.name for o in bpy.data.objects)")
     assert got == ["Mine"], got
 

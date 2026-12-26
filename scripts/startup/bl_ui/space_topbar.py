@@ -188,7 +188,8 @@ class TOPBAR_MT_editor_menus(Menu):
 
         layout.menu("TOPBAR_MT_render")
 
-        if bpy.data.project:
+        # -=S=- (editors, 12-25) Its one row opens a Blender-drawn window: not in Touch.
+        if bpy.data.project and context.preferences.view.interface_style != 'TOUCH':
             layout.menu("TOPBAR_MT_project")
 
         layout.menu("TOPBAR_MT_window")

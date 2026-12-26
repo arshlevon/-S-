@@ -52,7 +52,12 @@ static UIWindow *window_of(UIView *view)
                                              modifierFlags:0
                                                     action:@selector(sk_escape:)];
   escape.wantsPriorityOverSystemBehavior = YES;
-  return @[ escape ];
+  /* -=S=- (interface, 12-24) Command-period cancels too: a Magic Keyboard may have no Esc key. */
+  UIKeyCommand *period = [UIKeyCommand keyCommandWithInput:@"."
+                                             modifierFlags:UIKeyModifierCommand
+                                                    action:@selector(sk_escape:)];
+  period.wantsPriorityOverSystemBehavior = YES;
+  return @[ escape, period ];
 }
 
 - (void)sk_escape:(id)sender
@@ -85,6 +90,7 @@ static UIWindow *window_of(UIView *view)
 @property(nonatomic) CGRect lastAnchor;     /* In the overlay's coordinates. */
 @property(nonatomic) CGSize preferredSize;
 @property(nonatomic) SKPopoverOptions options;
+@property(nonatomic) CGPoint contentPoint; /* (#SKPopoverOptionUnderPoint) */
 @property(nonatomic, copy, nullable) void (^onDismiss)(SKPopoverDismissReason reason);
 @property(nonatomic, weak) SKOverlayHostView *host;
 @property(nonatomic) BOOL dismissing;
@@ -431,6 +437,15 @@ static CGRect place(CGRect usable, CGRect anchor, CGSize preferred, SKPopoverOpt
 
 - (CGRect)sk_frameFor:(SKPopoverPresentation *)p
 {
+  if (p.options & SKPopoverOptionUnderPoint) {
+    const CGRect usable = SKOverlayUsableRect(self);
+    const CGRect anchor = [self sk_anchorFor:p];
+    return clamp_into(CGRectMake(CGRectGetMidX(anchor) - p.contentPoint.x,
+                                 CGRectGetMidY(anchor) - p.contentPoint.y,
+                                 MIN(p.preferredSize.width, usable.size.width),
+                                 MIN(p.preferredSize.height, usable.size.height)),
+                      usable);
+  }
   return place(SKOverlayUsableRect(self), [self sk_anchorFor:p], p.preferredSize, p.options);
 }
 
@@ -624,6 +639,13 @@ static UIView *find_first_responder(UIView *view)
   return nil;
 }
 
+/** -=S=- (editors, 12-23, A40) The keyboard goes back to Blender, if nothing else takes it (Blender's
+ * window, `GHOST_WindowIOS.mm`, listens by this name). */
+static void popover_let_go_of_keys(void)
+{
+  [[NSNotificationCenter defaultCenter] postNotificationName:@"SharitPopoverLetGoOfKeys" object:nil];
+}
+
 static void popover_dismiss(SKPopoverPresentation *p, SKPopoverDismissReason reason, BOOL animated)
 {
   if (p.dismissing) {
@@ -648,6 +670,7 @@ static void popover_dismiss(SKPopoverPresentation *p, SKPopoverDismissReason rea
   container.userInteractionEnabled = NO;
   container.accessibilityViewIsModal = NO;
   [find_first_responder(container) resignFirstResponder];
+  popover_let_go_of_keys();
 
   /* Tell the owner first: it may present the next popover from its callback. */
   void (^on_dismiss)(SKPopoverDismissReason) = p.onDismiss;
@@ -662,6 +685,7 @@ static void popover_dismiss(SKPopoverPresentation *p, SKPopoverDismissReason rea
   }
   if (!animated || window_of(container) == nil) {
     [container removeFromSuperview];
+    popover_let_go_of_keys();
     return;
   }
   /* Shrink back into the source (or just fade under Reduce Motion). */
@@ -684,10 +708,51 @@ static void popover_dismiss(SKPopoverPresentation *p, SKPopoverDismissReason rea
                    }
                    completion:^(BOOL finished) {
                      [container removeFromSuperview];
+                     popover_let_go_of_keys(); /* (The container can hold them until now.) */
                    }];
 }
 
+static BOOL (^g_escape_elsewhere)(void) = nil;
+
+/** -=S=- (interface, 12-24) Esc (or Command-period) came to Blender's window with a popover shown:
+ * the popover holds the keyboard in its own window only, which is not the key window.
+ * `GHOST_WindowIOS.mm` asks by this name before Blender gets the key; the topmost popover closes
+ * and says so. */
+static void popover_listen_for_escape(void)
+{
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    [[NSNotificationCenter defaultCenter]
+        addObserverForName:@"SharitEscapePressed"
+                    object:nil
+                     queue:nil
+                usingBlock:^(NSNotification *note) {
+                  SKPopoverPresentation *top = g_current;
+                  for (SKPopoverPresentation *q in g_submenus) {
+                    top = q.dismissing ? top : q; /* (The one opened last.) */
+                  }
+                  if (top == nil || top.dismissing || top.container.window == nil ||
+                      (g_escape_elsewhere && g_escape_elsewhere()))
+                  {
+                    return;
+                  }
+                  ((NSMutableDictionary *)note.object)[@"taken"] = @YES;
+                  top.container.escapeHandler();
+                }];
+  });
+}
+
 @implementation SKPopover
+
++ (BOOL (^)(void))escapeElsewhere
+{
+  return g_escape_elsewhere;
+}
+
++ (void)setEscapeElsewhere:(BOOL (^)(void))elsewhere
+{
+  g_escape_elsewhere = [elsewhere copy];
+}
 
 + (void)presentContent:(UIView *)content
          preferredSize:(CGSize)size
@@ -713,6 +778,39 @@ static void popover_dismiss(SKPopoverPresentation *p, SKPopoverDismissReason rea
                options:(SKPopoverOptions)options
              onDismiss:(void (^)(SKPopoverDismissReason))on_dismiss
 {
+  [self sk_presentContent:content
+            preferredSize:size
+                 fromRect:rect
+                   inView:view
+                  options:options
+             contentPoint:CGPointZero
+                onDismiss:on_dismiss];
+}
+
++ (void)presentContent:(UIView *)content
+         preferredSize:(CGSize)size
+          contentPoint:(CGPoint)content_point
+               atPoint:(CGPoint)point
+                inView:(UIView *)view
+             onDismiss:(void (^)(SKPopoverDismissReason))on_dismiss
+{
+  [self sk_presentContent:content
+            preferredSize:size
+                 fromRect:CGRectMake(point.x - 1.0, point.y - 1.0, 2.0, 2.0)
+                   inView:view
+                  options:SKPopoverOptionUnderPoint
+             contentPoint:content_point
+                onDismiss:on_dismiss];
+}
+
++ (void)sk_presentContent:(UIView *)content
+            preferredSize:(CGSize)size
+                 fromRect:(CGRect)rect
+                   inView:(UIView *)view
+                  options:(SKPopoverOptions)options
+             contentPoint:(CGPoint)content_point
+                onDismiss:(void (^)(SKPopoverDismissReason))on_dismiss
+{
   UIWindow *window = window_of(view);
   if (window == nil) {
     return;
@@ -729,6 +827,7 @@ static void popover_dismiss(SKPopoverPresentation *p, SKPopoverDismissReason rea
   p.sourceRect = rect;
   p.preferredSize = size;
   p.options = options;
+  p.contentPoint = content_point;
   p.onDismiss = on_dismiss;
   p.host = host;
 
@@ -763,6 +862,7 @@ static void popover_dismiss(SKPopoverPresentation *p, SKPopoverDismissReason rea
 
   host.current = p;
   g_current = p;
+  popover_listen_for_escape();
   [host addSubview:container];
   [host layoutIfNeeded];
 
@@ -777,11 +877,11 @@ static void popover_dismiss(SKPopoverPresentation *p, SKPopoverDismissReason rea
   if (!SKTheme.reduceMotion) {
     container.transform = morph_transform(frame, anchor);
   }
-  [SKTheme animate:^{
+  [SKTheme animateArrival:^{ /* (-=S=- interface, 12-23, A8) */
     container.alpha = 1.0;
     container.transform = CGAffineTransformIdentity;
   }
-        completion:nil];
+               completion:nil];
 
   /* Keyboard focus: the content's own field if it took it, else the content, else the
    * container (so Escape works). */
@@ -868,11 +968,11 @@ static void popover_dismiss(SKPopoverPresentation *p, SKPopoverDismissReason rea
   if (!SKTheme.reduceMotion) {
     container.transform = morph_transform(frame, anchor);
   }
-  [SKTheme animate:^{
+  [SKTheme animateArrival:^{ /* (-=S=- interface, 12-23, A8) */
     container.alpha = 1.0;
     container.transform = CGAffineTransformIdentity;
   }
-        completion:nil];
+               completion:nil];
   UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, content);
 }
 

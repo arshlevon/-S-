@@ -37,10 +37,11 @@ def _blenders_sidebar(b, space):
 
 def _full_screen_opens_it(b, name, ui_type, space):
     """-=S=- (editors, 12-18; the master: "nothing Blender-drawn in Touch") Full screen, the
-    Editors list's Blender's Own > Sidebar opens the editor's sidebar natively, the set the drawer
+    toolbar's N Panel (since 12-21; the Editors list's Sidebar before) opens the editor's sidebar
+    natively in its pane, the set the drawer
     bar's Sidebar button opens (interface, 12-16: every category, the panels the layout reader
     reads whole); Blender's own sidebar region is never drawn, and no row offers it. An editor
-    whose sidebar holds nothing (the NLA with no strip active) has no Sidebar row."""
+    whose sidebar holds nothing (the NLA with no strip active) has the N Panel dimmed."""
     anim._layout_with(b, name, ui_type)
     b.py(search.KEYS)
     anim._native(b, name)
@@ -50,17 +51,18 @@ def _full_screen_opens_it(b, name, ui_type, space):
         assert not chrome._region_shown(b, space, "UI"), "the sidebar is open before it is asked for"
         own = [r.text for r in steps.editors_list(b).get("Blender's Own", [])]
         steps.close_list(b)
-        assert "Blender's Sidebar" not in own, "the Editors list offers Blender's sidebar: %r" % own
-        if "Sidebar" not in own:
+        assert not own, "the Editors list has Blender's Own rows: %r" % own
+        # (-=S=- interface, 12-21, U6: the toolbar's N Panel, its pane; dimmed when there is
+        # nothing.)
+        if not steps.pane_live(b, steps.NPANEL):
             return False
         chrome._blenders_own(b, "Sidebar")
-        b.wait_until(lambda: [p for p in b.native_popup_contents() if p["rows"]], timeout=5.0,
-                     what="the %s's sidebar natively, with rows (it shows %r)" % (
-                         name, b.native_popup_contents()))
+        b.wait_until(lambda: steps.pane_contents(b, steps.NPANEL)[1], timeout=5.0,
+                     what="the %s's sidebar natively in its pane (it shows %r)" % (
+                         name, steps.pane_contents(b, steps.NPANEL)))
         assert not chrome._region_shown(b, space, "UI"), "Blender's own sidebar opened too"
         assert not _blenders_sidebar(b, space), "Blender's own sidebar is drawn"
-        b.tap((40, 200))
-        b.wait_until(lambda: not b.native_popup_contents(), timeout=5.0, what="the sidebar closed")
+        steps.close_pane(b, steps.NPANEL)
         assert not _blenders_sidebar(b, space), "Blender's own sidebar is drawn after"
         return True
     finally:

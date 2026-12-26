@@ -116,7 +116,13 @@ void asset_tooltip(const asset_system::AssetRepresentation &asset,
 BIFIconID asset_preview_icon_id(const asset_system::AssetRepresentation &asset)
 {
   if (const PreviewImage *preview = asset.get_preview()) {
-    if (!BKE_previewimg_is_invalid(preview, ICON_SIZE_ICON)) {
+    /* -=S=- (usd, 12-23, the user: "giant pieces of space in between") A failed load is tagged on
+     * the size that was asked for only: the Asset Browser's list asks for the preview size, so an
+     * asset without a preview was drawn as an empty preview, with no type icon. Both come from
+     * one thumbnail: where one size has none, neither has. */
+    if (!BKE_previewimg_is_invalid(preview, ICON_SIZE_ICON) &&
+        !BKE_previewimg_is_invalid(preview, ICON_SIZE_PREVIEW))
+    {
       return preview->runtime->icon_id;
     }
   }

@@ -134,7 +134,7 @@ def _pick(b, where, under, name):
     entry behind it, a finger down on the slot sliding onto it (`dp._behind` reads its place)."""
     _to_palette(b, where)
     if name == under:
-        b.tap(pie._entry(b, name))
+        pie._tap(b, name)
     else:
         to = dp._behind(b, under, name)
         slot = pie._entry(b, under).center

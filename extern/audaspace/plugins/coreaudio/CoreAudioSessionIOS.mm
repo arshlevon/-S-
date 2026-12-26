@@ -78,7 +78,17 @@ bool AUD_coreaudio_ios_session_acquire()
 	dispatch_sync(session_queue(), ^{
 		session_held = true;
 		if(!session_active)
+		{
+			/* (usd, 12-25, rule 50) Input Sounds play in the category Ambient while no sound of
+			 * Blender's does (`sharit_show_input.mm`): Blender's own is taken back here. */
+			AVAudioSession* session = [AVAudioSession sharedInstance];
+			if([session.category isEqualToString:AVAudioSessionCategoryAmbient])
+				[session setCategory:AVAudioSessionCategoryPlayback
+				                mode:AVAudioSessionModeDefault
+				             options:0
+				               error:nil];
 			session_set_active(true);
+		}
 		active = session_active;
 	});
 	return active;
@@ -101,6 +111,19 @@ void AUD_coreaudio_ios_session_release(double seconds)
 		dispatch_sync(session_queue(), release);
 	else
 		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(seconds * NSEC_PER_SEC)), session_queue(), release);
+}
+
+bool AUD_coreaudio_ios_session_ambient()
+{
+	__block bool ambient = false;
+	dispatch_sync(session_queue(), ^{
+		AVAudioSession* session = [AVAudioSession sharedInstance];
+		if(!session_held && !session_active &&
+		   ![session.category isEqualToString:AVAudioSessionCategoryAmbient])
+			[session setCategory:AVAudioSessionCategoryAmbient error:nil];
+		ambient = [session.category isEqualToString:AVAudioSessionCategoryAmbient];
+	});
+	return ambient;
 }
 
 int AUD_coreaudio_ios_session_activations()

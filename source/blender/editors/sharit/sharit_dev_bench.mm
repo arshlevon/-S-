@@ -38,13 +38,20 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 
+#import "SKColorViews.h" /* -=S=- (interface, 12-22) #pointer_style_request_read */
 #import "SKControl.h"
+#import "SKMisc.h" /* -=S=- (sculpt, 12-24) SKScrollCue. */
+#import "SKImageViews.h" /* -=S=- (interface, 12-22) #pointer_style_request_read */
+#import "sharit_outliner_row.hh" /* -=S=- (interface, 12-23, H1) */
 #import "SKGlass.h"
 #import "SKOverlayList.h"
+#import "SKPopover.h"
 #import "SKPuck.h"
 #import "SKPullDown.h"
 #import "SKTheme.h"
+#import "SKTooltip.h" /* -=S=- (editors, 12-23) #SHARIT_benchTooltip */
 
+#include <map>
 #include <dlfcn.h>
 #include <mach/mach_time.h>
 #include <unistd.h>
@@ -53,7 +60,9 @@
 #include <cmath>
 #include <cstring>
 #include <dirent.h>
+#include <fstream> /* -=S=- (usd, 12-25) #dev_bench_popup_refused */
 #include <functional>
+#include <set>
 #include <optional>
 #include <string>
 #include <vector>
@@ -74,6 +83,8 @@
 #include "RNA_prototypes.hh"
 #include "DNA_node_types.h"
 #include "DNA_screen_types.h"
+#include "DNA_space_types.h" /* -=S=- (usd, 12-23) #pane_watch_drawer */
+#include "DNA_userdef_types.h" /* -=S=- (usd, 12-25) #dev_bench_popup_refused */
 #include "DNA_view3d_types.h" /* -=S=- (editors, 12-16) #view_turn_watch */
 #include "DNA_windowmanager_types.h"
 #include "wm_event_system.hh" /* -=S=- (editors, 12-16) #view_turn_watch: the modal handlers */
@@ -94,6 +105,8 @@
 #include "interface_intern.hh"
 
 #include "sharit_internal.hh"
+#include "sharit_pencil_gauge.hh"
+#include "sharit_dock_edge.hh"
 
 /* The pie system's own doors (`GHOST_NativeUIIOS.mm`): the Pencil's squeeze and double tap as
  * the window's Pencil delegate hands them over, iPadOS's Pencil setting made up, and a made-up
@@ -107,6 +120,8 @@ extern "C" void GHOST_iosPencilSettingBench(int ignore);
 extern "C" void GHOST_iosBenchGamepadSet(int on, uint32_t buttons, const float axes[6]);
 extern "C" void GHOST_iosBenchGamepadPower(int power_info);
 extern "C" void GHOST_iosBenchGamepadBattery(float level, int state);
+extern "C" void GHOST_iosPencilBatteryBench(int level);
+extern "C" bool GHOST_iosPencilBatteryAccepts(const char *name);
 extern "C" bool GHOST_iosBenchKey(
     long usage, const char *characters, const char *ignoring, long flags, bool down);
 /* The sculpt rail's Objects panel (`sharit_sculpt_objects.mm`): a held row shown and let go. */
@@ -132,6 +147,7 @@ std::string sculpt_objects_dev_drop(const std::string &name, double x, double y,
 - (void)_setPressure:(CGFloat)pressure resetPrevious:(BOOL)reset;
 - (void)_setMaximumPossiblePressure:(CGFloat)pressure;
 - (void)_setAltitudeAngle:(CGFloat)angle;
+- (void)_setIsPointerTouch:(BOOL)pointer;
 @end
 
 @interface UIEvent (SharitDevBench)
@@ -145,6 +161,49 @@ std::string sculpt_objects_dev_drop(const std::string &name, double x, double y,
 @end
 
 /** \} */
+
+/** -=S=- (usd, 12-24, rule 38) A display link's target (#pie_trace_request_read). */
+@interface SHPieTraceTicker : NSObject
+@property(nonatomic, copy) void (^frame)(CADisplayLink *link);
+- (void)tick:(CADisplayLink *)link;
+@end
+
+@implementation SHPieTraceTicker
+- (void)tick:(CADisplayLink *)link
+{
+  self.frame(link);
+}
+@end
+
+/** -=S=- (interface, 12-24, rule 46) The session of a drag the script carries on itself, after
+ * UIKit's own drag took the made touch at its lift: it has what our delegates ask a drag and a drop
+ * session for. In the app's own views only (#dev_drag_begin). */
+@interface SHDevDragSession : NSObject
+@property(nonatomic) CGPoint at; /* (Screen points.) */
+@property(nonatomic, copy) NSArray<UIDragItem *> *items;
+@property(nonatomic, strong) id localContext;
+@end
+
+@implementation SHDevDragSession
+- (CGPoint)locationInView:(UIView *)view
+{
+  UIWindow *window = [view isKindOfClass:UIWindow.class] ? (UIWindow *)view : view.window;
+  const CGPoint in_window = [window convertPoint:_at fromWindow:nil];
+  return view == window ? in_window : [view convertPoint:in_window fromView:nil];
+}
+- (id)localDragSession
+{
+  return self;
+}
+- (BOOL)allowsMoveOperation
+{
+  return YES;
+}
+- (BOOL)isRestrictedToDraggingApplication
+{
+  return NO;
+}
+@end
 
 namespace blender::ed::sharit {
 
@@ -160,12 +219,18 @@ using HidCreateFinger = HidEvent (*)(CFAllocatorRef, uint64_t, uint32_t, uint32_
                                      double, double, double, double, double, Boolean, Boolean,
                                      uint32_t);
 using HidAppend = void (*)(HidEvent, HidEvent, uint32_t);
+/* -=S=- (sculpt, 12-20, M0) A mouse's buttons ride on its touch event as a relative pointer event
+ * (UIKit reads them with `_UIEventHIDButtonMaskFromPointerEventAndChildren`): x, y, z moved, the
+ * buttons held, options. */
+using HidCreatePointer = HidEvent (*)(CFAllocatorRef, uint64_t, double, double, double, uint32_t,
+                                      uint32_t);
 using HidSetInt = void (*)(HidEvent, uint32_t, int);
 
 static HidCreateHand hid_create_hand = nullptr;
 static HidCreateFinger hid_create_finger = nullptr;
 static HidAppend hid_append = nullptr;
 static HidSetInt hid_set_int = nullptr;
+static HidCreatePointer hid_create_pointer = nullptr;
 
 static bool hid_load()
 {
@@ -177,6 +242,8 @@ static bool hid_load()
         dlsym(RTLD_DEFAULT, "IOHIDEventCreateDigitizerFingerEvent"));
     hid_append = HidAppend(dlsym(RTLD_DEFAULT, "IOHIDEventAppendEvent"));
     hid_set_int = HidSetInt(dlsym(RTLD_DEFAULT, "IOHIDEventSetIntegerValue"));
+    hid_create_pointer = HidCreatePointer(
+        dlsym(RTLD_DEFAULT, "IOHIDEventCreateRelativePointerEvent"));
   }
   return hid_create_hand && hid_create_finger && hid_append && hid_set_int;
 }
@@ -191,12 +258,24 @@ enum {
   HID_FIELD_DISPLAY_INTEGRATED = (11 << 16) + 25,
 };
 
+/** -=S=- (sculpt, M0) The buttons of the mouse whose touch is being played (UIEventButtonMask);
+ * -1: the touches are fingers or the Pencil. */
+static int g_pointer_buttons = -1;
+/** What UIKit made of the last mouse event (for the answer): its buttonMask, and the touch's type. */
+static long g_pointer_seen_mask = -1;
+static long g_pointer_seen_type = -1;
+
 /** One hand event with a finger event per touch (to be released by the caller). */
 static HidEvent hid_event_for(NSArray<UITouch *> *touches)
 {
   const uint64_t stamp = mach_absolute_time();
+  /* -=S=- (sculpt, 12-22, M0) A digitizer's touch, the hand's or a finger's, reads as the primary
+   * button in the event's buttonMask: a mouse's touch without its primary button (a right or a
+   * middle click) is in range, not touching, so the mask is the pointer event's alone. */
+  const bool no_primary = g_pointer_buttons >= 0 && !(g_pointer_buttons & 1);
   HidEvent hand = hid_create_hand(kCFAllocatorDefault, stamp, HID_TRANSDUCER_HAND, 0, 0,
-                                  HID_MASK_TOUCH, 0, 0, 0, 0, 0, 0, false, true, 0);
+                                  no_primary ? HID_MASK_RANGE : HID_MASK_TOUCH, 0, 0, 0, 0, 0, 0,
+                                  no_primary, !no_primary, 0);
   hid_set_int(hand, HID_FIELD_DISPLAY_INTEGRATED, 1);
   uint32_t index = 0;
   for (UITouch *touch in touches) {
@@ -204,13 +283,25 @@ static HidEvent hid_event_for(NSArray<UITouch *> *touches)
     const bool moved = touch.phase == UITouchPhaseMoved || touch.phase == UITouchPhaseStationary;
     const bool down = !(touch.phase == UITouchPhaseEnded || touch.phase == UITouchPhaseCancelled);
     const CGPoint at = [touch locationInView:touch.window];
+    const bool touching = down && !no_primary;
     HidEvent finger = hid_create_finger(kCFAllocatorDefault, stamp, index, 2,
                                         moved ? HID_MASK_POSITION :
                                                 (HID_MASK_RANGE | HID_MASK_TOUCH),
-                                        at.x, at.y, 0, 0, 0, down, down, 0);
+                                        at.x, at.y, 0, 0, 0, down, touching, 0);
     hid_set_int(finger, HID_FIELD_DISPLAY_INTEGRATED, 1);
     hid_append(hand, finger, 0);
     CFRelease(finger);
+  }
+  if (g_pointer_buttons >= 0 && hid_create_pointer) {
+    /* -=S=- (sculpt, M0) A mouse's touch: the buttons it holds (none at its release). */
+    const bool held = touches.count > 0 && touches.firstObject.phase != UITouchPhaseEnded &&
+                      touches.firstObject.phase != UITouchPhaseCancelled;
+    HidEvent pointer = hid_create_pointer(
+        kCFAllocatorDefault, stamp, 0.0, 0.0, 0.0, held ? uint32_t(g_pointer_buttons) : 0u, 0);
+    if (pointer) {
+      hid_append(hand, pointer, 0);
+      CFRelease(pointer);
+    }
   }
   return hand;
 }
@@ -271,6 +362,85 @@ static NSString *documents()
   return [NSString stringWithUTF8String:documents_dir().c_str()];
 }
 
+/** What a button is, for #dev_bench_popup_refused: "" for the kinds every native view takes. */
+static std::string refused_part(const ui::Button &but)
+{
+  const bool own = but.rnaprop != nullptr;
+  switch (but.type) {
+    case ui::ButtonType::Label:
+    case ui::ButtonType::Sepr:
+    case ui::ButtonType::SeprLine:
+    case ui::ButtonType::SeprSpacer:
+    case ui::ButtonType::Image:
+    case ui::ButtonType::Decorator:
+      return "";
+    case ui::ButtonType::But:
+      return but.optype ? std::string("an operator's button (") + but.optype->idname + ")" :
+             own        ? "a setting as a button" :
+                          "";
+    case ui::ButtonType::Roundbox:
+      return "a box";
+    case ui::ButtonType::Checkbox:
+    case ui::ButtonType::CheckboxN:
+      return own ? "" : "a check box that is no setting";
+    case ui::ButtonType::Text:
+    case ui::ButtonType::TextBox:
+      return own ? "" : "a text field that is no setting";
+    case ui::ButtonType::SearchMenu:
+      return own ? "a search field" : "a search field that is no setting";
+    case ui::ButtonType::Block:
+      return "a picker drawn by code";
+    case ui::ButtonType::Popover:
+    case ui::ButtonType::Pulldown:
+      return "a menu or popover button";
+    case ui::ButtonType::ListBox:
+    case ui::ButtonType::ListRow:
+    case ui::ButtonType::ViewItem:
+      return "a list";
+    case ui::ButtonType::PreviewTile:
+      return "a preview";
+    default:
+      return own ? "" : "button type " + std::to_string(int(but.type));
+  }
+}
+
+void dev_bench_popup_refused(const ui::Block &block)
+{
+  if (U.interface_style.style != USER_INTERFACE_STYLE_TOUCH) {
+    return;
+  }
+  std::string op, title;
+  std::set<std::string> parts;
+  int pushes = 0;
+  for (const std::unique_ptr<ui::Button> &but : block.buttons_ptrs) {
+    if (title.empty() && but->type == ui::ButtonType::Label) {
+      title = but->str;
+    }
+    if (op.empty() && but->rnaprop && but->rnapoin.type &&
+        RNA_struct_is_a(but->rnapoin.type, RNA_OperatorProperties))
+    {
+      op = RNA_struct_identifier(but->rnapoin.type);
+    }
+    if (but->type == ui::ButtonType::But && but->optype == nullptr && but->rnaprop == nullptr) {
+      pushes++;
+    }
+    const std::string part = refused_part(*but);
+    if (!part.empty()) {
+      parts.insert(part);
+    }
+  }
+  if (block.flag & ui::BLOCK_MOVEMOUSE_QUIT) {
+    parts.insert("closes when the pointer leaves");
+  }
+  std::string line = block.name + " | " + (op.empty() ? "\"" + title + "\"" : op) + " | " +
+                     std::to_string(pushes) + " buttons of its own";
+  for (const std::string &part : parts) {
+    line += ", " + part;
+  }
+  std::replace(line.begin(), line.end(), '\n', ' ');
+  std::ofstream(documents_dir() + "/run/sharit_popups_refused.txt", std::ios::app) << line << "\n";
+}
+
 static void write_answer(NSString *name, NSString *text)
 {
   NSString *dir = [documents() stringByAppendingPathComponent:@"run"];
@@ -297,6 +467,9 @@ struct Sample {
   CGPoint at;
   /** 0 to 1 for the Apple Pencil; negative: a finger (or, after the begin sample, unchanged). */
   double pressure = -1.0;
+  /** -=S=- (sculpt, M0) A mouse's touch: the buttons held (UIEventButtonMask: 1 primary, 2
+   * secondary, 4 the third); negative: not a mouse. */
+  int buttons = -1;
 };
 
 /** The Pencil's full force, as iPads report it. */
@@ -309,8 +482,14 @@ struct TouchPlay {
   double started = 0.0;
   int events = 0;
   std::string first_hit;
-  /** A finger's touch was taken over by UIKit's drag (the lift): the script ends there. */
+  /** A finger's touch was taken over by UIKit's drag (the lift): the script ends there, or carries
+   * the drag on itself (#dev_drag_begin). */
   bool lifted = false;
+  /** (interface, 12-24) When a popover was first seen up, and when it was gone again, while the
+   * script ran (ms from its start; -1: not seen). */
+  int popover_up = -1, popover_gone = -1;
+  /** (interface, 12-24) The view and the place each finger went down on. */
+  std::map<int, std::pair<__weak UIView *, CGPoint>> began;
 };
 
 static TouchPlay g_play;
@@ -330,9 +509,134 @@ static bool g_stick_lift_waits = false;
 static int g_steps_after_lift = 0;
 static bool g_orbit_this_turn = false;
 
+/** -=S=- (interface, 12-24, rule 46) The drag the script carries on: the finger, the drag's
+ * interaction, the drop's under the finger, and whether it has moved beyond the slop. */
+struct DevDrag {
+  int finger = -1;
+  SHDevDragSession *session = nil;
+  UIDragInteraction *drag = nil;
+  UIDropInteraction *drop = nil;
+  CGPoint from = {0, 0};
+  bool moved = false;
+  bool dropped = false;
+};
+static DevDrag g_dev_drag;
+
+/** The nearest interaction of `cls` at `view` or above it whose delegate is a class of the app's
+ * (UIKit's own lists have theirs, which take no made session). */
+static id dev_interaction(UIView *view, Class cls, bool (^takes)(id interaction))
+{
+  for (UIView *v = view; v != nil; v = v.superview) {
+    for (id<UIInteraction> i in v.interactions) {
+      if ([(NSObject *)i isKindOfClass:cls]) {
+        id delegate = [(id)i delegate];
+        if (delegate != nil &&
+            [NSBundle bundleForClass:[delegate class]] == NSBundle.mainBundle && takes(i))
+        {
+          return i;
+        }
+      }
+    }
+  }
+  return nil;
+}
+
+/** The lifted finger's drag, taken on by the script. False: nothing of the app's drags there. */
+static bool dev_drag_begin(const int finger)
+{
+  const auto began = g_play.began.find(finger);
+  if (began == g_play.began.end()) {
+    return false;
+  }
+  SHDevDragSession *session = [[SHDevDragSession alloc] init];
+  session.at = began->second.second;
+  __block NSArray<UIDragItem *> *items = nil;
+  UIDragInteraction *drag = dev_interaction(
+      began->second.first, UIDragInteraction.class, ^bool(id i) {
+        items = [[i delegate] dragInteraction:i itemsForBeginningSession:(id)session];
+        return items.count > 0;
+      });
+  if (drag == nil) {
+    return false;
+  }
+  session.items = items;
+  g_dev_drag = DevDrag();
+  g_dev_drag.finger = finger;
+  g_dev_drag.session = session;
+  g_dev_drag.drag = drag;
+  g_dev_drag.from = session.at;
+  /* (UIKit's own drag of the row ends here: it has no finger to follow.) */
+  drag.enabled = NO;
+  drag.enabled = YES;
+  return true;
+}
+
+/** The delegates' calls as UIKit makes them: the drag begins once the finger is 10 pt away, the
+ * drop interaction under the finger is asked at each move, and has the drop at the lift. */
+static void dev_drag_sample(const CGPoint at, const char phase)
+{
+  DevDrag &d = g_dev_drag;
+  id<UIDragInteractionDelegate> from = d.drag.delegate;
+  id<UIDragSession, UIDropSession> session = (id)d.session;
+  d.session.at = at;
+  if (phase == 'm') {
+    if (!d.moved) {
+      if (hypot(at.x - d.from.x, at.y - d.from.y) <= 10.0) {
+        return;
+      }
+      d.moved = true;
+      if ([from respondsToSelector:@selector(dragInteraction:sessionWillBegin:)]) {
+        [from dragInteraction:d.drag sessionWillBegin:session];
+      }
+    }
+    if ([from respondsToSelector:@selector(dragInteraction:sessionDidMove:)]) {
+      [from dragInteraction:d.drag sessionDidMove:session];
+    }
+    UIDropInteraction *under = dev_interaction(
+        view_at(at, nullptr), UIDropInteraction.class, ^bool(id i) {
+          id<UIDropInteractionDelegate> to = [i delegate];
+          return ![to respondsToSelector:@selector(dropInteraction:canHandleSession:)] ||
+                 [to dropInteraction:i canHandleSession:session];
+        });
+    if (d.drop != nil && d.drop != under) {
+      id<UIDropInteractionDelegate> to = d.drop.delegate;
+      if ([to respondsToSelector:@selector(dropInteraction:sessionDidExit:)]) {
+        [to dropInteraction:d.drop sessionDidExit:session];
+      }
+    }
+    d.drop = under;
+    d.dropped = false;
+    if (under != nil) {
+      id<UIDropInteractionDelegate> to = under.delegate;
+      if ([to respondsToSelector:@selector(dropInteraction:sessionDidUpdate:)]) {
+        const UIDropOperation op = [to dropInteraction:under sessionDidUpdate:session].operation;
+        d.dropped = op == UIDropOperationCopy || op == UIDropOperationMove;
+      }
+    }
+    return;
+  }
+  id<UIDropInteractionDelegate> to = d.drop.delegate;
+  const bool drops = phase == 'e' && d.moved && d.dropped;
+  if (drops && [to respondsToSelector:@selector(dropInteraction:performDrop:)]) {
+    [to dropInteraction:d.drop performDrop:session];
+  }
+  if ([to respondsToSelector:@selector(dropInteraction:sessionDidEnd:)]) {
+    [to dropInteraction:d.drop sessionDidEnd:session];
+  }
+  if ([from respondsToSelector:@selector(dragInteraction:session:didEndWithOperation:)]) {
+    [from dragInteraction:d.drag
+                    session:session
+        didEndWithOperation:drops ? UIDropOperationMove : UIDropOperationCancel];
+  }
+  d = DevDrag();
+}
+
 static void play_finish(const std::string &error)
 {
   g_playing = false;
+  if (g_dev_drag.finger >= 0) {
+    dev_drag_sample(g_dev_drag.session.at, 'c');
+  }
   /* A script that stopped half way leaves no finger down. */
   if (g_fingers.count > 0) {
     UIEvent *event = [UIApplication.sharedApplication _touchesEvent];
@@ -353,11 +657,19 @@ static void play_finish(const std::string &error)
     [g_fingers removeAllObjects];
   }
   NSString *text = error.empty() ?
-                       [NSString stringWithFormat:@"done %s events=%d hit=%s%s\n",
+                       [NSString stringWithFormat:@"done %s events=%d hit=%s%s popover=%d,%d%@\n",
                                                   g_play.token.c_str(),
                                                   g_play.events,
                                                   g_play.first_hit.c_str(),
-                                                  g_play.lifted ? " lifted=1" : ""] :
+                                                  g_play.lifted ? " lifted=1" : "",
+                                                  g_play.popover_up,
+                                                  g_play.popover_gone,
+                                                  g_pointer_seen_type >= 0 ?
+                                                      [NSString stringWithFormat:
+                                                                    @" mask=%ld type=%ld",
+                                                                    g_pointer_seen_mask,
+                                                                    g_pointer_seen_type] :
+                                                      @""] :
                        [NSString stringWithFormat:@"error %s %s\n",
                                                   g_play.token.c_str(),
                                                   error.c_str()];
@@ -379,6 +691,10 @@ static bool play_group(const size_t begin, const size_t end, std::string &r_erro
   for (size_t i = begin; i < end; i++) {
     const Sample &s = g_play.samples[i];
     NSNumber *key = @(s.finger);
+    if (s.finger == g_dev_drag.finger) {
+      dev_drag_sample(s.at, s.phase);
+      continue;
+    }
     UITouch *touch = g_fingers[key];
     if (s.phase == 'b') {
       if (touch != nil) {
@@ -417,6 +733,15 @@ static bool play_group(const size_t begin, const size_t end, std::string &r_erro
         }
         [touch _setPressure:s.pressure * PENCIL_MAX_FORCE resetPrevious:YES];
       }
+      if (s.buttons >= 0 && [touch respondsToSelector:@selector(_setType:)]) {
+        /* -=S=- (sculpt, M0) A mouse's (or a trackpad's click's) touch, as UIKit makes one. */
+        [touch _setType:UITouchTypeIndirectPointer];
+        if ([touch respondsToSelector:@selector(_setIsPointerTouch:)]) {
+          [touch _setIsPointerTouch:YES];
+        }
+        [touch setTapCount:1];
+        g_pointer_buttons = s.buttons;
+      }
       if ([touch respondsToSelector:@selector(_setIsTapToClick:)]) {
         [touch _setIsTapToClick:NO];
       }
@@ -430,6 +755,7 @@ static bool play_group(const size_t begin, const size_t end, std::string &r_erro
         [touch setGestureView:hit];
       }
       g_fingers[key] = touch;
+      g_play.began[s.finger] = {hit, s.at};
       if (g_play.first_hit.empty()) {
         g_play.first_hit = NSStringFromClass(hit.class).UTF8String;
       }
@@ -442,9 +768,14 @@ static bool play_group(const size_t begin, const size_t end, std::string &r_erro
       if (touch.window == nil) {
         if (touch.phase == UITouchPhaseCancelled) {
           /* UIKit's drag took the touch over (its lift): what follows is the system's own drag,
-           * which no made touch can carry. The script ends here, done, saying so. */
+           * which no made touch can carry. The script carries it on through our own delegates, or
+           * ends here, done, saying so. */
           [g_fingers removeObjectForKey:key];
           g_play.lifted = true;
+          if (dev_drag_begin(s.finger)) {
+            dev_drag_sample(s.at, s.phase);
+            continue;
+          }
           r_error = "";
           return false;
         }
@@ -453,6 +784,11 @@ static bool play_group(const size_t begin, const size_t end, std::string &r_erro
       }
       const CGPoint local = [touch.window convertPoint:s.at fromWindow:nil];
       [touch _setLocationInWindow:local resetPrevious:NO];
+      if (s.buttons >= 0) {
+        /* -=S=- (editors, 12-23) The buttons held at this moment: a press can change them (the right
+         * one pressed in a left drag). They stayed as they were at the touch's start. */
+        g_pointer_buttons = s.buttons;
+      }
       if (touch.type == UITouchTypePencil) {
         /* The Pencil lifts with no force; else the force given, or as it was. */
         if (s.phase != 'm') {
@@ -485,6 +821,9 @@ static bool play_group(const size_t begin, const size_t end, std::string &r_erro
       [g_fingers[key] setTimestamp:now];
     }
   }
+  if (g_fingers.count == 0) {
+    return true; /* (Only the drag the script carries on: no touch is left to send.) */
+  }
   NSArray<UITouch *> *touches = g_fingers.allValues;
   UIEvent *event = [UIApplication.sharedApplication _touchesEvent];
   [event _clearTouches];
@@ -496,6 +835,12 @@ static bool play_group(const size_t begin, const size_t end, std::string &r_erro
   }
   [UIApplication.sharedApplication sendEvent:event];
   CFRelease(hid);
+  if (g_pointer_buttons >= 0 && touches.count > 0) {
+    if (touches.firstObject.phase == UITouchPhaseBegan) {
+      g_pointer_seen_mask = long(event.buttonMask);
+      g_pointer_seen_type = long(touches.firstObject.type);
+    }
+  }
   g_play.events++;
   for (NSNumber *key in lifted) {
     [g_fingers removeObjectForKey:key];
@@ -511,6 +856,13 @@ static void play_step()
     return;
   }
   const double elapsed_ms = (CACurrentMediaTime() - g_play.started) * 1000.0;
+  if (SKPopover.currentContent != nil) {
+    g_play.popover_up = g_play.popover_up < 0 ? int(elapsed_ms) : g_play.popover_up;
+    g_play.popover_gone = -1;
+  }
+  else if (g_play.popover_up >= 0 && g_play.popover_gone < 0) {
+    g_play.popover_gone = int(elapsed_ms);
+  }
   const int ms = g_play.samples[g_play.next].ms;
   if (elapsed_ms < ms) {
     return;
@@ -536,11 +888,241 @@ static void play_step()
   }
 }
 
-static void touch_request_read(NSString *path)
+/* -------------------------------------------------------------------- */
+/** \name A pane's opening, timed
+ *
+ * -=S=- (interface, 12-23, the user: the N Panel and Add-ons panes "fade in slowly"; "I want
+ * them all to be pretty snappy") `Documents/sharit_pane_watch_request`: `id <token>`, then
+ * `arm <what>` (`view:<accessibility identifier>`, a pane of ours) or `result`.
+ * -=S=- (usd, 12-23) Also `class:<name>`, the
+ * most shown view of an Objective-C class (the kit's popovers have no identifier); `drawer:any`,
+ * the drawer's editor drawn; `drawer:changed`, the same with another editor than at the arm; and
+ * `gone:<any of these>`, how much of it has gone (a close). Armed, every display frame reads the
+ * pane: a view's on-screen opacity (its layers' and their parents', as drawn: the presentation
+ * layers); the first touch sent after the
+ * arm is the tap's time. The answer, `run/sharit_pane_watch.txt`: `done <token> armed`, or `done
+ * <token> tap=<ms> first=<ms> full=<ms>` (from the arm; -1: not yet), first the first frame any
+ * of it shows, full the first it shows whole.
+ * \{ */
+
+struct PaneWatch {
+  bool armed = false;
+  std::string what;
+  double armed_at = 0.0, tap = -1.0, first = -1.0, full = -1.0;
+  std::string drawer_was; /* (usd, 12-23) The drawer's editor when armed (`drawer:changed`). */
+};
+static PaneWatch g_pane_watch;
+
+static UIView *pane_watch_view(UIView *v, NSString *ident)
+{
+  if (v.hidden) {
+    return nil; /* (A kept Properties host, hidden: another one may show the same section.) */
+  }
+  if ([v.accessibilityIdentifier isEqualToString:ident]) {
+    return v;
+  }
+  for (UIView *sub in v.subviews) {
+    if (UIView *found = pane_watch_view(sub, ident)) {
+      return found;
+    }
+  }
+  return nil;
+}
+
+/** -=S=- (usd, 12-23) How much of `v` shows, 0 to 1: its layers' and their parents' opacity, as
+ * drawn. */
+static float pane_watch_opacity(UIView *v)
+{
+  if (v == nil || v.window == nil || v.bounds.size.width < 1.0) {
+    return 0.0f;
+  }
+  float opacity = 1.0f;
+  for (UIView *u = v; u != nil; u = u.superview) {
+    /* (-=S=- interface, 12-23: none until the view's first frame is on screen. Its model layer has
+     * the opacity an animation ends at, and once read as whole at the first frame.) */
+    CALayer *shown = u.layer.presentationLayer;
+    if (shown == nil) {
+      return 0.0f;
+    }
+    if (u.hidden || shown.hidden) {
+      return 0.0f;
+    }
+    opacity *= shown.opacity;
+  }
+  return opacity;
+}
+
+static float pane_watch_class(UIView *v, Class cls)
+{
+  float best = [v isKindOfClass:cls] ? pane_watch_opacity(v) : 0.0f;
+  for (UIView *sub in v.subviews) {
+    best = std::max(best, pane_watch_class(sub, cls));
+  }
+  return best;
+}
+
+/** The drawer's editor: its area, space type, `ui_type` and node tree in one string; "" with none,
+ * or with \a drawn while the drawer is closed or the editor has still to draw. */
+static std::string pane_watch_drawer(const bool drawn)
+{
+  wmWindowManager *wm = G_MAIN ? static_cast<wmWindowManager *>(G_MAIN->wm.first()) : nullptr;
+  wmWindow *win = wm ? static_cast<wmWindow *>(wm->windows.first()) : nullptr;
+  bScreen *screen = win ? WM_window_get_active_screen(win) : nullptr;
+  ScrArea *area = screen ? frame_drawer_area(screen, nullptr) : nullptr;
+  ARegion *region = area ? BKE_area_find_region_type(area, RGN_TYPE_WINDOW) : nullptr;
+  if (region == nullptr ||
+      (drawn && !(frame_drawer_open() && BLI_rcti_size_x(&region->winrct) > 0 &&
+                  region->runtime->visible && region->runtime->do_draw == 0)))
+  {
+    return "";
+  }
+  /* (The Timeline and the Dope Sheet share a space type, the node editors a `ui_type` group.) */
+  PointerRNA ptr = RNA_pointer_create_discrete(&screen->id, RNA_Area, area);
+  PropertyRNA *prop = RNA_struct_find_property(&ptr, "ui_type");
+  char head[96];
+  snprintf(head,
+           sizeof(head),
+           "%p/%d/%d/",
+           static_cast<void *>(area),
+           int(area->spacetype),
+           prop ? RNA_property_enum_get(&ptr, prop) : -1);
+  const SpaceNode *snode = area->spacetype == SPACE_NODE ?
+                               reinterpret_cast<const SpaceNode *>(area->spacedata.first()) :
+                               nullptr;
+  return std::string(head) + (snode ? snode->tree_idname : "");
+}
+
+/** How much of `what` shows, 0 to 1. */
+static float pane_watch_shown(const std::string &what)
+{
+  if (what.rfind("gone:", 0) == 0) {
+    return 1.0f - pane_watch_shown(what.substr(5));
+  }
+  if (what == "drawer:any" || what == "drawer:changed") {
+    const std::string now = pane_watch_drawer(true);
+    return (now.empty() || (what == "drawer:changed" && now == g_pane_watch.drawer_was)) ? 0.0f :
+                                                                                          1.0f;
+  }
+  if (what.rfind("class:", 0) == 0) {
+    Class cls = NSClassFromString([NSString stringWithUTF8String:what.c_str() + 6]);
+    float best = 0.0f;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+      if (cls != nil && [scene isKindOfClass:UIWindowScene.class]) {
+        for (UIWindow *w in ((UIWindowScene *)scene).windows) {
+          best = std::max(best, pane_watch_class(w, cls));
+        }
+      }
+    }
+    return best;
+  }
+  if (what.rfind("view:", 0) == 0) {
+    NSString *ident = [NSString stringWithUTF8String:what.c_str() + 5];
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+      if (![scene isKindOfClass:UIWindowScene.class]) {
+        continue;
+      }
+      for (UIWindow *w in ((UIWindowScene *)scene).windows) {
+        UIView *v = pane_watch_view(w, ident);
+        if (v == nil || v.bounds.size.width < 1.0) {
+          continue;
+        }
+        float opacity = 1.0f;
+        for (UIView *u = v; u != nil; u = u.superview) {
+          CALayer *shown = u.layer.presentationLayer; /* (nil: as #pane_watch_opacity.) */
+          if (shown == nil || u.hidden || shown.hidden) {
+            opacity = 0.0f;
+            break;
+          }
+          opacity *= shown.opacity;
+        }
+        return opacity;
+      }
+    }
+    return 0.0f;
+  }
+  return 0.0f;
+}
+
+}  // namespace blender::ed::sharit
+
+@interface SHPaneWatchTicker : NSObject
+@end
+
+@implementation SHPaneWatchTicker
+- (void)tick:(CADisplayLink *)link
+{
+  using namespace blender::ed::sharit;
+  if (!g_pane_watch.armed) {
+    [link invalidate];
+    return;
+  }
+  const double ms = (CACurrentMediaTime() - g_pane_watch.armed_at) * 1000.0;
+  if (g_pane_watch.tap < 0.0) {
+    return; /* (Nothing counts before the tap.) */
+  }
+  const float shown = pane_watch_shown(g_pane_watch.what);
+  if (g_pane_watch.first < 0.0 && shown > 0.01f) {
+    g_pane_watch.first = ms;
+  }
+  if (g_pane_watch.full < 0.0 && shown > 0.99f) {
+    g_pane_watch.full = ms;
+  }
+  if (g_pane_watch.full >= 0.0 || ms > 3000.0) {
+    g_pane_watch.armed = false;
+    [link invalidate];
+  }
+}
+@end
+
+namespace blender::ed::sharit {
+
+static void pane_watch_request_read(NSString *path)
 {
   NSString *text = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
   [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+  NSString *token = @"";
+  NSString *answer = nil;
+  NSCharacterSet *lines = NSCharacterSet.newlineCharacterSet;
+  for (NSString *line in [text componentsSeparatedByCharactersInSet:lines]) {
+    if ([line hasPrefix:@"id "]) {
+      token = [line substringFromIndex:3];
+    }
+    else if ([line hasPrefix:@"arm "]) {
+      g_pane_watch = PaneWatch();
+      g_pane_watch.what = [line substringFromIndex:4].UTF8String;
+      g_pane_watch.armed = true;
+      g_pane_watch.armed_at = CACurrentMediaTime();
+      g_pane_watch.drawer_was = pane_watch_drawer(false);
+      static SHPaneWatchTicker *ticker = [[SHPaneWatchTicker alloc] init];
+      CADisplayLink *link = [CADisplayLink displayLinkWithTarget:ticker
+                                                        selector:@selector(tick:)];
+      [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+      answer = @"armed";
+    }
+    else if ([line isEqualToString:@"result"]) {
+      answer = [NSString stringWithFormat:@"tap=%.0f first=%.0f full=%.0f",
+                                          g_pane_watch.tap,
+                                          g_pane_watch.first,
+                                          g_pane_watch.full];
+    }
+  }
+  write_answer(@"sharit_pane_watch.txt",
+               [NSString stringWithFormat:@"done %@ %@\n", token, answer ?: @"none"]);
+}
+
+/** \} */
+
+static void touch_request_read(NSString *path)
+{
+  if (g_pane_watch.armed && g_pane_watch.tap < 0.0) { /* -=S=- (interface, 12-23) */
+    g_pane_watch.tap = (CACurrentMediaTime() - g_pane_watch.armed_at) * 1000.0;
+  }
+  NSString *text = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+  [NSFileManager.defaultManager removeItemAtPath:path error:nil];
   g_play = TouchPlay();
+  g_pointer_buttons = -1;
+  g_pointer_seen_mask = -1;
+  g_pointer_seen_type = -1;
   for (NSString *line in [text componentsSeparatedByCharactersInSet:NSCharacterSet
                                                                         .newlineCharacterSet])
   {
@@ -556,7 +1138,11 @@ static void touch_request_read(NSString *path)
       s.finger = parts[1].intValue;
       s.phase = char([parts[2] characterAtIndex:0]);
       s.at = CGPointMake(parts[3].doubleValue, parts[4].doubleValue);
-      if (parts.count == 6) {
+      if (parts.count == 6 && [parts[5] hasPrefix:@"p"]) {
+        /* -=S=- (sculpt, M0) `p<buttons>`: a mouse's touch holding those buttons. */
+        s.buttons = std::max(0, [parts[5] substringFromIndex:1].intValue);
+      }
+      else if (parts.count == 6) {
         s.pressure = std::clamp(parts[5].doubleValue, 0.0, 1.0);
       }
       if (strchr("bmec", s.phase) == nullptr) {
@@ -793,6 +1379,10 @@ static void views_walk(UIView *view,
        * controls in Touch's groups.) */
       entry[@"hs"] = @[ @(w), @(h) ];
     }
+    /* -=S=- (interface, 12-25, A82) Its tooltip, where nothing else names it. */
+    if (control.toolTip.length && !entry[@"id"] && !entry[@"t"] && !entry[@"l"]) {
+      entry[@"tip"] = control.toolTip;
+    }
     if (!control.enabled) {
       entry[@"en"] = @0;
     }
@@ -831,6 +1421,15 @@ static void views_walk(UIView *view,
       @(std::round(scroll.contentOffset.x)), @(std::round(scroll.contentOffset.y)),
       @(std::round(scroll.contentSize.width)), @(std::round(scroll.contentSize.height))
     ];
+    /* -=S=- (sculpt, 12-24, rule 35) Whether it may show iPadOS's scroll indicators. */
+    entry[@"bars"] = @[
+      @(scroll.showsVerticalScrollIndicator ? 1 : 0), @(scroll.showsHorizontalScrollIndicator ? 1 : 0)
+    ];
+    /* And its edge lights as drawn (rule 35c): top, left, bottom, right, and what is hidden. */
+    const UIEdgeInsets light = [SKScrollCue lightOf:scroll];
+    const UIEdgeInsets hidden = [SKScrollCue hiddenBeyond:scroll];
+    entry[@"light"] = @[ @(light.top), @(light.left), @(light.bottom), @(light.right) ];
+    entry[@"hidden"] = @[ @(hidden.top), @(hidden.left), @(hidden.bottom), @(hidden.right) ];
   }
   /* Would a touch at the middle of what shows reach it? (It, a view inside it, or a control it is
    * part of.) */
@@ -926,6 +1525,7 @@ static double g_record_start = 0.0, g_record_end = 0.0;
 static NSMutableArray *g_record_samples = nil;
 static NSArray *g_record_last = nil;
 static NSUInteger g_record_count = 0;
+static UIScrollView *g_record_bar = nil; /* (#record_scroll_in.) */
 
 static void record_walk(UIView *view, NSMutableArray *out)
 {
@@ -935,7 +1535,13 @@ static void record_walk(UIView *view, NSMutableArray *out)
   NSString *cls = NSStringFromClass(view.class);
   NSString *ident = view.accessibilityIdentifier ?: @"";
   NSString *label = view.accessibilityLabel ?: @"";
-  if ([g_record_watch containsObject:cls] || (ident.length && [g_record_watch containsObject:ident]) ||
+  /* -=S=- (sculpt, 12-24, A37) "~Text" watches every class whose name has the text in it: iPadOS's
+   * own classes differ between the iPad and the Mac. */
+  bool like = false;
+  for (NSString *watch in g_record_watch) {
+    like = like || ([watch hasPrefix:@"~"] && [cls containsString:[watch substringFromIndex:1]]);
+  }
+  if (like || [g_record_watch containsObject:cls] || (ident.length && [g_record_watch containsObject:ident]) ||
       (label.length && [g_record_watch containsObject:label]))
   {
     /* As drawn now: the presentation layers up to the window (an animated ancestor moves it
@@ -984,7 +1590,26 @@ static void record_sample()
     [data writeToFile:[dir stringByAppendingPathComponent:@"sharit_record.json"] atomically:YES];
     g_record_samples = nil;
     g_record_last = nil;
+    g_record_bar.showsVerticalScrollIndicator = NO;
+    g_record_bar = nil;
   }
+}
+
+/** -=S=- (sculpt, 12-24, rule 35) Turns the vertical indicator of the first scroll view within a
+ * view of class `inside` on or off: no scroll view of ours shows one, so the test's check for one
+ * needs one to see. */
+static UIScrollView *record_scroll_in(UIView *view, NSString *inside, bool within)
+{
+  within = within || [NSStringFromClass(view.class) isEqualToString:inside];
+  if (within && [view isKindOfClass:UIScrollView.class]) {
+    return (UIScrollView *)view;
+  }
+  for (UIView *sub in view.subviews) {
+    if (UIScrollView *found = record_scroll_in(sub, inside, within)) {
+      return found;
+    }
+  }
+  return nil;
 }
 
 static void record_request_read(NSString *path)
@@ -1004,6 +1629,12 @@ static void record_request_read(NSString *path)
     }
     else if ([line hasPrefix:@"watch "]) {
       [watch addObject:[line substringFromIndex:6]];
+    }
+    else if ([line hasPrefix:@"bar "]) {
+      for (UIWindow *w in shown_windows()) {
+        g_record_bar = g_record_bar ?: record_scroll_in(w, [line substringFromIndex:4], false);
+      }
+      g_record_bar.showsVerticalScrollIndicator = YES;
     }
   }
   g_record_watch = watch;
@@ -1866,13 +2497,16 @@ static void pencil_request_read(NSString *path)
  * left, as an Apple Pencil hovering there puts it (the last input marked a hover, then a mouse
  * move): what Blender does with a hover (its tooltip timer) without the system's hover event,
  * which the bench cannot make. `ask`: the answer says whether a tooltip of Blender's is up. The
- * answer, in `run/sharit_pointer.txt`: `done <token> tooltip=<0|1>`.
+ * answer, in `run/sharit_pointer.txt`: `done <token> tooltip=<0|1> press=<0|1>` (`press`:
+ * #WM_ios_touch_finger_down). -=S=- (sculpt, 12-22, M0)
+ * `ghost ...` lines (below) add ` took=<1|0|->` for the last of them.
  */
 static void pointer_request_read(NSString *path)
 {
   NSString *text = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
   [NSFileManager.defaultManager removeItemAtPath:path error:nil];
   NSString *token = @"";
+  NSString *took = nil;
   wmWindowManager *wm = G_MAIN ? static_cast<wmWindowManager *>(G_MAIN->wm.first()) : nullptr;
   wmWindow *win = wm ? static_cast<wmWindow *>(wm->windows.first()) : nullptr;
   for (NSString *line in [text componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet])
@@ -1882,6 +2516,42 @@ static void pointer_request_read(NSString *path)
         componentsSeparatedByString:@" "];
     if (w.count >= 2 && [w[0] isEqualToString:@"id"]) {
       token = w[1];
+    }
+    else if (w.count >= 8 && [w[0] isEqualToString:@"ghost"]) {
+      /* -=S=- (sculpt, 12-22, M0) `ghost <kind> <x> <y> <buttons> <a> <b> <flags>`: a pointer's
+       * event through GHOST's own pointer path (editors' `GHOST_iosBenchPointer`, the method
+       * UIKit's pointer and scroll recognizers call), x and y in window points. Looked up at run
+       * time: before editors' M1 the answer is `took=-`. */
+      using BenchPointer = int (*)(const char *, float, float, int, float, float, uint32_t);
+      static BenchPointer bench_pointer = BenchPointer(
+          dlsym(RTLD_DEFAULT, "GHOST_iosBenchPointer"));
+      const int r = bench_pointer ? bench_pointer(w[1].UTF8String,
+                                                  w[2].floatValue,
+                                                  w[3].floatValue,
+                                                  w[4].intValue,
+                                                  w[5].floatValue,
+                                                  w[6].floatValue,
+                                                  uint32_t(w[7].longLongValue)) :
+                                    -1;
+      took = r < 0 ? @"-" : (r ? @"1" : @"0");
+      /* -=S=- (usd, 12-25, rule 50) What UIKit's hover and scroll bring to Show Input. */
+      show_input_dev(w[1].UTF8String,
+                     w[2].floatValue,
+                     w[3].floatValue,
+                     w[5].floatValue,
+                     w[6].floatValue,
+                     long(w[7].longLongValue) & 0xffffff);
+    }
+    else if (w.count >= 1 && [w[0] isEqualToString:@"show_input"]) {
+      /* -=S=- (usd, 12-25, rule 50) `show_input [pencil <x> <y>]`: what Show Input shows. */
+      const bool at = w.count >= 4;
+      took = [NSString stringWithUTF8String:show_input_dev(at ? w[1].UTF8String : "",
+                                                           at ? w[2].floatValue : 0.0f,
+                                                           at ? w[3].floatValue : 0.0f,
+                                                           0.0f,
+                                                           0.0f,
+                                                           0)
+                                                .c_str()];
     }
     else if (w.count >= 3 && [w[0] isEqualToString:@"hover"] && win) {
       WM_ios_touch_note_event(GHOST_kIOSTouchHover);
@@ -1894,7 +2564,414 @@ static void pointer_request_read(NSString *path)
   const bool tooltip = screen && screen->tool_tip && screen->tool_tip->region;
   GHOST_iosPerfWake();
   write_answer(@"sharit_pointer.txt",
-               [NSString stringWithFormat:@"done %@ tooltip=%d\n", token, int(tooltip)]);
+               [NSString stringWithFormat:@"done %@ tooltip=%d press=%d%@\n",
+                                          token,
+                                          int(tooltip),
+                                          int(WM_ios_touch_finger_down()),
+                                          took ? [@" took=" stringByAppendingString:took] : @""]);
+}
+
+/**
+ * -=S=- (interface, 12-22) `Documents/sharit_pointer_style_request`: `id <token>`. A pointer's
+ * hover over a control asks it for its style (`pointerInteraction:styleForRegion:`), and a drag's
+ * lift for its preview; both build a `UITargetedPreview` of a view, and UIKit raises
+ * (UITargetedPreview.m:47) when that view is in no window, which ends the app. The bench cannot
+ * make a pointer's hover, so here the kit's own methods are asked directly, as UIKit asks them,
+ * for views in no window, and for one control in the key window (it must still have a style).
+ * The answer, `run/sharit_pointer_style.txt`: `done <token> <name>=<style|nil|raised> ...`.
+ */
+static NSString *pointer_style_try(id (^ask)(void))
+{
+  @try {
+    return ask() ? @"style" : @"nil";
+  }
+  @catch (NSException *e) {
+    NSLog(@"SHARiT bench: pointer style raised %@: %@", e.name, e.reason);
+    return @"raised";
+  }
+}
+
+/** (H1, 12-23) The first view of `cls` shown in the app's windows (not hidden, alpha over 0, in
+ * a window), inside a view of `inside` when that is given. */
+static UIView *pointer_style_shown_view(Class cls, Class inside)
+{
+  NSMutableArray<UIView *> *todo = [NSMutableArray array];
+  for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+    if ([scene isKindOfClass:UIWindowScene.class]) {
+      [todo addObjectsFromArray:((UIWindowScene *)scene).windows];
+    }
+  }
+  while (todo.count) {
+    UIView *v = todo.firstObject;
+    [todo removeObjectAtIndex:0];
+    if (v.hidden || v.alpha <= 0.01) {
+      continue;
+    }
+    if ([v isKindOfClass:cls] && v.window != nil) {
+      bool in = inside == nil;
+      for (UIView *up = v.superview; !in && up; up = up.superview) {
+        in = [up isKindOfClass:inside];
+      }
+      if (in) {
+        return v;
+      }
+    }
+    [todo addObjectsFromArray:v.subviews];
+  }
+  return nil;
+}
+
+/** (H1, 12-23) How many pointer interactions `v` has (UIKit asks their delegates). */
+static NSUInteger pointer_interactions(UIView *v)
+{
+  NSUInteger n = 0;
+  for (id<UIInteraction> i in v.interactions) {
+    n += [(NSObject *)i isKindOfClass:UIPointerInteraction.class] ? 1 : 0;
+  }
+  return n;
+}
+
+/** (12-23) The app's windows' pointer interactions whose delegate is gone. */
+static int pointer_orphans()
+{
+  int n = 0;
+  for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+    if (![scene isKindOfClass:UIWindowScene.class]) {
+      continue;
+    }
+    for (UIWindow *w in ((UIWindowScene *)scene).windows) {
+      for (id<UIInteraction> i in w.interactions) {
+        if ([(NSObject *)i isKindOfClass:UIPointerInteraction.class] &&
+            ((UIPointerInteraction *)i).delegate == nil)
+        {
+          n++;
+        }
+      }
+    }
+  }
+  return n;
+}
+
+static void pointer_style_request_read(NSString *path)
+{
+  NSString *text = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+  [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+  NSString *token = @"";
+  NSCharacterSet *lines = NSCharacterSet.newlineCharacterSet;
+  for (NSString *line in [text componentsSeparatedByCharactersInSet:lines]) {
+    if ([line hasPrefix:@"id "]) {
+      token = [line substringFromIndex:3];
+    }
+  }
+  const CGRect frame = CGRectMake(0, 0, 44, 44);
+  SKControl *control = [[SKControl alloc] initWithFrame:frame];
+  SKPuck *puck = [[SKPuck alloc] initWithFrame:frame];
+  SKColorSwatch *swatch = [[SKColorSwatch alloc] initWithFrame:frame];
+  SKPreviewTile *tile = [[SKPreviewTile alloc] initWithFrame:frame];
+  UIPointerInteraction *hover = [[UIPointerInteraction alloc] initWithDelegate:nil];
+  UIPointerRegion *region = [UIPointerRegion regionWithRect:frame identifier:nil];
+  UIDragInteraction *drag = [[UIDragInteraction alloc]
+      initWithDelegate:(id<UIDragInteractionDelegate>)swatch];
+  UIDragItem *item = [[UIDragItem alloc] initWithItemProvider:[[NSItemProvider alloc] init]];
+  id<UIDragSession> session = nil; /* (Neither kit method reads it.) */
+  NSMutableString *out = [NSMutableString stringWithFormat:@"done %@", token];
+  [out appendFormat:@" control=%@", pointer_style_try(^id {
+         return [(id<UIPointerInteractionDelegate>)control pointerInteraction:hover
+                                                                styleForRegion:region];
+       })];
+  [out appendFormat:@" puck=%@", pointer_style_try(^id {
+         return [(id<UIPointerInteractionDelegate>)puck pointerInteraction:hover
+                                                             styleForRegion:region];
+       })];
+  [out appendFormat:@" swatch=%@", pointer_style_try(^id {
+         return [(id<UIDragInteractionDelegate>)swatch dragInteraction:drag
+                                                  previewForLiftingItem:item
+                                                                session:session];
+       })];
+  [out appendFormat:@" tile=%@", pointer_style_try(^id {
+         return [(id<UIDragInteractionDelegate>)tile dragInteraction:drag
+                                                previewForLiftingItem:item
+                                                              session:session];
+       })];
+  UIWindow *key = nil;
+  for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+    if ([scene isKindOfClass:UIWindowScene.class]) {
+      for (UIWindow *w in ((UIWindowScene *)scene).windows) {
+        if (w.isKeyWindow) {
+          key = w;
+        }
+      }
+    }
+  }
+  SKControl *shown = [[SKControl alloc] initWithFrame:frame];
+  [key addSubview:shown];
+  [out appendFormat:@" windowed=%@", key == nil ? @"nowindow" : pointer_style_try(^id {
+         return [(id<UIPointerInteractionDelegate>)shown pointerInteraction:hover
+                                                               styleForRegion:region];
+       })];
+  [shown removeFromSuperview];
+  /* -=S=- (interface, 12-23, H1) An Outliner row: one in no window (nil, the guard) and the
+   * first shown in the app's windows (a style: the hover); a control in a Properties host. */
+  SHOutlinerRowView *row_alone = [[SHOutlinerRowView alloc]
+      initWithFrame:CGRectMake(0, 0, 300, 44)];
+  [out appendFormat:@" row_alone=%@", pointer_style_try(^id {
+         return [(id<UIPointerInteractionDelegate>)row_alone pointerInteraction:hover
+                                                                  styleForRegion:region];
+       })];
+  UIView *row = pointer_style_shown_view(SHOutlinerRowView.class, nil);
+  [out appendFormat:@" row=%@", row == nil ? @"none" : pointer_style_try(^id {
+         return [(id<UIPointerInteractionDelegate>)row pointerInteraction:hover
+                                                            styleForRegion:region];
+       })];
+  [out appendFormat:@" row_interactions=%d", row ? int(pointer_interactions(row)) : -1];
+  UIView *prop = pointer_style_shown_view(SKControl.class, NSClassFromString(@"SHPanelHost"));
+  [out appendFormat:@" properties=%@", prop == nil ? @"none" : pointer_style_try(^id {
+         return [(id<UIPointerInteractionDelegate>)prop pointerInteraction:hover
+                                                             styleForRegion:region];
+       })];
+  /* -=S=- (interface, 12-23) What makes UIKit itself raise, with no method of ours asked: an
+   * interaction with no delegate on a view with no superview (a window), and a button's own effect
+   * in no window. */
+  [out appendFormat:@" orphans=%d", pointer_orphans()];
+  SKPointerButton *button = [SKPointerButton buttonWithType:UIButtonTypeSystem];
+  button.frame = frame;
+  button.pointerInteractionEnabled = YES;
+  /* (With its own interaction, as UIKit asks: a UIButton answers nil for any other.) */
+  UIPointerInteraction *own = hover;
+  for (id<UIInteraction> i in button.interactions) {
+    if ([(NSObject *)i isKindOfClass:UIPointerInteraction.class]) {
+      own = (UIPointerInteraction *)i;
+    }
+  }
+  id (^ask_button)(void) = ^id {
+    return [(id<UIPointerInteractionDelegate>)button pointerInteraction:own styleForRegion:region];
+  };
+  [out appendFormat:@" button_alone=%@", pointer_style_try(ask_button)];
+  [key addSubview:button];
+  [out appendFormat:@" button=%@", key == nil ? @"nowindow" : pointer_style_try(ask_button)];
+  [button removeFromSuperview];
+  [out appendFormat:@" button_removed=%@", pointer_style_try(ask_button)];
+  write_answer(@"sharit_pointer_style.txt", [out stringByAppendingString:@"\n"]);
+}
+
+/**
+ * -=S=- (usd, 12-24, A47) `Documents/sharit_pointer_kinds_request`: `id <token>`. Every SKControl
+ * and UIButton shown in the app's windows, asked for its pointer style as UIKit asks: in the
+ * middle of its bounds, first for the region (a part of it, a segment), then for the style. The
+ * answer, `run/sharit_pointer_kinds.json`: `{"token", "views": [{"c": its class, "l": its label,
+ * "a": its address as the view list has it, "e": the effect's class ("beam" for a shape alone,
+ * "" for none, "raised"), "r": the region, "p": the part's drawn rect in the control, "cr": its
+ * corner radius, "n": how many pointer interactions it has}]}`.
+ */
+static void pointer_kinds_request_read(NSString *path)
+{
+  NSString *text = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+  [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+  NSString *token = @"";
+  for (NSString *line in
+       [text componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet])
+  {
+    if ([line hasPrefix:@"id "]) {
+      token = [line substringFromIndex:3];
+    }
+  }
+  auto numbers = [](const CGRect r) {
+    return @[ @(r.origin.x), @(r.origin.y), @(r.size.width), @(r.size.height) ];
+  };
+  NSMutableArray *views = [NSMutableArray array];
+  NSMutableArray<UIView *> *todo = [NSMutableArray array];
+  for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+    if ([scene isKindOfClass:UIWindowScene.class]) {
+      [todo addObjectsFromArray:((UIWindowScene *)scene).windows];
+    }
+  }
+  while (todo.count) {
+    UIView *v = todo.lastObject;
+    [todo removeLastObject];
+    if (v.hidden || v.alpha <= 0.01) {
+      continue;
+    }
+    [todo addObjectsFromArray:v.subviews];
+    const bool kit = [v isKindOfClass:SKControl.class];
+    if (!kit && ![v isKindOfClass:UIButton.class] &&
+        ![NSStringFromClass(v.class) isEqualToString:@"SKSectionHeader"] &&
+        ![NSStringFromClass(v.class) isEqualToString:@"SKPuckShoulder"])
+    {
+      continue;
+    }
+    if (CGRectIsEmpty(v.bounds)) {
+      continue;
+    }
+    NSMutableDictionary *entry = [NSMutableDictionary dictionary];
+    entry[@"c"] = NSStringFromClass(v.class);
+    entry[@"l"] = v.accessibilityLabel ?: @"";
+    entry[@"a"] = [NSString stringWithFormat:@"%p", (__bridge void *)v];
+    entry[@"b"] = numbers(v.bounds);
+    entry[@"on"] = @([v isKindOfClass:UIControl.class] ? ((UIControl *)v).enabled : true);
+    UIPointerInteraction *own = nil;
+    int count = 0;
+    for (id<UIInteraction> i in v.interactions) {
+      if ([(NSObject *)i isKindOfClass:UIPointerInteraction.class]) {
+        own = (UIPointerInteraction *)i;
+        count++;
+      }
+    }
+    entry[@"n"] = @(count);
+    entry[@"e"] = @"";
+    id<UIPointerInteractionDelegate> d = own.delegate;
+    if (d != nil) {
+      @try {
+        /* (UIKit's own request class can't be made here: the kit's part is asked for by itself.) */
+        UIPointerRegion *region = [UIPointerRegion regionWithRect:v.bounds identifier:nil];
+        if (kit) {
+          SKControl *control = (SKControl *)v;
+          const CGPoint first = CGPointMake(CGRectGetMinX(v.bounds) + 4.0,
+                                            CGRectGetMidY(v.bounds));
+          UIView *part = [control sk_pointerPartAt:first];
+          region = [UIPointerRegion regionWithRect:[v convertRect:part.bounds fromView:part]
+                                        identifier:nil];
+          entry[@"p"] = numbers([v convertRect:[control sk_pointerRectOf:part] fromView:part]);
+          entry[@"cr"] = @([control sk_pointerCornerRadiusOf:part]);
+        }
+        entry[@"r"] = numbers(region.rect);
+        UIPointerStyle *style = [d pointerInteraction:own styleForRegion:region];
+        if (style != nil) {
+          entry[@"e"] = style.effect ? NSStringFromClass([(NSObject *)style.effect class]) :
+                                       @"beam";
+        }
+      }
+      @catch (NSException *e) {
+        NSLog(@"SHARiT bench: pointer kind raised %@: %@", e.name, e.reason);
+        entry[@"e"] = @"raised";
+      }
+    }
+    [views addObject:entry];
+  }
+  NSData *data = [NSJSONSerialization dataWithJSONObject:@{@"token" : token, @"views" : views}
+                                                 options:0
+                                                   error:nil];
+  write_answer(@"sharit_pointer_kinds.json",
+               [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]);
+}
+
+/**
+ * -=S=- (usd, 12-24, rule 38) `Documents/sharit_pie_trace_request`: `id <token>`, then `arm
+ * <seconds>` or `result`. Armed, every display frame reads the open pie's rings as drawn (the
+ * presentation layers). The answer, `run/sharit_pie_trace.json`: `{"token",
+ * "frames": [[ms, [[leaving, sideways points, scale, the discs' highest opacity, discs], ...]],
+ * ...]}`, ms since the arm.
+ */
+static NSMutableArray *g_pie_trace = nil;
+static double g_pie_trace_from = 0.0, g_pie_trace_until = 0.0;
+
+static UIView *pie_trace_pie()
+{
+  NSMutableArray<UIView *> *todo = [NSMutableArray array];
+  for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+    if ([scene isKindOfClass:UIWindowScene.class]) {
+      [todo addObjectsFromArray:((UIWindowScene *)scene).windows];
+    }
+  }
+  Class cls = NSClassFromString(@"GHOSTSculptPieView");
+  while (todo.count) {
+    UIView *v = todo.lastObject;
+    [todo removeLastObject];
+    if ([v isKindOfClass:cls]) {
+      return v;
+    }
+    [todo addObjectsFromArray:v.subviews];
+  }
+  return nil;
+}
+
+static void pie_trace_frame(UIView *pie)
+{
+  NSMutableArray *rings = [NSMutableArray array];
+  Class disc_class = NSClassFromString(@"GHOSTPieElement");
+  for (UIView *ring in pie.subviews) {
+    UIVisualEffectView *glass = (UIVisualEffectView *)ring.subviews.firstObject;
+    if (![ring.accessibilityIdentifier hasPrefix:@"pie.ring"] ||
+        ![glass isKindOfClass:UIVisualEffectView.class])
+    {
+      continue;
+    }
+    CALayer *shown = ring.layer.presentationLayer ?: ring.layer;
+    const CGAffineTransform t = shown.affineTransform;
+    /* (Where the pie's centre is drawn: the name's button is centred on it.) */
+    CGPoint centre = CGPointZero;
+    for (UIView *sub in pie.subviews) {
+      if ([sub isKindOfClass:UIButton.class]) {
+        centre = sub.center;
+      }
+    }
+    const CGFloat ax = centre.x - CGRectGetMidX(pie.bounds);
+    float opacity = 0.0f;
+    int discs = 0;
+    for (UIView *disc in glass.contentView.subviews) {
+      if (![disc isKindOfClass:disc_class] || disc.hidden) {
+        continue;
+      }
+      discs++;
+      for (UIView *part in disc.subviews) {
+        if ([part isKindOfClass:UIImageView.class]) {
+          opacity = std::max(opacity, (part.layer.presentationLayer ?: part.layer).opacity);
+        }
+      }
+    }
+    [rings addObject:@[
+      @([ring.accessibilityIdentifier hasSuffix:@"leaving"]),
+      @(t.tx - ax * (1.0 - t.a)),
+      @(t.a),
+      @(opacity),
+      @(discs)
+    ]];
+  }
+  [g_pie_trace addObject:@[ @((CACurrentMediaTime() - g_pie_trace_from) * 1000.0), rings ]];
+}
+
+static void pie_trace_tick(CADisplayLink *link)
+{
+  if (CACurrentMediaTime() > g_pie_trace_until) {
+    [link invalidate];
+    return;
+  }
+  if (UIView *pie = pie_trace_pie()) {
+    pie_trace_frame(pie);
+  }
+}
+
+static void pie_trace_request_read(NSString *path)
+{
+  NSString *text = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+  [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+  NSString *token = @"";
+  id frames = @[];
+  for (NSString *line in
+       [text componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet])
+  {
+    if ([line hasPrefix:@"id "]) {
+      token = [line substringFromIndex:3];
+    }
+    else if ([line hasPrefix:@"arm "]) {
+      g_pie_trace = [NSMutableArray array];
+      g_pie_trace_from = CACurrentMediaTime();
+      g_pie_trace_until = g_pie_trace_from + [line substringFromIndex:4].doubleValue;
+      SHPieTraceTicker *ticker = [[SHPieTraceTicker alloc] init];
+      ticker.frame = ^(CADisplayLink *l) {
+        pie_trace_tick(l);
+      };
+      CADisplayLink *link = [CADisplayLink displayLinkWithTarget:ticker selector:@selector(tick:)];
+      [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    }
+    else if ([line isEqualToString:@"result"]) {
+      frames = g_pie_trace ?: @[];
+    }
+  }
+  NSData *data = [NSJSONSerialization dataWithJSONObject:@{@"token" : token, @"frames" : frames}
+                                                 options:0
+                                                   error:nil];
+  write_answer(@"sharit_pie_trace.json",
+               [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]);
 }
 
 /**
@@ -1973,6 +3050,9 @@ static NSString *hex_text(NSString *hex)
 
 static void keyboard_request_read(NSString *path)
 {
+  if (g_pane_watch.armed && g_pane_watch.tap < 0.0) { /* -=S=- (interface, 12-23, rule 22b) */
+    g_pane_watch.tap = (CACurrentMediaTime() - g_pane_watch.armed_at) * 1000.0;
+  }
   NSString *text = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
   [NSFileManager.defaultManager removeItemAtPath:path error:nil];
   NSString *token = @"";
@@ -1998,6 +3078,347 @@ static void keyboard_request_read(NSString *path)
     }
   }
   write_answer(@"sharit_keyboard.txt", [NSString stringWithFormat:@"done %@%@\n", token, taken]);
+}
+
+/**
+ * -=S=- (sculpt, 12-20, 1.06 C6) `Documents/sharit_pencil_battery_request`: `id <token>`, then
+ * `level <0..100>`, `level unknown` (no level read) or `level off` (back to what Bluetooth reads):
+ * a made-up Apple Pencil battery level (`GHOST_iosPencilBatteryBench`; the Mac has no Pencil), or
+ * none to only ask. The answer, in `run/sharit_pencil_battery.txt` a moment later (the gauge
+ * follows a notification): `done <token>` and the gauge's state (#pencil_gauge_bench_state).
+ * (12-21) `accepts <name>` (the rest of the line, maybe empty), any number of them: whether a
+ * system-connected peripheral of that name would be connected to (#GHOST_iosPencilBatteryAccepts),
+ * answered after the state as `accept0=1 accept1=0 ...` in their order.
+ */
+static void pencil_battery_request_read(NSString *path)
+{
+  NSString *text = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+  [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+  NSString *token = @"";
+  NSMutableString *accepts = [NSMutableString string];
+  int accepts_count = 0;
+  for (NSString *line in [text componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet])
+  {
+    NSArray<NSString *> *w = [[line stringByTrimmingCharactersInSet:NSCharacterSet
+                                                                        .whitespaceCharacterSet]
+        componentsSeparatedByString:@" "];
+    if ([line isEqualToString:@"accepts"] || [line hasPrefix:@"accepts "]) {
+      NSString *name = line.length > 8 ? [line substringFromIndex:8] : @"";
+      [accepts appendFormat:@" accept%d=%d",
+                            accepts_count++,
+                            GHOST_iosPencilBatteryAccepts(name.UTF8String) ? 1 : 0];
+    }
+    else if (w.count >= 2 && [w[0] isEqualToString:@"id"]) {
+      token = w[1];
+    }
+    else if (w.count >= 2 && [w[0] isEqualToString:@"level"]) {
+      GHOST_iosPencilBatteryBench([w[1] isEqualToString:@"unknown"] ? -1 :
+                                  [w[1] isEqualToString:@"off"]     ? -2 :
+                                                                      w[1].intValue);
+    }
+  }
+  GHOST_iosPerfWake();
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(0.4 * NSEC_PER_SEC)),
+                 dispatch_get_main_queue(),
+                 ^{
+                   write_answer(@"sharit_pencil_battery.txt",
+                                [NSString stringWithFormat:@"done %@ %@%@\n",
+                                                           token,
+                                                           blender::ed::sharit::pencil_gauge_bench_state(),
+                                                           accepts]);
+                 });
+}
+
+/* -=S=- (sculpt, 12-23, UX rule 27) What follows the dock's width edge, frame by frame. */
+struct DockWatched {
+  __weak UIView *view;
+  std::string name;
+  /** Its left edge less the column's when the watch began. */
+  CGFloat base = 0.0;
+  int off = 0;
+  CGFloat worst = 0.0;
+};
+static std::vector<DockWatched> g_dock_watched;
+static CFRunLoopObserverRef g_dock_observer = nullptr;
+static int g_dock_frames = 0, g_dock_moves = 0;
+/** (Rule 32) The drawer's divider, and how far a dock view's bottom was below it (frames, worst). */
+static __weak UIView *g_drawer_divider = nil;
+static int g_below_frames = 0;
+static CGFloat g_below_worst = 0.0;
+static std::string g_below_name;
+/** Frames with a dock view below it before UIKit laid the views out for this frame. */
+static int g_below_unlaid = 0;
+/** (Rule 31) The brightest a handle's light was: an upright one's, a level one's. */
+static CGFloat g_glow_upright = 0.0, g_glow_level = 0.0;
+static CGFloat g_dock_last_left = -1.0;
+
+/** The column's left edge as the frame has laid it out now (-1: no pane open). */
+static CGFloat dock_left_now()
+{
+  CGFloat left = CGFLOAT_MAX;
+  for (int i = 0; i < DOCK_PANE_NUM; i++) {
+    DockSlot slot;
+    if (frame_dock_pane_slot(DockPane(i), &slot) && slot.width > 0) {
+      left = MIN(left, CGFloat(slot.x));
+    }
+  }
+  return left == CGFLOAT_MAX ? -1.0 : left;
+}
+
+/** The column's foot (points from the window's top). */
+static CGFloat dock_foot_now()
+{
+  CGFloat foot = 0.0;
+  for (int i = 0; i < DOCK_PANE_NUM; i++) {
+    DockSlot slot;
+    if (frame_dock_pane_slot(DockPane(i), &slot)) {
+      foot = MAX(foot, CGFloat(slot.y + slot.height));
+    }
+  }
+  return foot;
+}
+
+/** The watched views' lowest foot below the drawer's divider now (points; under 0: none is), and
+ * which. */
+static CGFloat dock_below_divider(UIView *in, const std::string **r_name)
+{
+  UIView *d = g_drawer_divider;
+  CGFloat worst = -1.0;
+  if (d == nil || d.hidden || d.window == nil || d.bounds.size.width <= d.bounds.size.height) {
+    return worst;
+  }
+  const CGFloat line = CGRectGetMidY([d convertRect:d.bounds toView:in]);
+  for (const DockWatched &w : g_dock_watched) {
+    UIView *v = w.view;
+    if (v == nil || v.window == nil || v.hidden) {
+      continue;
+    }
+    const CGFloat over = CGRectGetMaxY([v convertRect:v.bounds toView:in]) - line;
+    if (over > worst) {
+      worst = over;
+      *r_name = &w.name;
+    }
+  }
+  return worst;
+}
+
+/** Every native view that stands at the column's left side (from 90 pt left of it to 1 pt right),
+ * below the top row: the panes' own views, and what is placed beside them. */
+static void dock_watch_collect(UIView *v, UIView *root, const CGFloat left, const int depth)
+{
+  for (UIView *sub in v.subviews) {
+    if (sub.hidden || sub.alpha < 0.01) {
+      continue;
+    }
+    const CGRect f = [sub convertRect:sub.bounds toView:root];
+    const bool beside = f.origin.x >= left - 90.0 && f.origin.x <= left + 1.0 &&
+                        CGRectGetMaxY(f) > 120.0 && f.size.height > 20.0 && f.size.width > 0.5;
+    if (beside) {
+      NSString *said = sub.accessibilityIdentifier ?: sub.accessibilityLabel;
+      std::string name = NSStringFromClass(sub.class).UTF8String;
+      if (said.length > 0) {
+        name += std::string("(") + said.UTF8String + ")";
+      }
+      for (char &c : name) {
+        c = (c == ' ' || c == '|') ? '_' : c;
+      }
+      g_dock_watched.push_back({sub, name, f.origin.x - left});
+    }
+    if (depth < 3 && ![sub isKindOfClass:UIScrollView.class]) { /* (Its content is clipped.) */
+      dock_watch_collect(sub, root, left, depth + 1);
+    }
+  }
+}
+
+static UIView *drawer_divider_find(UIView *v, const int depth)
+{
+  for (UIView *sub in v.subviews) {
+    if ([sub.accessibilityLabel isEqualToString:@"Drawer divider"]) {
+      return sub;
+    }
+    if (UIView *found = depth < 2 ? drawer_divider_find(sub, depth + 1) : nil) {
+      return found;
+    }
+  }
+  return nil;
+}
+
+static void glow_note(UIView *v, const int depth)
+{
+  for (UIView *sub in v.subviews) {
+    if ([sub isKindOfClass:SHEdgeGlow.class]) {
+      const CGFloat shown = sub.hidden ? 0.0 : (sub.layer.presentationLayer ?: sub.layer).opacity;
+      CGFloat &most = sub.bounds.size.height > sub.bounds.size.width ? g_glow_upright : g_glow_level;
+      most = MAX(most, shown);
+    }
+    else if (depth < 2) {
+      glow_note(sub, depth + 1);
+    }
+  }
+}
+
+static void dock_watch_stop()
+{
+  if (g_dock_observer) {
+    CFRunLoopRemoveObserver(CFRunLoopGetMain(), g_dock_observer, kCFRunLoopCommonModes);
+    CFRelease(g_dock_observer);
+    g_dock_observer = nullptr;
+  }
+}
+
+static void dock_watch_start()
+{
+  dock_watch_stop();
+  g_dock_watched.clear();
+  g_dock_frames = g_dock_moves = 0;
+  g_glow_upright = g_glow_level = 0.0;
+  g_below_frames = 0;
+  g_below_worst = 0.0;
+  g_below_name.clear();
+  g_below_unlaid = 0;
+  UIView *root = native_container();
+  g_drawer_divider = drawer_divider_find(root, 0);
+  g_dock_last_left = dock_left_now();
+  if (root == nil) {
+    return;
+  }
+  if (g_dock_last_left >= 0.0) {
+    dock_watch_collect(root, root, g_dock_last_left, 0);
+  }
+  /* Just before Core Animation's own observer (order 2000000) commits: what is read here is what
+   * this frame shows. */
+  g_dock_observer = CFRunLoopObserverCreateWithHandler(
+      nullptr, kCFRunLoopBeforeWaiting | kCFRunLoopExit, true, 1999000,
+      ^(CFRunLoopObserverRef, CFRunLoopActivity) {
+        const CGFloat left = dock_left_now();
+        UIView *in = native_container();
+        glow_note(in, 0);
+        if (left < 0.0 || in == nil) {
+          return;
+        }
+        g_dock_frames++;
+        static CGFloat last_foot = 0.0;
+        const CGFloat foot = dock_foot_now();
+        g_dock_moves += fabs(left - g_dock_last_left) > 0.01 || fabs(foot - last_foot) > 0.01;
+        g_dock_last_left = left;
+        last_foot = foot;
+        /* A pane's place is set; the views in it (its scroll, its glass) get theirs when Core
+         * Animation lays the frame out, in the commit that follows: read after that layout, or a
+         * pane made more than the gap shorter seems to stand over the drawer. */
+        const std::string *name = nullptr;
+        g_below_unlaid += dock_below_divider(in, &name) > 1.0 ? 1 : 0;
+        [in layoutIfNeeded];
+        for (const DockWatched &w : g_dock_watched) {
+          [w.view layoutIfNeeded];
+        }
+        const CGFloat over = dock_below_divider(in, &name);
+        g_below_frames += over > 1.0 ? 1 : 0;
+        if (over > g_below_worst) {
+          g_below_worst = over;
+          g_below_name = *name;
+        }
+        for (DockWatched &w : g_dock_watched) {
+          UIView *v = w.view;
+          if (v == nil || v.window == nil || v.hidden) {
+            continue;
+          }
+          const CGRect at = [v convertRect:v.bounds toView:in];
+          const CGFloat x = at.origin.x;
+          const CGFloat off = fabs(x - left - w.base);
+          w.off += off > 1.0 ? 1 : 0;
+          w.worst = MAX(w.worst, off);
+        }
+      });
+  CFRunLoopAddObserver(CFRunLoopGetMain(), g_dock_observer, kCFRunLoopCommonModes);
+}
+
+/** `frames=<n> moves=<n> |<name>:<frames more than 1 pt off>:<the worst, pt>|...` */
+static NSString *dock_watch_said()
+{
+  NSMutableString *s = [NSMutableString
+      stringWithFormat:@"frames=%d moves=%d glow_upright=%d glow_level=%d below=%d "
+                       @"below_worst=%d below_unlaid=%d below_name=%s ", g_dock_frames, g_dock_moves,
+                       int(round(g_glow_upright * 100.0)), int(round(g_glow_level * 100.0)),
+                       g_below_frames, int(round(g_below_worst)), g_below_unlaid,
+                       g_below_name.empty() ? "-" : g_below_name.c_str()];
+  [s appendFormat:@"%@ ", drawer_lit_bench_state()];
+  for (const DockWatched &w : g_dock_watched) {
+    [s appendFormat:@"|%s:%d:%.1f", w.name.c_str(), w.off, w.worst];
+  }
+  return s;
+}
+
+/**
+ * -=S=- (sculpt, 12-21, UX rule 14) `Documents/sharit_dock_edge_request`: `id <token>`, then
+ * `default` (the column back to its default width, a test's set-up) or nothing to only ask. -=S=-
+ * (12-23, rule 27) `watch` starts a frame by frame watch of what stands at the column's left side,
+ * `seen` ends it: the answer is then what it saw (#dock_watch_said). The answer, in `run/sharit_dock_edge.txt` a moment later: `done <token>` and the edge's state
+ * (#dock_edge_bench_state).
+ */
+static void dock_edge_request_read(NSString *path)
+{
+  NSString *text = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+  [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+  NSString *token = @"";
+  NSString *seen = nil;
+  for (NSString *line in [text componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet])
+  {
+    NSArray<NSString *> *w = [[line stringByTrimmingCharactersInSet:NSCharacterSet
+                                                                        .whitespaceCharacterSet]
+        componentsSeparatedByString:@" "];
+    if (w.count >= 2 && [w[0] isEqualToString:@"id"]) {
+      token = w[1];
+    }
+    else if (w.count >= 1 && [w[0] isEqualToString:@"default"]) {
+      enqueue_edit(nullptr, [](bContext *) { frame_set_dock_width(frame_dock_default_width()); });
+    }
+    else if (w.count >= 1 && [w[0] isEqualToString:@"watch"]) {
+      dock_watch_start();
+    }
+    else if (w.count >= 1 && [w[0] isEqualToString:@"seen"]) {
+      dock_watch_stop();
+      seen = dock_watch_said();
+    }
+  }
+  GHOST_iosPerfWake();
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(0.5 * NSEC_PER_SEC)),
+                 dispatch_get_main_queue(),
+                 ^{
+                   write_answer(@"sharit_dock_edge.txt",
+                                [NSString stringWithFormat:@"done %@ %@\n",
+                                                           token,
+                                                           seen ?: blender::ed::sharit::dock_edge_bench_state()]);
+                 });
+}
+
+/**
+ * -=S=- (sculpt, 12-22, UX rule 17) `Documents/sharit_editors_list_request`: `id <token>`, then
+ * `open`: opens the Editors list (#editors_list_bench_open), which Touch has no way to now; the
+ * tests that set editors up through it keep running. Without `open` it only asks. The answer, in
+ * `run/sharit_editors_list.txt`: `done <token> makes=<0|1>` (#drawer_tap_makes_one: a tap on the
+ * Drawer icon would make a drawer). An opened list then animates in: wait for its rows.
+ */
+static void editors_list_request_read(NSString *path)
+{
+  NSString *text = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+  [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+  NSString *token = @"";
+  bool open = false;
+  for (NSString *line in [text componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet])
+  {
+    NSArray<NSString *> *w = [line componentsSeparatedByString:@" "];
+    if (w.count >= 2 && [w[0] isEqualToString:@"id"]) {
+      token = w[1];
+    }
+    open |= [w[0] isEqualToString:@"open"];
+  }
+  const bool makes = blender::ed::sharit::drawer_tap_makes_one();
+  if (open) {
+    blender::ed::sharit::editors_list_bench_open();
+  }
+  GHOST_iosPerfWake();
+  write_answer(@"sharit_editors_list.txt",
+               [NSString stringWithFormat:@"done %@ makes=%d\n", token, makes ? 1 : 0]);
 }
 
 static MTKView *metal_view_in(UIView *view)
@@ -2142,10 +3563,17 @@ static void wake_for_python_requests()
 {
   static double next_look = 0.0;
   const double now = CACurrentMediaTime();
-  if (now < next_look || !GHOST_iosLoopAsleep()) {
+  /* -=S=- (usd, 12-23) A test's script marks the bench as in use too, as its touches and views
+   * requests do: otherwise, after a fresh launch, the loop looked for scripts only every two
+   * seconds (#dev_bench_tick) and every `b.py` of a reset took about two seconds. Looked for here
+   * four times a second while the bench is not in use and the loop runs (in use, the loop itself
+   * looks ten times a second); sixty while the loop is stopped, which it also wakes. */
+  const bool asleep = GHOST_iosLoopAsleep();
+  const bool in_use = now - g_last_request < 60.0;
+  if (now < next_look || (!asleep && in_use)) {
     return;
   }
-  next_look = now + 1.0 / 60.0;
+  next_look = now + (asleep ? 1.0 / 60.0 : 0.25);
   const std::string dir = documents_dir() + "/run";
   if (DIR *d = opendir(dir.c_str())) {
     bool found = false;
@@ -2158,7 +3586,10 @@ static void wake_for_python_requests()
     }
     closedir(d);
     if (found) {
-      GHOST_iosPerfWake();
+      g_last_request = now;
+      if (asleep) {
+        GHOST_iosPerfWake();
+      }
     }
   }
 }
@@ -2245,6 +3676,26 @@ static void watcher_tick()
     g_last_request = now;
     pointer_request_read([NSString stringWithUTF8String:pointer.c_str()]);
   }
+  const std::string pane_watch = docs + "/sharit_pane_watch_request"; /* -=S=- (interface) */
+  if (access(pane_watch.c_str(), F_OK) == 0) {
+    g_last_request = now;
+    pane_watch_request_read([NSString stringWithUTF8String:pane_watch.c_str()]);
+  }
+  const std::string pointer_style = docs + "/sharit_pointer_style_request"; /* -=S=- (interface) */
+  if (access(pointer_style.c_str(), F_OK) == 0) {
+    g_last_request = now;
+    pointer_style_request_read([NSString stringWithUTF8String:pointer_style.c_str()]);
+  }
+  const std::string pointer_kinds = docs + "/sharit_pointer_kinds_request"; /* -=S=- (usd, A47) */
+  if (access(pointer_kinds.c_str(), F_OK) == 0) {
+    g_last_request = now;
+    pointer_kinds_request_read([NSString stringWithUTF8String:pointer_kinds.c_str()]);
+  }
+  const std::string pie_trace = docs + "/sharit_pie_trace_request"; /* -=S=- (usd, rule 38) */
+  if (access(pie_trace.c_str(), F_OK) == 0) {
+    g_last_request = now;
+    pie_trace_request_read([NSString stringWithUTF8String:pie_trace.c_str()]);
+  }
   const std::string gamepad = docs + "/sharit_gamepad_request";
   if (access(gamepad.c_str(), F_OK) == 0) {
     g_last_request = now;
@@ -2254,6 +3705,21 @@ static void watcher_tick()
   if (access(keyboard.c_str(), F_OK) == 0) {
     g_last_request = now;
     keyboard_request_read([NSString stringWithUTF8String:keyboard.c_str()]);
+  }
+  const std::string dock_edge = docs + "/sharit_dock_edge_request";
+  if (access(dock_edge.c_str(), F_OK) == 0) {
+    g_last_request = now;
+    dock_edge_request_read([NSString stringWithUTF8String:dock_edge.c_str()]);
+  }
+  const std::string editors_list = docs + "/sharit_editors_list_request";
+  if (access(editors_list.c_str(), F_OK) == 0) {
+    g_last_request = now;
+    editors_list_request_read([NSString stringWithUTF8String:editors_list.c_str()]);
+  }
+  const std::string pencil_battery = docs + "/sharit_pencil_battery_request";
+  if (access(pencil_battery.c_str(), F_OK) == 0) {
+    g_last_request = now;
+    pencil_battery_request_read([NSString stringWithUTF8String:pencil_battery.c_str()]);
   }
 }
 
@@ -2550,3 +4016,135 @@ namespace blender::ed::sharit {
 /** \} */
 
 }  // namespace blender::ed::sharit
+
+/** -=S=- (editors, 12-23, 1.06 M8) A pointer's hover at (x, y) in points of the native window, given
+ * to the tooltips' own handler: the bench can't make UIKit's hover. \a type: a `UITouchType` (3 the
+ * mouse's pointer, 2 the Pencil, 0 a finger), -1 the pointer gone, -2 only asks. \a height: the
+ * hover's height (above 0 a Pencil's). Returns the text of the tooltip that shows, "" for none. */
+extern "C" __attribute__((used, visibility("default"))) const char *SHARIT_benchTooltip(
+    const float x, const float y, const int type, const float height)
+{
+  static std::string text;
+  if (type == -1) {
+    [SKTooltip pointerGone];
+  }
+  else if (type >= 0) {
+    [SKTooltip pointerAt:CGPointMake(x, y)
+                inWindow:blender::ed::sharit::native_container().window
+                    type:UITouchType(type)
+                  height:height];
+  }
+  NSString *shown = SKTooltip.shownTextForCheck;
+  text = shown.UTF8String ? shown.UTF8String : "";
+  return text.c_str();
+}
+
+/* -=S=- (interface, 12-24, UX rule 28) What stands at a dock pane's top or foot, frame by frame,
+ * while a handle between two panes is dragged. */
+struct HeightWatched {
+  __weak UIView *view;
+  std::string name;
+  int pane = 0;
+  bool foot = false;
+  CGFloat base = 0.0;
+  int off = 0;
+  CGFloat worst = 0.0;
+};
+static std::vector<HeightWatched> g_height_watched;
+static CFRunLoopObserverRef g_height_observer = nullptr;
+static int g_height_frames = 0, g_height_moves = 0;
+
+static void height_watch_collect(UIView *v, UIView *root, const int depth)
+{
+  using namespace blender::ed::sharit;
+  for (UIView *sub in v.subviews) {
+    if (sub.hidden || sub.alpha < 0.01) {
+      continue;
+    }
+    const CGRect f = [sub convertRect:sub.bounds toView:nil];
+    for (int i = 0; i < DOCK_PANE_NUM; i++) {
+      DockSlot slot;
+      if (!frame_dock_pane_slot(DockPane(i), &slot) || CGRectGetMinX(f) < slot.x - 1.0 ||
+          CGRectGetMaxX(f) > slot.x + slot.width + 1.0 || f.size.width < 20.0 ||
+          f.size.height < 20.0)
+      {
+        continue;
+      }
+      NSString *said = sub.accessibilityIdentifier ?: sub.accessibilityLabel;
+      std::string name = std::string(NSStringFromClass(sub.class).UTF8String) + "(" +
+                         (said.UTF8String ? said.UTF8String : "") + ")";
+      const CGFloat top = CGRectGetMinY(f) - slot.y;
+      const CGFloat foot = CGRectGetMaxY(f) - (slot.y + slot.height);
+      if (top >= -2.0 && top <= 60.0) {
+        g_height_watched.push_back({sub, name, i, false, top});
+      }
+      if (f.size.width > slot.width * 0.8 && fabs(foot) <= 12.0 && top >= -2.0) {
+        g_height_watched.push_back({sub, name, i, true, foot});
+      }
+    }
+    if (depth < 3 && ![sub isKindOfClass:UIScrollView.class]) {
+      height_watch_collect(sub, root, depth + 1);
+    }
+  }
+}
+
+/** Development: `start` 1 begins the watch, 0 ends it and returns what it saw: `frames=<n>
+ * moves=<n>` and, a line each, `<pane>|<top or foot>|<view>|<frames more than
+ * 1 pt off>|<the worst, pt>`. */
+extern "C" __attribute__((used, visibility("default"))) const char *SHARIT_benchDockHeightsWatch(
+    const int start)
+{
+  using namespace blender::ed::sharit;
+  static std::string said;
+  if (g_height_observer) {
+    CFRunLoopRemoveObserver(CFRunLoopGetMain(), g_height_observer, kCFRunLoopCommonModes);
+    CFRelease(g_height_observer);
+    g_height_observer = nullptr;
+  }
+  if (!start) {
+    said = "frames=" + std::to_string(g_height_frames) + " moves=" + std::to_string(g_height_moves);
+    for (const HeightWatched &w : g_height_watched) {
+      said += "\n" + std::to_string(w.pane) + "|" + (w.foot ? "foot" : "top") + "|" + w.name + "|" +
+              std::to_string(w.off) + "|" + std::to_string(w.worst);
+    }
+    return said.c_str();
+  }
+  g_height_watched.clear();
+  g_height_frames = g_height_moves = 0;
+  UIView *root = native_container();
+  height_watch_collect(root, root, 0);
+  /* (Just before Core Animation commits the frame, after its layout: as #dock_watch_start.) */
+  g_height_observer = CFRunLoopObserverCreateWithHandler(
+      nullptr, kCFRunLoopBeforeWaiting | kCFRunLoopExit, true, 1999000,
+      ^(CFRunLoopObserverRef, CFRunLoopActivity) {
+        static CGFloat last = 0.0;
+        CGFloat sum = 0.0;
+        for (int i = 0; i < DOCK_PANE_NUM; i++) {
+          DockSlot slot;
+          sum += frame_dock_pane_slot(DockPane(i), &slot) ? CGFloat(slot.y) : 0.0;
+        }
+        g_height_frames++;
+        g_height_moves += fabs(sum - last) > 0.01 ? 1 : 0;
+        last = sum;
+        [native_container() layoutIfNeeded];
+        for (HeightWatched &w : g_height_watched) {
+          UIView *v = w.view;
+          DockSlot slot;
+          if (v == nil || v.window == nil || v.hidden ||
+              !frame_dock_pane_slot(DockPane(w.pane), &slot))
+          {
+            continue;
+          }
+          [v layoutIfNeeded];
+          const CGRect f = [v convertRect:v.bounds toView:nil];
+          const CGFloat at = w.foot ? CGRectGetMaxY(f) - (slot.y + slot.height) :
+                                      CGRectGetMinY(f) - slot.y;
+          const CGFloat off = fabs(at - w.base);
+          w.off += off > 1.0 ? 1 : 0;
+          w.worst = MAX(w.worst, off);
+        }
+      });
+  CFRunLoopAddObserver(CFRunLoopGetMain(), g_height_observer, kCFRunLoopCommonModes);
+  said = std::to_string(g_height_watched.size());
+  return said.c_str();
+}

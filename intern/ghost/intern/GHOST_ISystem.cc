@@ -303,6 +303,18 @@ GHOST_ISystem::IOSInputActionFn GHOST_ISystem::getIOSInputActionCallback()
   return ghost_ios_input_action_fn;
 }
 
+static GHOST_ISystem::IOSContentFn ghost_ios_content_fn = nullptr;
+
+void GHOST_ISystem::setIOSContentCallback(IOSContentFn fn)
+{
+  ghost_ios_content_fn = fn;
+}
+
+GHOST_ISystem::IOSContentFn GHOST_ISystem::getIOSContentCallback()
+{
+  return ghost_ios_content_fn;
+}
+
 static GHOST_ISystem::IOSCursorFn ghost_ios_cursor_fn = nullptr;
 
 void GHOST_ISystem::setIOSCursorCallback(IOSCursorFn fn)

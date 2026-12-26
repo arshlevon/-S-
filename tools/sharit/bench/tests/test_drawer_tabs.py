@@ -91,8 +91,10 @@ def _tabs_test(name):
         assert not b.find(ident=NAME), "the name shows beside the tabs"
         # One tap on each shows that editor in the drawer, in the same place.
         _, rect = _in_the_drawer(b)
+        # (The one showing comes last: a tap on the tab that shows opens its menu, no switch.)
         order = [s.text for s in segments]
-        for label in order[1:] + order[:1]:
+        first = order.index(tabs.get("v")) + 1
+        for label in order[first:] + order[:first]:
             _, segments = _segments(b)
             b.tap(next(s for s in segments if s.text == label))
             time.sleep(0.7)

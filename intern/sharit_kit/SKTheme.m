@@ -165,10 +165,6 @@ static BOOL g_light_canvas = NO;
   });
   return color;
 }
-+ (UIColor *)markOrange
-{
-  return rgb(0xee, 0x6e, 0x0e, 1.0);
-}
 + (BOOL)lightCanvas
 {
   return g_light_canvas;
@@ -196,6 +192,13 @@ static BOOL g_light_canvas = NO;
                                       forTrait:SKLightCanvasTrait.class];
     }
   }
+}
++ (UIColor *)scrollLight
+{
+  /* -=S=- (sculpt, 12-24, rule 44) The hue of the left toolbar's lit tool as it shows on screen
+   * (37, 66, 87). A light of (56, 147, 208) gives just that at an edge; it is lightened here, hue
+   * and saturation kept, until it stands out from the dark lists as plainly as the green did. */
+  return rgb(104, 186, 245, 1.0);
 }
 + (UIColor *)menuHighlightContent
 {
@@ -452,21 +455,35 @@ static NSInteger g_reduce_transparency_bench = -1;
 
 + (void)animate:(void (^)(void))animations completion:(void (^)(BOOL))completion
 {
+  [self sk_animate:animations spring:0.35 fade:0.2 completion:completion];
+}
+
++ (void)animateArrival:(void (^)(void))animations completion:(void (^)(BOOL))completion
+{
+  [self sk_animate:animations spring:0.12 fade:0.12 completion:completion];
+}
+
+/** A spring of `spring` seconds with no bounce; under Reduce Motion a curve of `fade` seconds. */
++ (void)sk_animate:(void (^)(void))animations
+            spring:(NSTimeInterval)spring
+              fade:(NSTimeInterval)fade
+        completion:(void (^)(BOOL))completion
+{
+  const UIViewAnimationOptions options = UIViewAnimationOptionBeginFromCurrentState |
+                                         UIViewAnimationOptionAllowUserInteraction;
   if (self.reduceMotion) {
-    [UIView animateWithDuration:0.2
+    [UIView animateWithDuration:fade
                           delay:0.0
-                        options:UIViewAnimationOptionBeginFromCurrentState |
-                                UIViewAnimationOptionAllowUserInteraction
+                        options:options
                      animations:animations
                      completion:completion];
     return;
   }
-  [UIView animateWithDuration:0.35
+  [UIView animateWithDuration:spring
                           delay:0.0
          usingSpringWithDamping:1.0
           initialSpringVelocity:0.0
-                        options:UIViewAnimationOptionBeginFromCurrentState |
-                                UIViewAnimationOptionAllowUserInteraction
+                        options:options
                      animations:animations
                      completion:completion];
 }

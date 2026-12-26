@@ -16,6 +16,8 @@ under the object "Stroke"), and the NLA's track list."""
 
 import time
 
+import workspace_steps
+
 import test_drawer_headers_anim as anim
 
 ROW = "SKOverlayRowCell"
@@ -69,8 +71,8 @@ def _menu(b, row):
 
 
 def _close_menu(b):
-    """A touch outside the open menu closes it (on the dock's Editors button's place)."""
-    b.tap(b.one(text="Editors", cls="SKButton").center)
+    """A touch outside the open menu closes it (on the Drawer icon's place)."""
+    b.tap(workspace_steps.outside_point(b))
     b.wait_gone(cls=ROW)
     time.sleep(0.4)
 

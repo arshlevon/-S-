@@ -37,7 +37,11 @@
 #  include "BKE_context.hh"
 #  include "BKE_global.hh"
 #  include "BKE_main.hh"
+#  include "BKE_object.hh"
+#  include "BKE_object_types.hh"
 #  include "BKE_screen.hh"
+
+#  include "DEG_depsgraph_query.hh"
 
 #  include "BLF_api.hh"
 
@@ -453,6 +457,26 @@ static void frame_region_info_warm()
 }
 
 /**
+ * Whether the brush cursors may be drawn over this frame. The cursor of a sculpt, vertex or weight
+ * paint brush reads the active object's sculpt session and its evaluated mesh without asking
+ * whether they are there. An undo to a step that never recorded entering the mode can leave the
+ * mode without them (render, 12-25: a crash in `mesh_cursor_update_and_init`): that frame goes
+ * without a cursor.
+ */
+static bool frame_paint_cursors_ready(bContext *C)
+{
+  Object *ob = CTX_data_active_object(C);
+  if (ob == nullptr || !BKE_object_use_sculptsession(ob->mode)) {
+    return true;
+  }
+  if (ob->runtime->sculpt_session == nullptr) {
+    return false;
+  }
+  const Depsgraph *depsgraph = CTX_data_depsgraph_pointer(C);
+  return depsgraph && DEG_get_evaluated(depsgraph, ob) != ob;
+}
+
+/**
  * Blender's paint cursors in SHARiT's frame: called by the sculpt renderer inside the frame's
  * pass (`draw::sharit_frame::paint_cursor_draw_set`), in window space as the window's draw has
  * them after the regions (the renderer flips Y for the drawable). The region's text first
@@ -464,6 +488,9 @@ static void frame_paint_cursors()
     return;
   }
   frame_region_info();
+  if (!frame_paint_cursors_ready(g_frame.C)) {
+    return;
+  }
   wmWindowViewport(g_frame.win);
   wm_draw_region_paint_cursors(g_frame.C, g_frame.area, g_frame.region);
 }

@@ -3320,6 +3320,8 @@ static const char *const k_popover_gizmos = R"JSON(
         {"separator": true},
         {"label": "Touch"},
         {"prop": "preferences.view.show_touch_puck", "text": "Puck"},
+        {"label": "Puck Style", "active": "preferences.view.show_touch_puck"},
+        {"prop": "preferences.view.touch_puck_style", "text": "-", "expand": true, "active": "preferences.view.show_touch_puck"},
         {"prop": "preferences.view.show_touch_undo_redo", "text": "Undo and Redo"},
         {"separator": true},
         {"label": "Object Gizmos", "active": "show_gizmo and show_gizmo_context"},
@@ -3560,6 +3562,18 @@ static const char *const k_prefs_viewport = R"JSON(
       ]
     },
     {
+      "id": "USERPREF_PT_viewport_sculpt_background", "title": "Sculpt Mode Background", "closed": false, "data": "preferences.view",
+      "rows": [
+        {"prop": "use_sculpt_background", "text": "Own Background"},
+        {"prop": "sculpt_background_type", "text": "Background Type", "active": "use_sculpt_background"},
+        {"prop": "sculpt_background_color", "text": "Color", "active": "use_sculpt_background", "when": "sculpt_background_type == 'SINGLE_COLOR'"},
+        {"prop": "sculpt_background_color", "text": "Top", "active": "use_sculpt_background", "when": "sculpt_background_type == 'LINEAR'"},
+        {"prop": "sculpt_background_gradient", "text": "Bottom", "active": "use_sculpt_background", "when": "sculpt_background_type == 'LINEAR'"},
+        {"prop": "sculpt_background_color", "text": "Center", "active": "use_sculpt_background", "when": "sculpt_background_type == 'RADIAL'"},
+        {"prop": "sculpt_background_gradient", "text": "Edge", "active": "use_sculpt_background", "when": "sculpt_background_type == 'RADIAL'"}
+      ]
+    },
+    {
       "id": "USERPREF_PT_viewport_quality", "title": "Quality", "closed": false, "data": "preferences.system",
       "rows": [
         {"prop": "viewport_aa"},
@@ -3754,7 +3768,17 @@ static const char *const k_prefs_input = R"JSON(
     {
       "id": "USERPREF_PT_input_touch", "title": "Touch", "closed": false, "data": "preferences.inputs",
       "rows": [
-        {"prop": "work_with", "text": "Work With", "expand": true}
+        {"prop": "work_with", "text": "Work With", "expand": true},
+        {"prop": "use_pencil_mode_switch", "when": "preferences.view.interface_style == 'TOUCH'"},
+        {"prop": "use_three_finger_orbit", "when": "preferences.view.interface_style == 'TOUCH'", "active": "work_with == 'FINGERS'"}
+      ]
+    },
+    {
+      "id": "USERPREF_PT_input_show", "title": "Show Input", "closed": false, "data": "preferences.inputs",
+      "rows": [
+        {"prop": "show_input"},
+        {"prop": "use_show_input_sounds", "active": "show_input"},
+        {"label": "For recording videos: touches, clicks and keys show on the screen. Typed text does not."}
       ]
     },
     {
@@ -3776,6 +3800,13 @@ static const char *const k_prefs_input = R"JSON(
         {"prop": "drag_threshold_tablet"},
         {"prop": "drag_threshold"},
         {"prop": "move_threshold"}
+      ]
+    },
+    {
+      "id": "USERPREF_PT_input_touchpad", "title": "Touchpad", "closed": false, "data": "preferences.inputs",
+      "rows": [
+        {"prop": "touchpad_scroll_direction", "text": "Scroll Direction", "expand": true},
+        {"label": "Match iPadOS Settings > General > Trackpad: Natural while Natural Scrolling is on, Traditional while it is off."}
       ]
     },
     {
@@ -4184,7 +4215,7 @@ static const char *const k_prefs_assets = R"JSON(
           "rows": [
             {"prop": "enabled", "text": "Enabled", "enabled": "not is_project_defined"},
             {"label": "Edit Project asset libraries in Project Settings.", "when": "is_project_defined"},
-            {"operator": "screen.project_settings_show", "text": "Open Project Settings", "icon": "PROJECT", "props": {"section": "Asset Libraries"}, "when": "is_project_defined"},
+            {"operator": "screen.project_settings_show", "text": "Open Project Settings", "icon": "PROJECT", "props": {"section": "Asset Libraries"}, "when": "is_project_defined and preferences.view.interface_style != 'TOUCH'"},
             {"prop": "name", "text": "Name", "enabled": "not is_project_defined"},
             {"prop": "path", "text": "Path", "when": "not use_remote_url", "enabled": "not is_project_defined"},
             {"prop": "remote_url", "text": "Repository URL", "when": "use_remote_url", "enabled": "not is_project_defined and not extension_id"},
@@ -9069,6 +9100,41 @@ static const char *const k_sharit_last_operator = R"JSON(
 }
 )JSON";
 
+/** -=S=- (interface, 12-25) One section of a popover's set, with its rows and children, as a set of
+ * its own: the same rows by another door, with no second copy to keep in step. The section's braces
+ * are matched outside its texts. */
+static std::string popover_part(const std::string &set, const std::string &id)
+{
+  const size_t at = set.find("\"id\": \"" + id + "\"");
+  const size_t begin = at == std::string::npos ? at : set.rfind('{', at);
+  if (begin == std::string::npos) {
+    return "";
+  }
+  int depth = 0;
+  bool text = false;
+  for (size_t i = begin; i < set.size(); i++) {
+    const char c = set[i];
+    if (text) {
+      if (c == '\\') {
+        i++;
+      }
+      else if (c == '"') {
+        text = false;
+      }
+    }
+    else if (c == '"') {
+      text = true;
+    }
+    else if (c == '{') {
+      depth++;
+    }
+    else if (c == '}' && --depth == 0) {
+      return "{\"root\": \"space\", \"sections\": [" + set.substr(begin, i + 1 - begin) + "]}";
+    }
+  }
+  return "";
+}
+
 /** A tab's set with Freestyle's panels after its own (`freestyle_sections`): the sections
  * spliced in before the set's closing bracket. */
 static std::string with_freestyle(const char *base, const char *tab)
@@ -9162,6 +9228,15 @@ StringRef panel_set_builtin(StringRef name)
   }
   if (name == "popover_shading") {
     return k_popover_shading;
+  }
+  /* -=S=- (interface, 12-25) Two of its parts opened by themselves. */
+  if (name == "popover_shading_lighting") {
+    static const std::string set = popover_part(k_popover_shading, "VIEW3D_PT_shading_lighting");
+    return set;
+  }
+  if (name == "popover_shading_options") {
+    static const std::string set = popover_part(k_popover_shading, "VIEW3D_PT_shading_options");
+    return set;
   }
   if (name == "popover_gizmos") {
     return k_popover_gizmos;

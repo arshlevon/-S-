@@ -5408,6 +5408,32 @@ static void rna_def_userdef_view(BlenderRNA *brna)
                            "Menu, at the lower left");
   RNA_def_property_update(prop, 0, "rna_userdef_update");
 
+  /* -=S=- (editors, 12-23, rule 25): the puck's style, kept with the preferences. */
+  static const EnumPropertyItem touch_puck_style_items[] = {
+      {0, "CONTROLLER", 0, "Controller", "The puck with the on-screen stick, L1 and L2 over it"},
+      {USER_INTERFACE_STYLE_SLIM_PUCK,
+       "SLIM",
+       0,
+       "Slim",
+       "The puck alone: Shift, Ctrl, Alt and the Quick Menu"},
+      {0, nullptr, 0, nullptr, nullptr},
+  };
+  prop = RNA_def_property(srna, "touch_puck_style", PROP_ENUM, PROP_NONE);
+  RNA_def_property_enum_bitflag_sdna(prop, nullptr, "interface_style.flag");
+  RNA_def_property_enum_items(prop, touch_puck_style_items);
+  RNA_def_property_ui_text(prop, "Puck Style", "How the Touch interface's puck looks");
+  RNA_def_property_update(prop, 0, "rna_userdef_update");
+
+  /* -=S=- (usd, 12-23, rule 33b) */
+  prop = RNA_def_property(srna, "show_asset_catalog_colors", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_negative_sdna(
+      prop, nullptr, "interface_style.flag", USER_INTERFACE_STYLE_HIDE_CATALOG_COLORS);
+  RNA_def_property_ui_text(prop,
+                           "Catalog Colors",
+                           "Color the Asset Browser's assets by their top-level catalog in the "
+                           "Touch interface");
+  RNA_def_property_update(prop, 0, "rna_userdef_update");
+
   /* -=S=- (12-08): Touch's Undo and Redo arrows shown or hidden, kept as the puck's choice. */
   prop = RNA_def_property(srna, "show_touch_undo_redo", PROP_BOOLEAN, PROP_NONE);
   RNA_def_property_boolean_negative_sdna(
@@ -5418,6 +5444,51 @@ static void rna_def_userdef_view(BlenderRNA *brna)
                            "left (a two-finger tap undoes and a three-finger tap redoes either "
                            "way)");
   RNA_def_property_update(prop, 0, "rna_userdef_update");
+
+  /* -=S=- (rule 48) Sculpt Mode's own viewport background. */
+  static const EnumPropertyItem mode_background_items[] = {
+      {TH_BACKGROUND_SINGLE_COLOR, "SINGLE_COLOR", 0, "Single Color", "One color"},
+      {TH_BACKGROUND_GRADIENT_LINEAR, "LINEAR", 0, "Linear", "A gradient from top to bottom"},
+      {TH_BACKGROUND_GRADIENT_RADIAL,
+       "RADIAL",
+       0,
+       "Radial",
+       "A gradient from the center to the edges"},
+      {0, nullptr, 0, nullptr, nullptr},
+  };
+  prop = RNA_def_property(srna, "use_sculpt_background", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(
+      prop, nullptr, "sculpt_background.flag", USER_MODE_BACKGROUND_USE);
+  RNA_def_property_ui_text(prop,
+                           "Sculpt Mode Background",
+                           "Show a background of its own in Sculpt Mode, in place of the theme's "
+                           "(a view whose Background is World or Viewport keeps that)");
+  RNA_def_property_update(prop, 0, "rna_userdef_theme_update");
+
+  prop = RNA_def_property(srna, "sculpt_background_type", PROP_ENUM, PROP_NONE);
+  RNA_def_property_enum_sdna(prop, nullptr, "sculpt_background.type");
+  RNA_def_property_enum_items(prop, mode_background_items);
+  RNA_def_property_ui_text(prop, "Background Type", "How Sculpt Mode's background is filled");
+  RNA_def_property_update(prop, 0, "rna_userdef_theme_update");
+
+  prop = RNA_def_property(srna, "sculpt_background_color", PROP_FLOAT, PROP_COLOR_GAMMA);
+  RNA_def_property_float_sdna(prop, nullptr, "sculpt_background.color");
+  RNA_def_property_array(prop, 3);
+  RNA_def_property_range(prop, 0.0f, 1.0f);
+  RNA_def_property_ui_text(prop,
+                           "Background Color",
+                           "Sculpt Mode's background: its only color, the gradient's top, or its "
+                           "center");
+  RNA_def_property_update(prop, 0, "rna_userdef_theme_update");
+
+  prop = RNA_def_property(srna, "sculpt_background_gradient", PROP_FLOAT, PROP_COLOR_GAMMA);
+  RNA_def_property_float_sdna(prop, nullptr, "sculpt_background.gradient");
+  RNA_def_property_array(prop, 3);
+  RNA_def_property_range(prop, 0.0f, 1.0f);
+  RNA_def_property_ui_text(prop,
+                           "Gradient Color",
+                           "Sculpt Mode's background: the gradient's bottom, or its edges");
+  RNA_def_property_update(prop, 0, "rna_userdef_theme_update");
 
   /* View. */
   prop = RNA_def_property(srna, "ui_scale", PROP_FLOAT, PROP_NONE);
@@ -6976,8 +7047,8 @@ static void rna_def_userdef_input(BlenderRNA *brna)
        "FINGERS",
        0,
        "Fingers",
-       "One finger sculpts, paints, draws, selects and moves; two fingers pan and zoom, and the "
-       "puck's stick turns the view"},
+       "One finger sculpts, paints, draws, selects and moves; two fingers pan and zoom, and "
+       "three fingers or the puck's stick turn the view"},
       {USER_WORK_WITH_PENCIL,
        "PENCIL",
        0,
@@ -6993,6 +7064,42 @@ static void rna_def_userdef_input(BlenderRNA *brna)
                            "What one finger does in the Touch interface: Fingers (Touch mode) "
                            "or Apple Pencil (Pencil mode); Apple Pencil works the same either "
                            "way");
+  RNA_def_property_update(prop, 0, "rna_userdef_update");
+
+  /* -=S=- (render, 12-25, UX rule 49) Read by `wm_ios_hand.cc`. */
+  prop = RNA_def_property(srna, "use_pencil_mode_switch", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_negative_sdna(
+      prop, nullptr, "interface_style.pencil_keeps_touch_mode", 1);
+  RNA_def_property_ui_text(prop,
+                           "Switch to Pencil Mode When Apple Pencil Draws",
+                           "Drawing with Apple Pencil in Touch mode switches to Pencil mode, so "
+                           "that the hand resting on the screen leaves no marks");
+  RNA_def_property_update(prop, 0, "rna_userdef_update");
+
+  /* -=S=- (sculpt, 12-24, rule 43) Read by the input table's caller (`wm_window.cc`). */
+  prop = RNA_def_property(srna, "use_three_finger_orbit", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_negative_sdna(prop, nullptr, "interface_style.no_three_finger_orbit", 1);
+  RNA_def_property_ui_text(prop,
+                           "Three-Finger Orbit",
+                           "Drag three fingers over the 3D view to turn it, while one finger works "
+                           "(Work With: Fingers)");
+  RNA_def_property_update(prop, 0, "rna_userdef_update");
+
+  /* -=S=- (usd, 12-25, rule 50) `sharit_show_input.mm`. */
+  prop = RNA_def_property(srna, "show_input", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(prop, nullptr, "interface_style.show_input", 1);
+  RNA_def_property_ui_text(prop,
+                           "Show Input",
+                           "Show every touch, Pencil stroke, mouse click, scroll and key on the "
+                           "screen, for recording videos");
+  RNA_def_property_update(prop, 0, "rna_userdef_update");
+
+  prop = RNA_def_property(srna, "use_show_input_sounds", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(prop, nullptr, "interface_style.show_input_sounds", 1);
+  RNA_def_property_ui_text(prop,
+                           "Input Sounds",
+                           "Play a soft sound for each touch, Pencil tap and mouse click while "
+                           "Show Input is on");
   RNA_def_property_update(prop, 0, "rna_userdef_update");
 
   prop = RNA_def_property(srna, "view_zoom_method", PROP_ENUM, PROP_NONE);
@@ -7344,7 +7451,15 @@ static void rna_def_userdef_input(BlenderRNA *brna)
   prop = RNA_def_property(srna, "touchpad_scroll_direction", PROP_ENUM, PROP_NONE);
   RNA_def_property_enum_sdna(prop, nullptr, "trackpad_scroll_direction");
   RNA_def_property_enum_items(prop, touchpad_scroll_direction_items);
-  RNA_def_property_ui_text(prop, "Touchpad Scroll Direction", "Scroll direction (Wayland only)");
+  RNA_def_property_ui_text(prop, "Touchpad Scroll Direction", 
+#  ifdef WITH_APPLE_CROSSPLATFORM
+                           /* -=S=- (sculpt, 12-24, M5) */
+                           "Match iPadOS Settings > General > Trackpad: Natural while Natural "
+                           "Scrolling is on, Traditional while it is off"
+#  else
+                           "Scroll direction (Wayland only)"
+#  endif
+);
 }
 
 static void rna_def_userdef_keymap(BlenderRNA *brna)
