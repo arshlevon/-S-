@@ -19,6 +19,13 @@ first build takes over an hour on an M-series Mac) and large (about 26 GB of bui
 
 ## 1. Get the source
 
+Turn Git LFS on first (once per Mac). Without it some files, such as the startup file, arrive as
+small placeholders and the build stops:
+
+```bash
+git lfs install
+```
+
 ```bash
 git clone https://github.com/arshlevon/-S-.git
 ```
@@ -49,6 +56,12 @@ Two sets of prebuilt libraries go into `lib/`:
   tar -xJf ~/Downloads/lib-ios_arm64.tar.xz -C lib
   ```
 
+  Check that they are complete. This should print `set(PACKAGE_VERSION "5.0.1")`:
+
+  ```bash
+  grep 'PACKAGE_VERSION "' lib/ios_arm64/eigen/share/eigen3/cmake/Eigen3ConfigVersion.cmake
+  ```
+
   To build them yourself instead, see Blender's dependency build
   (`build_files/build_environment`), run as `make deps ios`; it takes several hours.
 
@@ -60,6 +73,24 @@ iPad:
 ```bash
 cmake -S . -B ../build_ios -G Xcode -DCMAKE_BUILD_TYPE=Release
 ```
+
+### If CMake says "Missing required Ceres dependency: Eigen version 5.0.1"
+
+The Eigen folder in `lib/ios_arm64` is missing, incomplete or another version, and CMake may have
+found a different Eigen on your Mac. Move the iOS libraries aside and unpack the archive again:
+
+```bash
+mv lib/ios_arm64 ../ios_arm64_old
+```
+
+```bash
+tar -xJf ~/Downloads/lib-ios_arm64.tar.xz -C lib
+```
+
+Run the check in step 2, then configure into a new build folder (another name after `-B`, used in
+the later steps too). If the check prints 5.0.1 and CMake still stops, please
+[open an issue](https://github.com/arshlevon/-S-/issues) with CMake's output and the `Eigen3_DIR`
+line of `CMakeCache.txt` in the build folder.
 
 ## 4. Build and sign
 
@@ -118,8 +149,9 @@ The bundle identifier stays in the app, so choose one that doesn't hold your tea
 
 ## Notes
 
-- These steps are the ones used for the beta on one Mac. A fresh checkout on another Mac has not
-  been tried yet; if a step fails, please [open an issue](https://github.com/arshlevon/-S-/issues)
+- These steps are the ones used for the beta on one Mac. On that same Mac a fresh clone of beta 1.06
+  got through step 3 on 27 December 2026, with the macOS libraries copied from an earlier checkout;
+  building from it, and any other Mac, has not been tried yet. If a step fails, please [open an issue](https://github.com/arshlevon/-S-/issues)
   with the error.
 - The host tools build inside the iOS build (a `build_darwin_tools` folder in the build
   directory), from `lib/macos_arm64`.
