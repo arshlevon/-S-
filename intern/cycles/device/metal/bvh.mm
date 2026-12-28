@@ -8,6 +8,9 @@
 #  include <chrono>
 #  include <thread>
 #  include <vector>
+#  ifdef WITH_APPLE_CROSSPLATFORM
+#    include <os/proc.h>
+#  endif
 
 #  include "scene/hair.h"
 #  include "scene/mesh.h"
@@ -55,8 +58,10 @@ struct BVHMetalBuildThrottler {
   {
     /* Set a conservative limit, but which will still only throttle in extreme cases. */
 #  ifdef WITH_APPLE_CROSSPLATFORM
-    /* TEMP: lets assume 1GB for now. */
-    safe_wired_limit = 1LL * 1024LL * 1024LL * 1024LL;
+    /* Scale wired BVH build budget dynamically from real iOS Jetsam headroom. */
+    const size_t proc_avail = os_proc_available_memory();
+    safe_wired_limit = std::clamp<size_t>(
+        proc_avail / 4, 512ULL * 1024 * 1024, 3ULL * 1024 * 1024 * 1024);
 #  else
     /* The default device will always be the one that supports MetalRT if the machine supports it.
      */
