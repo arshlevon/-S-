@@ -155,6 +155,8 @@ Discord (the link is in the app's Help menu and in the [README](../../README.md)
 
 First, choose **Render Properties > Device > GPU Compute**, once per file. A new file renders on the CPU, several times slower.
 
+If the file is already set to GPU Compute, open **Properties > Scene > Render** once after you open the app, before you render. Until those settings have been shown, Cycles can render on the CPU without a message (found on a Mac, not checked on an iPad yet).
+
 After installing the update, leave the app open for a minute or so, longer on an older iPad, before the first GPU render: Cycles compiles for the GPU
 first. Keep the app in front while it renders. More under [Known issues](#known-issues-and-what-comes-after-beta-106).
 

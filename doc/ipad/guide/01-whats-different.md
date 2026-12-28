@@ -83,6 +83,7 @@ First, choose **Render Properties > Device > GPU Compute**, once per file. A new
 | What you may meet | What helps | How we know |
 |---|---|---|
 | **A new file renders on the CPU.** On an M5 iPad Pro the GPU was 6.5 to 9 times faster in three scenes. | Render Properties > Device > GPU Compute, once per file | Speeds measured on the M5, before 1.06; the CPU as the default read in the code |
+| **A file already set to GPU Compute can still render on the CPU,** without a message, until the Render settings have been shown once. This can happen again each time you open the app. | Open Properties > Scene > Render once before you render | Tested on a Mac; not checked on an iPad yet |
 | **The first GPU render after an install or update waits** while Cycles compiles for the GPU. It starts by itself about 5 seconds after launch and goes on in the background. | Leave the app open for a minute or so first, longer on an older iPad | Measured once, on an iPad Pro with M5: the first render was ready within about 40 seconds of the first launch. Older iPads not measured |
 | **Leaving the app, or letting the screen lock, stops a render.** If iPadOS then ends the app, a still is lost; frames of an animation already saved stay. | Keep the app in front; set Auto-Lock to Never for long renders | Read in the code; never measured on an iPad |
 | **The app can close on a heavy scene or a very large picture,** most likely on iPads with little memory. | A smaller resolution or smaller textures; fewer objects | Read in the code; one report from a contributor, not checked by us |
