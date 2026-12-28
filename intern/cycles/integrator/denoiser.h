@@ -100,6 +100,11 @@ class Denoiser {
                               bool allow_inplace_modification,
                               float2 pixel_jitter = {}) = 0;
 
+  /* Release cached backend resources (such as denoiser device/filter scratch buffers) to reduce
+   * peak memory during full-frame tiled finalization. Resources are recreated lazily on the next
+   * `denoise_buffer()` call. */
+  virtual void release_resources() {}
+
   /* Get a device which is used to perform actual denoising.
    *
    * Notes:

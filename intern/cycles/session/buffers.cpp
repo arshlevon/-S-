@@ -278,6 +278,26 @@ void RenderBuffers::reset(const BufferParams &params_)
   buffer.alloc(params.width * params.pass_stride, params.height);
 }
 
+bool RenderBuffers::reset_shared(const BufferParams &params_)
+{
+  DCHECK(params_.pass_stride != -1);
+
+  params = params_;
+
+  const size_t width = size_t(params.width) * params.pass_stride;
+  buffer.free();
+  buffer.data_size = width * params.height;
+  buffer.data_width = width;
+  buffer.data_height = params.height;
+  buffer.zero_to_device();
+  if (!buffer.shared_pointer) {
+    buffer.free();
+    return false;
+  }
+  buffer.host_pointer = buffer.shared_pointer;
+  return true;
+}
+
 void RenderBuffers::zero()
 {
   buffer.zero_to_device();
