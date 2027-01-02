@@ -41,6 +41,7 @@
 #include <dlfcn.h>
 #include <mach/mach.h>
 #include <thread>
+#include <unistd.h>
 
 /* -=S=- gp-present (12-10): the speed paths' switches. */
 #include "../../../source/blender/blenlib/BLI_sharit_switch.hh"
@@ -3536,7 +3537,17 @@ static void file_access_hold(NSString *path, NSURL *url)
   if (g_file_access_held == nil) {
     g_file_access_held = [[NSMutableDictionary alloc] init];
   }
+  /* (An older access to the same path goes back: the new one, started already, replaces it.) */
+  [g_file_access_held[path] stopAccessingSecurityScopedResource];
   g_file_access_held[path] = url;
+}
+
+/** A save to `path` can be made now: beside it and renamed over it (its folder is writable), or
+ * in its place (the file alone is, `writefile_sharit_ios.mm`). The sandbox answers `access`. */
+static bool file_save_allowed(NSString *path)
+{
+  return access(path.stringByDeletingLastPathComponent.fileSystemRepresentation, W_OK) == 0 ||
+         access(path.fileSystemRepresentation, W_OK) == 0;
 }
 
 static void file_bookmark_store(NSString *path, NSData *data)
@@ -3565,8 +3576,10 @@ static void file_bookmark_store(NSString *path, NSData *data)
 }
 
 /** The access to `path` taken through a kept bookmark (its own, else the nearest folder's), and
- * held; a bookmark the system calls stale is renewed. False without a bookmark that resolves. */
-static bool file_access_take_bookmarked(NSString *path)
+ * held; a bookmark the system calls stale is renewed. False without a bookmark that resolves.
+ * `for_save`: only a bookmark that lets `path` be saved counts, and the next folder's is tried
+ * after one that doesn't. */
+static bool file_access_take_bookmarked(NSString *path, const bool for_save = false)
 {
   NSDictionary *bookmarks = [NSUserDefaults.standardUserDefaults dictionaryForKey:k_file_bookmarks];
   for (NSString *p = path; p.length > 1; p = p.stringByDeletingLastPathComponent) {
@@ -3581,6 +3594,10 @@ static bool file_access_take_bookmarked(NSString *path)
                                bookmarkDataIsStale:&stale
                                              error:nil];
     if (url == nil || ![url startAccessingSecurityScopedResource]) {
+      continue;
+    }
+    if (for_save && !file_save_allowed(path)) {
+      [url stopAccessingSecurityScopedResource];
       continue;
     }
     file_access_hold(p, url);
@@ -3598,8 +3615,8 @@ static bool file_access_take_bookmarked(NSString *path)
   return false;
 }
 
-/** A file or folder the user just picked (`nsurl`: an `NSURL *`, borrowed): its access taken,
- * unless that path's is held already, and kept; its bookmark kept. */
+/** A file or folder the user just picked (`nsurl`: an `NSURL *`, borrowed): its access taken and
+ * kept, in place of an older one to that path (which may have ended); its bookmark kept. */
 extern "C" void GHOST_iosFileAccessKeep(void *nsurl)
 {
   @autoreleasepool {
@@ -3608,7 +3625,7 @@ extern "C" void GHOST_iosFileAccessKeep(void *nsurl)
     if (path.length == 0 || file_in_container(path)) {
       return;
     }
-    if (g_file_access_held[path] == nil && [url startAccessingSecurityScopedResource]) {
+    if ([url startAccessingSecurityScopedResource]) {
       file_access_hold(path, url);
     }
     if (NSData *data = [url bookmarkDataWithOptions:0
@@ -3618,6 +3635,22 @@ extern "C" void GHOST_iosFileAccessKeep(void *nsurl)
     {
       file_bookmark_store(path, data);
     }
+  }
+}
+
+/** Before a save to `filepath`: its access taken again through a kept bookmark when the app can't
+ * write there now. The file may not have been read in this run (Recover Last Session, Auto Save),
+ * or its access may have ended. False when the user has to pick the place again. */
+extern "C" bool GHOST_iosFileAccessForSave(const char *filepath)
+{
+  @autoreleasepool {
+    NSString *path = filepath ? [NSString stringWithUTF8String:filepath] : nil;
+    /* (A path that isn't UTF-8, or the app's own folders: no scope to take, Blender's save says
+     * what is wrong, if anything.) */
+    if (path.length == 0 || file_in_container(path)) {
+      return true;
+    }
+    return file_save_allowed(path) || file_access_take_bookmarked(path, true);
   }
 }
 
