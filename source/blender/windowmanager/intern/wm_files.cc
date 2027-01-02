@@ -126,6 +126,7 @@
 #include "GHOST_ISystem.hh"
 #ifdef WITH_APPLE_CROSSPLATFORM
 #  include "ED_sharit_frame.hh"
+extern "C" bool GHOST_iosFileAccessForSave(const char *filepath);
 #endif
 #include "GHOST_ISystemPaths.hh"
 #include "GHOST_IWindow.hh"
@@ -4189,6 +4190,13 @@ static wmOperatorStatus wm_save_as_mainfile_exec(bContext *C, wmOperator *op)
     return OPERATOR_CANCELLED;
   }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* -=S=- hook: a file outside the app's folders may not be open to the app now. Its access is
+   * taken again before the disk is looked at (an incremental save's free name too). When it can't
+   * be, the save goes on and reports the error. */
+  GHOST_iosFileAccessForSave(filepath);
+#endif
+
   if ((is_save_as == false) && is_incremental) {
     char head[FILE_MAXFILE], tail[FILE_MAXFILE];
     ushort digits;
@@ -4394,6 +4402,26 @@ static wmOperatorStatus wm_save_mainfile_invoke(bContext *C,
       RNA_property_boolean_set(op->ptr, prop, true);
     }
   }
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* -=S=- hook: iPadOS no longer lets the app write where the file is, and no kept bookmark
+   * brings the access back: the place is asked for again, as Save As asks, in place of an error
+   * on every save. */
+  if (blendfile_path[0] != '\0') {
+    char filepath[FILE_MAX];
+    RNA_string_get(op->ptr, "filepath", filepath);
+    if (!GHOST_iosFileAccessForSave(filepath)) {
+      WM_global_reportf(RPT_WARNING,
+                        "iPadOS no longer lets -=S=- save \"%s\" where it was: choose its folder "
+                        "again",
+                        BLI_path_basename(filepath));
+      /* (Another folder may be chosen: the relative paths follow, as in Save As.) */
+      RNA_boolean_set(op->ptr, "relative_remap", true);
+      WM_event_add_fileselect(C, op);
+      return OPERATOR_RUNNING_MODAL;
+    }
+  }
+#endif
 
   if (blendfile_path[0] != '\0') {
     if (BKE_main_needs_overwrite_confirm(bmain)) {

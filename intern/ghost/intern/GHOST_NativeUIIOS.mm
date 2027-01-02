@@ -3456,6 +3456,10 @@ static UIView *make_color_row(NSString *title_text, UIColorWell *well, UILabel *
  * as a whole); that access is kept (a bookmark) and taken again on every start.
  * \{ */
 
+/* GHOST (`GHOST_SystemIOS.mm`): a picked file's or folder's access and its bookmark kept, which
+ * Blender's file read and save ask for. */
+extern "C" void GHOST_iosFileAccessKeep(void *nsurl);
+
 static NSString *const kFilesRootKey = @"BlenderNativeFilesRoot";
 static NSString *const kFilesLastFolderKey = @"BlenderNativeFilesLastFolder";
 /** Every URL whose security-scoped access was taken (kept for the session). */
@@ -3939,7 +3943,7 @@ static NSString *const last_enabled_key = @"BlenderNativeInterfaceLastEnabled";
 
 /* ---- Files (iCloud Drive) ---- */
 
-/** Shows the Files picker; `done` gets the picked URL (its access taken). */
+/** Shows the Files picker; `done` gets the picked URL (its access taken and its bookmark kept). */
 - (void)presentPicker:(UIDocumentPickerViewController *)picker done:(void (^)(NSURL *url))done
 {
   picker.directoryURL = files_start_folder();
@@ -3947,7 +3951,7 @@ static NSString *const last_enabled_key = @"BlenderNativeInterfaceLastEnabled";
   _pickerDelegate = [[GHOSTDocumentPickerDelegate alloc] init];
   __weak GHOSTNativeUI *weak_self = self;
   _pickerDelegate.onPick = ^(NSURL *url) {
-    files_access(url);
+    GHOST_iosFileAccessKeep((__bridge void *)url);
     done(url);
     GHOSTNativeUI *s = weak_self;
     if (s) {
